@@ -1012,7 +1012,14 @@ struct DeclaredPackJourney {
         // Settings, actions and saves reserve the Worker, but none of them
         // changes the connection. Check every status this real Worker causes.
         func keepsSidebarSteady(_ work: String, _ request: () -> Void, until settled: @escaping () -> Bool) {
-            var reserved = 0
+            var reserved = 0, settledSignals = 0, redraws = 0
+            // The end of earlier work is announced on a later turn of the main queue.
+            var drained = false
+            DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+            wait("earlier announcements") { drained }
+            let signals = context.lifecycleChanges.sink { settledSignals += 1 }
+            let drawn = context.objectWillChange.sink { redraws += 1 }
+            defer { signals.cancel(); drawn.cancel() }
             let observer = context.session.observeStatus { _, status in
                 guard status.busy else { return }
                 reserved += 1
@@ -1024,7 +1031,11 @@ struct DeclaredPackJourney {
             request()
             wait(work) { settled() && context.session.hasNothingPending }
             context.session.removeStatusObserver(observer)
-            guard reserved > 0 else { fail("\(work) never reached the Worker") }
+            drained = false
+            DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+            wait("the announcements of " + work) { drained }
+            guard reserved > 0, settledSignals > 0 else { fail("\(work) never reached the Worker or the Host") }
+            guard redraws == 0 else { fail("\(work) redrew the sidebar \(redraws) times") }
         }
         func enabled() -> BackendValue? { model.state?.controls["enabled"]?.value }
         keepsSidebarSteady("the Worker's switch receipt", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
@@ -1081,7 +1092,35 @@ struct DeclaredPackJourney {
             }
         }
         keepsSidebarSteady("the next switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(false) }
-        keepsSidebarSteady("the last switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
+        // A setting leaves a field that is being edited, and the page around
+        // it, as they are. Search finds the same destinations too.
+        do {
+            let gold = field("Gold", in: host)!
+            gold.scrollToVisible(gold.bounds)
+            guard window.makeFirstResponder(gold), let draft = gold.currentEditor() as? NSTextView,
+                  let viewport = gold.enclosingScrollView else { fail("Could not edit gold beside a setting") }
+            draft.insertText("73", replacementRange: NSRange(location: 0, length: draft.string.utf16.count))
+            let caret = NSRange(location: 1, length: 0)
+            draft.setSelectedRange(caret)
+            let place = gold.convert(gold.bounds, to: nil), offset = viewport.contentView.bounds
+            @MainActor final class Search { var changed = false }
+            let search = Search()
+            withObservationTracking {
+                _ = catalog.search("Game Speed", localization)
+            } onChange: {
+                MainActor.assumeIsolated { search.changed = true }
+            }
+            keepsSidebarSteady("a switch beside an edit", {
+                model.toggle(switchRow, generation: model.controlGeneration(switchRow.id))
+            }) { enabled() == .bool(true) }
+            guard field("Gold", in: host) === gold, gold.currentEditor() === draft, draft.string == "73", draft.selectedRange() == caret,
+                  gold.convert(gold.bounds, to: nil) == place, viewport.contentView.bounds == offset else {
+                fail("A setting replaced or moved a field that was being edited")
+            }
+            guard !search.changed else { fail("A setting made the search find its destinations again") }
+            draft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("the cancelled draft beside a setting") { gold.currentEditor() == nil && shows(gold: "125", gifts: "1") }
+        }
 
         // The actual Worker rejects stale input instead of changing the page;
         // this is also a small witness that its manifest protocol is used.

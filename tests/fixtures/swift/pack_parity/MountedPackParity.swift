@@ -619,10 +619,10 @@ extension MountedPackParity {
     /// Check the production Pack page, not a substitute row: even a saved
     /// 16-character shortcut must fit the smallest supported native viewport.
     func checkNarrowControls(_ model: TrainerPackModel) {
-        let originalSize = host.bounds.size, expanded = model.expandedSections
+        let originalSize = host.bounds.size, expanded = model.expandedSections.members
         let originalProfile = model.shortcuts.store.payload()
         let originalLanguage = localization.language
-        model.expandedSections = Set(model.workbench.sections.map(\.id))
+        model.expandedSections.members = Set(model.workbench.sections.map(\.id))
 
         let optionIDs = model.workbench.rows.compactMap { row -> String? in
             guard let picker = row.options?.last else { return nil }
@@ -779,7 +779,7 @@ extension MountedPackParity {
 
         require(model.shortcuts.applyProfile(originalProfile) == .applied, "cannot restore original shortcuts")
         model.shortcutsChanged()
-        model.expandedSections = expanded
+        model.expandedSections.members = expanded
         changeLanguage(originalLanguage)
         let viewport = field(speedID)!.enclosingScrollView!
         viewport.contentView.scroll(to: initialScroll)
@@ -799,7 +799,7 @@ extension MountedPackParity {
         let catalog = context.resolvedWorkbenchSearch(localization: localization) else {
             fail("missing expandable search destination")
         }
-        let expanded = model.expandedSections
+        let expanded = model.expandedSections.members
         let title = localization.string(metric.title)
         let fieldID = switch metric.style {
         case .vital: title + ".current"
@@ -822,7 +822,7 @@ extension MountedPackParity {
         // The original field is hidden again when restoring the disclosure.
         // Observe the persistent viewport, not a disappearing native field.
         guard let clip = field(fieldID)?.enclosingScrollView?.contentView else { fail("search viewport disappeared") }
-        model.expandedSections = expanded
+        model.expandedSections.members = expanded
         context.navigation.navigate(to: section.id)
         wait("section navigation returns after exact-control search") {
             clip.bounds.minY < 150
@@ -992,7 +992,7 @@ extension MountedPackParity {
         }
         guard !metrics.isEmpty else { return }
         let model = TrainerPackModel(workbench: source.workbench, commands: source.commands, services: source.services)
-        model.expandedSections = Set(source.workbench.sections.map(\.id))
+        model.expandedSections.members = Set(source.workbench.sections.map(\.id))
         let store = layoutLocalization(.en), window = layoutWindow()
         let host = NSHostingView(rootView: page(model, width: 760, localization: store))
         host.sizingOptions = []
@@ -1082,12 +1082,12 @@ extension MountedPackParity {
         }
         let width: CGFloat = 760
         let store = layoutLocalization(.en)
-        let expanded = model.expandedSections
+        let expanded = model.expandedSections.members
         let window = layoutWindow()
         defer {
             window.contentView = nil
             window.close()
-            model.expandedSections = expanded
+            model.expandedSections.members = expanded
         }
         model.expandedSections.insert(sectionID)
         let host = NSHostingView(rootView: page(model, width: width, localization: store))

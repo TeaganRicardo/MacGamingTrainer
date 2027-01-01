@@ -88,7 +88,7 @@ struct TrainerPackResourceEditor: View {
         )
         .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
-        .onChange(of: model.resourceReveals[editor.id], initial: true) { _, reveal in
+        .onChange(of: model.resourceReveal(editor), initial: true) { _, reveal in
             guard let reveal, let item = model.consumeResourceReveal(editor, reveal) else { return }
             revealedItem = item
             search = ""

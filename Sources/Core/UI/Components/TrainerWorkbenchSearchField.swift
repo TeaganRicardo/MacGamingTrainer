@@ -76,6 +76,36 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         }
     }
 
+    /// The results change with the query. What each one allows now is read here,
+    /// so that a changed permission redraws one row.
+    private struct Row: View {
+        @Environment(\.trainerTheme) private var theme
+        let entry: Entry
+        let field: TrainerWorkbenchSearchField
+        let locate: (Entry) -> Void
+
+        var body: some View {
+            let available = field.isAvailable(entry)
+            TrainerSectionButton(
+                title: field.title(entry), detail: detail(available), icon: field.icon(entry)
+            ) { locate(entry) }
+            // The query owns Arrow/Return selection. A
+            // result remains a native mouse action,
+            // without taking the active text editor's focus.
+            .focusable(false)
+            .disabled(!field.canNavigate(entry))
+            .opacity(available ? 1 : theme.disabledOpacity)
+        }
+
+        private func detail(_ available: Bool) -> String {
+            let base = field.detail(entry)
+            guard !available, let reason = field.unavailableReason(entry), !reason.isEmpty else {
+                return base
+            }
+            return base.isEmpty ? reason : "\(base) · \(reason)"
+        }
+    }
+
     private struct Reveal: View {
         let entries: [Entry]
         let presentation: Presentation
@@ -120,20 +150,6 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         }
     }
 
-    private func rowDetail(_ entry: Entry) -> String {
-        let base = detail(entry)
-        guard !isAvailable(entry), let reason = unavailableReason(entry), !reason.isEmpty else {
-            return base
-        }
-        return base.isEmpty ? reason : "\(base) · \(reason)"
-    }
-
-    private func resultButton(_ entry: Entry) -> some View {
-        TrainerSectionButton(
-            title: title(entry), detail: rowDetail(entry), icon: icon(entry)
-        ) { locate(entry) }
-    }
-
     private func moveSelection(by offset: Int) -> Bool {
         presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: navigableIDs(in: results))
     }
@@ -162,15 +178,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(entries) { entry in
-                                let available = isAvailable(entry)
-                                let navigable = canNavigate(entry)
-                                resultButton(entry)
-                                // The query owns Arrow/Return selection. A
-                                // result remains a native mouse action,
-                                // without taking the active text editor's focus.
-                                .focusable(false)
-                                .disabled(!navigable)
-                                .opacity(available ? 1 : theme.disabledOpacity)
+                                Row(entry: entry, field: self, locate: locate)
                                 .padding(.horizontal, 8)
                                 .background {
                                     Highlight(id: entry.id, presentation: presentation)

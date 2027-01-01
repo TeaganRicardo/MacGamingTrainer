@@ -3,7 +3,9 @@ import AppKit
 import Combine
 import Darwin
 import Foundation
+import Observation
 import SwiftUI
+import Synchronization
 
 func fail(_ message: String, file: StaticString = #fileID, line: UInt = #line) -> Never {
     fputs("FAIL (\(file):\(line)): \(message)\n", stderr)
@@ -1832,6 +1834,45 @@ struct Runner {
                 check(fired.isEmpty, "disabled TrainerManagementAction executed handler")
                 disabledEnabled = true
 
+                // The Host says when to look again. Only an action whose
+                // permission changed, or a changed list, reaches a reader.
+                do {
+                    let ticks = PassthroughSubject<Void, Never>()
+                    var allowed = ["a": true, "b": true], titles = ["a", "b"]
+                    let source = TrainerManagementGroupSource(changes: ticks) {
+                        [TrainerManagementGroup(id: "group", title: "Group", actions: titles.map { id in
+                            TrainerManagementAction(id: id, title: id, icon: TrainerSemanticIcon.Tool.refreshStatus,
+                                                    enabled: { allowed[id] == true }, action: {})
+                        })]
+                    }
+                    func watch(_ read: () -> Void) -> () -> Bool {
+                        let changed = Mutex(false)
+                        withObservationTracking(read) { changed.withLock { $0 = true } }
+                        return { changed.withLock { $0 } }
+                    }
+                    let actions = source.groups[0].actions
+                    let list = watch { _ = source.groups }
+                    let a = watch { _ = source.availability(of: actions[0]) }, b = watch { _ = source.availability(of: actions[1]) }
+                    ticks.send()
+                    check(!list() && !a() && !b(), "a tick without a change redrew the management actions")
+                    allowed["a"] = false
+                    ticks.send()
+                    check(a() && !b() && !list() && !source.availability(of: actions[0]).enabled,
+                          "one changed permission did not reach just its own action")
+                    // A button that was drawn during a brief refusal is drawn again after it.
+                    allowed["b"] = false
+                    let brief = watch { _ = source.availability(of: actions[1]) }
+                    allowed["b"] = true
+                    ticks.send()
+                    check(brief(), "a button kept a permission that changed back before the Host looked")
+                    let settled = watch { _ = source.availability(of: actions[1]) }
+                    ticks.send()
+                    check(!settled(), "a settled permission was announced again")
+                    titles.append("c")
+                    ticks.send()
+                    check(list() && source.groups[0].actions.count == 3, "a changed action list did not reach its reader")
+                }
+
                 let mgmtWindow = NSWindow(
                     contentRect: NSRect(x: 0, y: 0, width: 1040, height: 420),
                     styleMask: [.titled], backing: .buffered, defer: false
@@ -1839,7 +1880,7 @@ struct Runner {
                 mgmtWindow.isReleasedWhenClosed = false
                 let mgmtHost = NSHostingView(
                     rootView: TrainerManagementGroups(
-                        groups: TrainerManagementGroupSource(changes: ObservableObjectPublisher()) { catalog.groups })
+                        groups: TrainerManagementGroupSource(changes: PassthroughSubject<Void, Never>()) { catalog.groups })
                         .trainerTheme(.standard)
                         .environmentObject(localization)
                 )

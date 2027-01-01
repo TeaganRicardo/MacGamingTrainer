@@ -9,7 +9,7 @@ A pack declares its UI; its Worker reports state; Core renders and admits reques
 | Rendering, drafts, focus and search | [`Core/Pack`](../../Sources/Core/Pack) |
 | `commands.json`: deadlines, trust and ownership | [`TrainerCommandAdmission`](../../Sources/Core/Runtime/TrainerCommandAdmission.swift) |
 
-Declarations contain no expressions; the Worker decides game-dependent behavior. Builder and Core reject invalid declarations, including unknown fields, undeclared commands and missing texts. Reports ignore unknown fields. `workbenchVersion` is 1. The builder derives `requiredCoreCapabilities` from features used by the workbench; Core refuses unsupported capabilities. Use a capability for additive features older Core cannot interpret; version the schema for incompatible changes.
+Core redraws only the controls whose reported values, limits, issues or bindings changed, so always report the complete state and add no refresh or redraw hints ([rule](hard-ui-specification.md#redraw-only-what-changed)). Declarations contain no expressions; the Worker decides game-dependent behavior. Builder and Core reject invalid declarations, including unknown fields, undeclared commands and missing texts. Reports ignore unknown fields. `workbenchVersion` is 1. The builder derives `requiredCoreCapabilities` from features used by the workbench; Core refuses unsupported capabilities. Use a capability for additive features older Core cannot interpret; version the schema for incompatible changes.
 
 ## Declare the page
 

@@ -30,7 +30,10 @@ final class TrainerPackModel: TrainerHostModel {
     private var refreshWaits = false
     /// A Refresh that waits for earlier work is shown from the click, like one already in the queue.
     var waitingConnectionActivity: TrainerTextToken? { refreshWaits ? .init(key: "host.refreshStatus") : nil }
-    var launchReadiness = TrainerLaunchReadinessGate()
+    @ObservationIgnored var launchReadiness = TrainerLaunchReadinessGate() {
+        didSet { if launchWaits != launchReadiness.isPending { launchWaits = launchReadiness.isPending } }
+    }
+    private var launchWaits = false
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
     /// A normal Disable All may lose its live receipt after committing its
@@ -39,42 +42,86 @@ final class TrainerPackModel: TrainerHostModel {
     @ObservationIgnored private var localDisableAllAttemptedWorker: UUID?
     @ObservationIgnored private var localDisableAllAttempts = 0
     var mayRestoreLiveIntent: Bool { !pendingLocalDisableAll }
-    /// A status read or queued edit can change busy, operation and feedback
-    /// without changing what another control may do.
-    private struct ControlAdmission: Equatable {
-        let backend: TrainerBackendAdmission
-        let blocksAction: Bool
-        let permitsRepeatableAction: Bool
 
-        init(_ status: TrainerBackendStatus) {
-            backend = status.admission
-            blocksAction = status.blocksFollowingAction || status.hasRepeatableActions
-            permitsRepeatableAction = status.permitsRepeatableAction
-        }
+    // MARK: Authority and presentation
+
+    /// The session's status and the Worker's last complete report decide every
+    /// receipt, owner and admission. Neither is observed, so neither can redraw
+    /// the page. Views, and everything they call, read the values below instead:
+    /// each one changes only when its own part of a status or report does.
+    @ObservationIgnored private(set) var status: TrainerBackendStatus {
+        didSet { publishStatus() }
     }
-    private var admission: ControlAdmission
-    private(set) var status: TrainerBackendStatus {
-        didSet { admission = ControlAdmission(status) }
+    @ObservationIgnored private(set) var state: WorkbenchState? {
+        didSet { publishReport() }
     }
 
-    /// Keep the complete report for receipt validation and expose the same
-    /// dictionaries by ID to views. This also covers retirement and local
-    /// changes to a resource panel between reports.
+    // A status read or queued edit can change busy, operation and feedback
+    // without changing what another control may do.
+    private var admission: TrainerBackendAdmission
+    private var blocksAction = false
+    private var permitsRepeatableAction = false
+    /// A request is under way. Core's own sheets wait for it.
+    private(set) var isBusy = false
+    /// The connection is changing, or the Worker has not answered yet.
+    private var connectionHeld = false
+    private var hasUnresolvedOutcome = false
+    /// What Core's own sheets show about the last request that failed.
+    private(set) var requestError: TrainerTextToken?
+
+    private func publishStatus() {
+        admission = status.admission
+        blocksAction = status.blocksFollowingAction || status.hasRepeatableActions
+        permitsRepeatableAction = status.permitsRepeatableAction
+        isBusy = status.busy
+        connectionHeld = status.connectionActivity != nil || status.busy && status.backendProtocolVersion == nil
+        hasUnresolvedOutcome = status.unresolvedOutcome != nil
+        requestError = status.error.isEmpty ? nil : status.errorText
+    }
+
+    private struct ResourceItemID: Hashable {
+        let editor: String
+        let item: String
+    }
     private let reports = TrainerPackFields<WorkbenchState.Control>()
     private let lists = TrainerPackFields<[WorkbenchState.Choice]>()
+    /// A resource panel's readings, apart from the panel itself: one changed
+    /// amount concerns only the views that show that item.
+    private let resourceReadings = TrainerKeyedFields<ResourceItemID, WorkbenchState.ResourceItem>()
     private(set) var connected = false
+    /// The Worker is attached to a game that is not ready yet.
+    private(set) var waiting = false
     private var reportedScene: WorkbenchState.Scene?
     private var unavailableRoute = false
-    private(set) var state: WorkbenchState? {
-        didSet {
-            connected = state?.connected == true
-            reportedScene = state?.scene
-            unavailableRoute = reportsUnavailableRoute
-            reports.replace(with: state?.controls ?? [:])
-            lists.replace(with: state?.lists ?? [:])
+    private var reportedStatus: WorkbenchState.Text?
+    private var reportedDetail: WorkbenchState.Text?
+    private var reportedConnectionMode: WorkbenchState.ConnectionMode?
+    private var reportedSessionIssues: [String: WorkbenchState.Text]?
+    private var reportedIssues: [WorkbenchState.CurrentIssue]?
+
+    private func publishReport() {
+        connected = state?.connected == true
+        waiting = state?.waiting == true
+        reportedScene = state?.scene
+        unavailableRoute = reportsUnavailableRoute
+        reportedStatus = state?.status
+        reportedDetail = state?.detail
+        reportedConnectionMode = state?.connectionMode
+        reportedSessionIssues = state?.sessionIssues
+        reportedIssues = state?.currentIssues
+        var controls = state?.controls ?? [:]
+        var readings: [ResourceItemID: WorkbenchState.ResourceItem] = [:]
+        for editor in workbench.resourceEditors {
+            guard let items = controls[editor.id]?.resource?.items else { continue }
+            for (item, reading) in items { readings[.init(editor: editor.id, item: item)] = reading }
+            controls[editor.id]?.resource?.items = [:]
         }
+        resourceReadings.replace(with: readings)
+        reports.replace(with: controls)
+        lists.replace(with: state?.lists ?? [:])
     }
 
+    /// A resource panel's control comes without its items: see `resourceReading`.
     func reportedControl(_ id: String) -> WorkbenchState.Control? { reports[id] }
     func reportedList(_ id: String) -> [WorkbenchState.Choice]? { lists[id] }
 
@@ -101,8 +148,8 @@ final class TrainerPackModel: TrainerHostModel {
         var owner: UInt64 = 0
     }
     private var resourceOwner: UInt64 = 0
-    private var resourceConnected: Bool?
-    private var liveResourceCatalogs: [String: LiveResourceCatalog] = [:]
+    @ObservationIgnored private var resourceConnected: Bool?
+    private let liveResourceCatalogs = TrainerPackFields<LiveResourceCatalog>()
     private struct ResourceItemOffsets {
         let owner: UInt64?
         let version: Data?
@@ -111,16 +158,16 @@ final class TrainerPackModel: TrainerHostModel {
     @ObservationIgnored private var resourceItemOffsets: [String: ResourceItemOffsets] = [:]
     // Version identity is immutable within this current native/Worker owner,
     // including a retired read cache or a return to an earlier version token.
-    private var resourceCatalogEvidence: [String: [Data: GamePackWorkbench.ResourceCatalog]] = [:]
-    private var resourceRevisions: [String: [String: UInt64]] = [:]
-    private var resourceLockRevisions: [String: [String: UInt64]] = [:]
-    private var resourceRefreshes: [String: UUID] = [:]
+    @ObservationIgnored private var resourceCatalogEvidence: [String: [Data: GamePackWorkbench.ResourceCatalog]] = [:]
+    private let resourceRevisions = TrainerKeyedFields<ResourceItemID, UInt64>()
+    private let resourceLockRevisions = TrainerKeyedFields<ResourceItemID, UInt64>()
+    private let resourceRefreshes = TrainerPackFields<UUID>()
 
     struct ResourceReveal: Equatable {
         let item: String
         let id = UUID()
     }
-    private(set) var resourceReveals: [String: ResourceReveal] = [:]
+    private let resourceReveals = TrainerPackFields<ResourceReveal>()
 
     private let pendingToggles = TrainerPackFields<TrainerDesiredIntents<Bool>>()
     private var pendingSpeed: TrainerDesiredIntents<Double>?
@@ -131,8 +178,8 @@ final class TrainerPackModel: TrainerHostModel {
         let editor: String
         let item: Data
     }
-    private var pendingResourceValues: [ResourceIntentKey: TrainerDesiredIntents<BackendValue?>] = [:]
-    private var pendingResourceLocks: [ResourceIntentKey: TrainerDesiredIntents<Bool>] = [:]
+    private let pendingResourceValues = TrainerKeyedFields<ResourceIntentKey, TrainerDesiredIntents<BackendValue?>>()
+    private let pendingResourceLocks = TrainerKeyedFields<ResourceIntentKey, TrainerDesiredIntents<Bool>>()
     /// Native edits always belong to the exact observed scope. An explicit
     /// awaiting grant only authorizes a local draft until the first actual
     /// owner returns the same token in a fresh, admissible receipt.
@@ -170,8 +217,9 @@ final class TrainerPackModel: TrainerHostModel {
         var awaitingMaximum: UUID? = nil
         var requiredMaximum: MaximumRequirement? = nil
     }
-    private var pendingMetricTargets: [String: PendingMetricTarget] = [:]
-    private var pendingUnobservedLocks: [String: PendingMetricLock] = [:]
+    // Each card follows its own intents. Storing one always counts as a change.
+    private let pendingMetricTargets = TrainerPackFields<PendingMetricTarget>(same: { $0 == nil && $1 == nil })
+    private let pendingUnobservedLocks = TrainerPackFields<PendingMetricLock>(same: { $0 == nil && $1 == nil })
 
     private func cancelMetricIntents(_ metric: Metric, includingMaximum: Bool = true) {
         pendingMetricTargets[metric.id] = nil
@@ -181,8 +229,8 @@ final class TrainerPackModel: TrainerHostModel {
 
     func retirePendingMetricIntents(keepingAwaiting: Bool = false) {
         guard keepingAwaiting else {
-            pendingMetricTargets = [:]
-            pendingUnobservedLocks = [:]
+            pendingMetricTargets.removeAll()
+            pendingUnobservedLocks.removeAll()
             return
         }
         for metric in metrics {
@@ -245,13 +293,13 @@ final class TrainerPackModel: TrainerHostModel {
     /// What the player picked or typed for an input and has not sent, by input ID.
     let drafts = TrainerPackFields<String>.inputValues()
     let inputRevisions = TrainerPackFields<UInt64>()
-    var adjustedInputs: Set<String> = []
+    let adjustedInputs = TrainerPackFlags()
     let retainedChoiceValues = TrainerPackFields<String>.inputValues()
-    var reviewedAdjustments: Set<String> = []
-    var editorSettingsSubjects: [String: String] = [:]
+    let reviewedAdjustments = TrainerPackFlags()
+    let editorSettingsSubjects = TrainerPackFields<String>.inputValues()
     /// What the player typed in a panel's search field, by the ID of the input it narrows.
     let searches = TrainerPackFields<Search>()
-    var expandedSections: Set<String> = []
+    let expandedSections = TrainerPackFlags()
     var searchQuery = ""
     @ObservationIgnored let searchIndex = TrainerPackSearchIndex()
 
@@ -259,7 +307,7 @@ final class TrainerPackModel: TrainerHostModel {
         generation &+ (bindingRevisions[id] ?? 0)
     }
 
-    var management = TrainerPackManagement()
+    let management = TrainerPackManagement()
 
     /// One ordinary destructive question belongs to one presentation, even
     /// if the exact same control and native owner ask it again.
@@ -270,7 +318,10 @@ final class TrainerPackModel: TrainerHostModel {
         let generation: UInt64
         let target: TrainerTargetObservation
     }
-    private(set) var actionQuestion: ActionQuestion?
+    private let actionQuestions = TrainerPackFields<ActionQuestion>(same: { $0?.id == $1?.id })
+    /// There is at most one. A row reads only whether it is its own.
+    func actionQuestion(for row: Row) -> ActionQuestion? { actionQuestions[row.id] }
+    var actionQuestion: ActionQuestion? { actionQuestions.values.first?.value }
 
     /// A process can start and stop without ever connecting. Keep unrelated offline drafts.
     func retireMaintenance() {
@@ -302,11 +353,12 @@ final class TrainerPackModel: TrainerHostModel {
         self.shortcutDraft = shortcutDraft
         shortcuts = TrainerPackShortcuts(workbench, draft: shortcutDraft)
         status = services.backendStatus
-        admission = ControlAdmission(services.backendStatus)
+        admission = services.backendStatus.admission
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in
             TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: workbench.session.deferAutomaticConnectUntilReady == nil)
         }
+        publishStatus()
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             let speedWasAdmitted = self.admitsSpeed
@@ -361,33 +413,31 @@ final class TrainerPackModel: TrainerHostModel {
     // MARK: Host
 
     var connectionStatus: TrainerConnectionStatus {
-        if launchReadiness.isPending { return .loading }
-        if let text = state?.status { return .module(text.token) }
+        if launchWaits { return .loading }
+        if let text = reportedStatus { return .module(text.token) }
         return connected ? .connected : .disconnected
     }
-    var connectionDetailText: TrainerTextToken { state?.detail?.token ?? statusTitle }
+    var connectionDetailText: TrainerTextToken { reportedDetail?.token ?? statusTitle }
     var connectionMode: TrainerHostConnectionMode {
         guard workbench.session.observedReadiness else { return workbench.session.connect == nil ? .offlineOnly : .attachable }
-        switch state?.connectionMode {
+        switch reportedConnectionMode {
         case .attachable: return .attachable
         case .launchOwned: return .launchOwned
         case .offlineOnly, nil: return .offlineOnly
         }
     }
+    private var workerUsable: Bool { admission.backendAvailable && admission.protocolCompatible }
     /// Nothing is under way, so Core can send its own follow-ups.
-    var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    var transportActionsEnabled: Bool { workerUsable && !isBusy }
     /// The sidebar's requests need nothing from the page's settings, actions or
     /// saves, so they wait behind those. Only another one of their own holds them
     /// back, or a Worker that has not answered yet.
-    private var connectionActionsEnabled: Bool {
-        status.backendAvailable && status.protocolCompatible && status.connectionActivity == nil && !refreshWaits
-            && (!status.busy || status.backendProtocolVersion != nil)
-    }
+    private var connectionActionsEnabled: Bool { workerUsable && !connectionHeld && !refreshWaits }
     /// An unavailable native route may project disconnected readings while
     /// the player still needs to end the local session/automatic following.
     var localDisconnectAvailable: Bool {
         (readsWithoutLiveTarget
-            || hadWorker && (!status.backendAvailable || !status.protocolCompatible))
+            || hadWorker && !workerUsable)
             && workbench.session.localDisconnect != nil && services.targetObservation.isRunning && !isHeld
     }
 
@@ -399,7 +449,7 @@ final class TrainerPackModel: TrainerHostModel {
         if localDisconnectAvailable {
             // Without a usable Worker only local Host following can be
             // released; never claim that native effects were removed.
-            if !status.backendAvailable || !status.protocolCompatible { return !status.busy }
+            if !workerUsable { return !isBusy }
             return connectionActionsEnabled && sessionIssue(.disconnect) == nil
         }
         guard connectionActionsEnabled else { return false }
@@ -408,10 +458,10 @@ final class TrainerPackModel: TrainerHostModel {
     }
     var hostCurrentIssues: [TrainerCurrentIssue] {
         if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] }
-        return (state?.currentIssues ?? []).compactMap {
+        return (reportedIssues ?? []).compactMap {
             // Core already owns this admission blocker.
-            if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
-            if status.unresolvedOutcome != nil && $0.text.key == "host.status.outcomeUnresolved" { return nil }
+            if admission.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
+            if hasUnresolvedOutcome && $0.text.key == "host.status.outcomeUnresolved" { return nil }
             return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
         }
     }
@@ -438,7 +488,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Being detached alone is not evidence that the ordinary Worker route is unsafe.
     var readsWithoutLiveTarget: Bool {
-        admission.backend.targetOwnershipIssue != nil || admission.backend.requiresTargetRestart || unavailableRoute
+        admission.targetOwnershipIssue != nil || admission.requiresTargetRestart || unavailableRoute
     }
 
     private var refreshAction: Action {
@@ -481,8 +531,8 @@ final class TrainerPackModel: TrainerHostModel {
         guard let action = sessionAction(role) else { return .notReported }
         if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
         if localSessionAction(role) != nil || role == .refresh && (readsWithoutLiveTarget || pendingLocalDisableAll) && session.passiveRefresh != nil { return nil }
-        if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
-        return state?.sessionIssues?[role.rawValue]?.token
+        if workbench.session.observedReadiness, role != .refresh, reportedConnectionMode == nil { return .notReported }
+        return reportedSessionIssues?[role.rawValue]?.token
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
@@ -523,7 +573,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func disconnectFromHost() {
-        if localDisconnectAvailable && (!status.backendAvailable || !status.protocolCompatible) {
+        if localDisconnectAvailable && !workerUsable {
             guard !status.busy else { return }
             services.feedback.setLaunchUnconfirmed(false)
             following.disconnected = .init(process: services.targetObservation.processIdentifier)
@@ -583,7 +633,7 @@ final class TrainerPackModel: TrainerHostModel {
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         if localDisconnectAvailable {
             let title = TrainerTextToken(key: "host.disconnectGame")
-            if status.backendAvailable, status.protocolCompatible, let reason = sessionIssue(.disconnect) {
+            if workerUsable, let reason = sessionIssue(.disconnect) {
                 return .unavailable(title: title, reason: reason)
             }
             return .action(title: title, enabled: hostActionsEnabled,
@@ -603,7 +653,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// While another App owns the game, the Host uses a refresh to ask for it again.
-    var canRefreshFromHost: Bool { connectionActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
+    var canRefreshFromHost: Bool { connectionActionsEnabled && (admission.targetOwnershipIssue != nil || refreshIssue == nil) }
     var refreshIssue: TrainerTextToken? { sessionIssue(.refresh) ?? (connectionActionsEnabled ? nil : .busy) }
 
     func refreshFromHost() {
@@ -855,10 +905,10 @@ final class TrainerPackModel: TrainerHostModel {
         pendingToggles.replace(with: [:])
         pendingSpeed = nil
         pendingNumeric.replace(with: [:])
-        pendingResourceValues = [:]
-        pendingResourceLocks = [:]
+        pendingResourceValues.removeAll()
+        pendingResourceLocks.removeAll()
         retirePendingMetricIntents(keepingAwaiting: keepingAwaiting)
-        resourceRefreshes = [:]
+        resourceRefreshes.removeAll()
         drafts.replace(with: [:])
         searches.replace(with: [:])
         retireEditorDrafts()
@@ -1046,7 +1096,7 @@ final class TrainerPackModel: TrainerHostModel {
                 next.waiting = state?.waiting
                 for editor in workbench.resourceEditors { next.controls[editor.id] = state?.controls[editor.id] }
             }
-            var catalogs = liveResourceCatalogs
+            var catalogs = liveResourceCatalogs.values
             let ownerChanged = currentResourceReadings && resourceConnected.map { $0 != next.connected } == true
             let owner = resourceOwner &+ (ownerChanged ? 1 : 0)
             var catalogEvidence = ownerChanged ? [:] : resourceCatalogEvidence
@@ -1089,8 +1139,8 @@ final class TrainerPackModel: TrainerHostModel {
             var retiredEditors = Set<String>()
             if connectedChanged {
                 pendingNumeric.replace(with: [:])
-                pendingResourceValues = [:]
-                pendingResourceLocks = [:]
+                pendingResourceValues.removeAll()
+                pendingResourceLocks.removeAll()
                 retirePendingMetricIntents(keepingAwaiting: acceptingMetricGrants)
                 drafts.replace(with: [:])
                 searches.replace(with: [:])
@@ -1152,29 +1202,29 @@ final class TrainerPackModel: TrainerHostModel {
             for editor in workbench.resourceEditors {
                 let old = state?.controls[editor.id]?.resource, new = next.controls[editor.id]?.resource
                 let before = state?.controls[editor.id], after = next.controls[editor.id]
-                if liveResourceCatalogs[editor.id] != catalogs[editor.id] ||
+                if liveResourceCatalogs.values[editor.id] != catalogs[editor.id] ||
                     (old == nil) != (new == nil) ||
                     before?.issue != after?.issue {
                     bindingRevisions.advance(editor.id)
-                    pendingResourceValues = pendingResourceValues.filter { $0.key.editor != editor.id }
-                    pendingResourceLocks = pendingResourceLocks.filter { $0.key.editor != editor.id }
+                    pendingResourceValues.removeAll { $0.editor == editor.id }
+                    pendingResourceLocks.removeAll { $0.editor == editor.id }
                 }
                 for item in Set(old?.items.keys.map { $0 } ?? []).union(new?.items.keys.map { $0 } ?? []) {
                     let previous = old?.items[item], current = new?.items[item]
                     if previous?.locked != current?.locked {
-                        resourceLockRevisions[editor.id, default: [:]][item, default: 0] &+= 1
+                        resourceLockRevisions.advance(.init(editor: editor.id, item: item))
                     }
                     if (previous == nil) != (current == nil) || previous?.issue != current?.issue ||
                         !WorkbenchState.Control.sameBinding(previous?.binding, current?.binding) ||
                         (previous?.value == nil) != (current?.value == nil) {
-                        resourceRevisions[editor.id, default: [:]][item, default: 0] &+= 1
+                        resourceRevisions.advance(.init(editor: editor.id, item: item))
                         let key = ResourceIntentKey(editor: editor.id, item: Data(item.utf8))
                         pendingResourceValues[key] = nil
                         pendingResourceLocks[key] = nil
                     }
                 }
             }
-            liveResourceCatalogs = catalogs
+            liveResourceCatalogs.replace(with: catalogs)
             if currentResourceReadings {
                 resourceOwner = owner
                 resourceConnected = next.connected
@@ -1267,9 +1317,9 @@ final class TrainerPackModel: TrainerHostModel {
             state?.controls[editor.id]?.binding = nil
             bindingRevisions.advance(editor.id)
         }
-        pendingResourceValues = [:]
-        pendingResourceLocks = [:]
-        resourceRefreshes = [:]
+        pendingResourceValues.removeAll()
+        pendingResourceLocks.removeAll()
+        resourceRefreshes.removeAll()
     }
 
     private func resourceError(_ editor: GamePackWorkbench.ResourceEditor, _ detail: String) -> DecodingError {
@@ -1341,6 +1391,8 @@ final class TrainerPackModel: TrainerHostModel {
         resourceReveals[editor.id] = .init(item: item)
     }
 
+    func resourceReveal(_ editor: GamePackWorkbench.ResourceEditor) -> ResourceReveal? { resourceReveals[editor.id] }
+
     func consumeResourceReveal(_ editor: GamePackWorkbench.ResourceEditor, _ reveal: ResourceReveal) -> String? {
         guard resourceReveals[editor.id] == reveal else { return nil }
         resourceReveals.removeValue(forKey: editor.id)
@@ -1348,15 +1400,15 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func resourceGeneration(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> UInt64 {
-        controlGeneration(editor.id) &+ (resourceRevisions[editor.id]?[item] ?? 0)
+        controlGeneration(editor.id) &+ (resourceRevisions[.init(editor: editor.id, item: item)] ?? 0)
     }
 
     func resourceLockGeneration(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> UInt64 {
-        resourceGeneration(editor, item: item) &+ (resourceLockRevisions[editor.id]?[item] ?? 0)
+        resourceGeneration(editor, item: item) &+ (resourceLockRevisions[.init(editor: editor.id, item: item)] ?? 0)
     }
 
     func resourceReading(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> WorkbenchState.ResourceItem? {
-        reportedControl(editor.id)?.resource?.items[item]
+        resourceReadings[.init(editor: editor.id, item: item)]
     }
 
     func resourcePanelIssue(_ editor: GamePackWorkbench.ResourceEditor) -> TrainerTextToken? {
@@ -1395,7 +1447,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func resourceParameters(_ editor: GamePackWorkbench.ResourceEditor, item: String, action: Action) -> [String: Any]? {
         guard let entry = resourceEntry(editor, item: item),
-              let panel = reportedControl(editor.id), let observed = panel.resource?.items[item] else { return nil }
+              let panel = reportedControl(editor.id), let observed = resourceReading(editor, item: item) else { return nil }
         let request = action.request(connected: connected)
         var params: [String: Any] = request.params.mapValues(\.foundation)
         for (key, value) in entry.params {
@@ -1422,7 +1474,7 @@ final class TrainerPackModel: TrainerHostModel {
             guard let catalog = liveResourceCatalogs[editor.id], catalog.verified, catalog.owner == resourceOwner,
                   observation.catalogVersion?.utf8.elementsEqual(catalog.version) == true else { return .notReported }
         }
-        guard let reading = observation.items[item] else { return observation.missingIssue?.token ?? .notReported }
+        guard let reading = resourceReading(editor, item: item) else { return observation.missingIssue?.token ?? .notReported }
         if let issue = reading.issue { return issue.token }
         if lock {
             guard reading.locked != nil else { return .notReported }
@@ -1521,9 +1573,9 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func issue(_ command: String, afterBarrier: Bool, repeatable: Bool = false) -> TrainerTextToken? {
-        if let failure = admission.backend.issue(forCommandName: command, using: commands, connected: connected) { return failure }
+        if let failure = admission.issue(forCommandName: command, using: commands, connected: connected) { return failure }
         guard afterBarrier else { return nil }
-        return (repeatable ? !admission.permitsRepeatableAction : admission.blocksAction) ? .busy : nil
+        return (repeatable ? !permitsRepeatableAction : blocksAction) ? .busy : nil
     }
 
     /// Only explicit, owned runtime one-shots may join this FIFO. A modal
@@ -1575,13 +1627,13 @@ final class TrainerPackModel: TrainerHostModel {
 
     private var deferredMetricAdmission: Bool {
         !following.ending && !unreadableState && !pendingLocalDisableAll
-            && admission.backend.backendAvailable && admission.backend.protocolCompatible && !readsWithoutLiveTarget
+            && workerUsable && !readsWithoutLiveTarget
             && !isHeld
     }
 
     private func scopeIsCurrent(_ scope: MetricIntentScope, id: String, independent: Bool = false) -> Bool {
         guard (!scope.awaitingOwner || independent), !following.ending, !unreadableState,
-              status.backendAvailable, status.protocolCompatible,
+              workerUsable,
               independent || deferredMetricAdmission, let now = metricScope(id), now.generation == scope.generation,
               now.observation == scope.observation, now.target == scope.target, now.connected == scope.connected,
               now.subject == scope.subject, now.scene == scope.scene, now.grant == scope.grant,
@@ -1642,7 +1694,7 @@ final class TrainerPackModel: TrainerHostModel {
             // Verify the actual eventual live command too, not just an
             // alternate offline route. No binding or command is sent yet.
             let live = action.request(connected: true)
-            return admission.backend.issue(forCommandName: live.command, using: commands, connected: true)
+            return admission.issue(forCommandName: live.command, using: commands, connected: true)
         }
         guard connected, let binding = control.binding, !binding.isEmpty,
               control.preEntry?.phase != .eligibleOwner || hasAcceptedMetricProcess else { return .notReported }
@@ -2077,14 +2129,14 @@ final class TrainerPackModel: TrainerHostModel {
         services.refreshTargetPresence()
         guard !following.ending, generation == controlGeneration(row.id),
               intent == actionIntent(row), unavailableReason(row) == nil else { return }
-        actionQuestion = .init(row: row, intent: intent, generation: generation, target: services.targetObservation)
+        actionQuestions.replace(with: [row.id: .init(row: row, intent: intent, generation: generation, target: services.targetObservation)])
     }
 
     /// Consume the exact live question before dispatch. A cancel from a
     /// replaced presentation cannot clear or authorize the new question.
     func answerActionQuestion(_ id: UUID, approved: Bool) {
         guard let asked = actionQuestion, asked.id == id else { return }
-        actionQuestion = nil
+        actionQuestions.removeAll()
         guard approved, !following.ending else { return }
         services.refreshTargetPresence()
         guard asked.target == services.targetObservation else { return }
@@ -2093,7 +2145,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func cancelActionQuestion(_ id: UUID? = nil) {
         guard let asked = actionQuestion, id == nil || asked.id == id else { return }
-        actionQuestion = nil
+        actionQuestions.removeAll()
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
@@ -2212,7 +2264,7 @@ final class TrainerPackModel: TrainerHostModel {
                         reply: reply, completion: completion)
     }
     func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
-        if following.ending || status.busy || !services.session.hasNothingPending { return .busy }
+        if following.ending || isBusy || !services.session.hasNothingPending { return .busy }
         return unavailableReason(paired.id, paired.action, hasReading: true)
     }
     func performPaired(_ paired: GamePackWorkbench.PairedAction, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {

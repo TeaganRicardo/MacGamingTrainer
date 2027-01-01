@@ -2,9 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The page frame does not observe the Host context, which publishes several
-/// times per setting edit: each redraw would update every control on the page.
-/// A view that shows Host state observes it itself.
+/// The page frame does not observe the Host context: each redraw would update
+/// every control on the page. A view that shows Host state observes it itself.
 struct TrainerHostView<Model: TrainerHostModel>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -20,9 +19,7 @@ struct TrainerHostView<Model: TrainerHostModel>: View {
     var body: some View {
         TrainerWorkbenchViewport(navigation: context.navigation) {
             VStack(alignment: .leading, spacing: theme.pageSpacing) {
-                let management = TrainerManagementGroupSource(changes: context.objectWillChange) {
-                    context.managementGroups(localization: localization, theme: theme)
-                }
+                let management = context.managementSource(localization: localization, theme: theme)
                 TrainerHostSearchRegion(context: context, management: management)
                 context.presentation.content()
                     .environment(\.trainerManagementGroups, management)
@@ -125,13 +122,12 @@ extension TrainerWorkbenchSearchCatalog {
                 .compactMap { group, action -> (result: Result, keys: [String])? in
                 let id = management.resultID(for: action.id)
                 guard seen.insert(id).inserted else { return nil }
-                let isAvailable = action.isEnabled
                 let result = Result(id: id, title: action.title, detail: detail, icon: action.icon,
                     sectionID: management.sectionID, targetID: group.pageTargetID(for: action.id), fallbackID: "management.group." + group.id,
                     relevance: TrainerWorkbenchSearch.relevance(query, titles: [action.title] +
                         (action.searchTitleKey.map { key in TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) } } ?? [])),
-                    isAvailable: isAvailable, canNavigate: true,
-                    unavailableReason: isAvailable ? nil : action.searchUnavailableReason.map { localization.string($0) },
+                    isAvailable: source.availability(of: action).enabled, canNavigate: true,
+                    unavailableReason: source.availability(of: action).reason.map { localization.string($0) },
                     onNavigate: {})
                 return (result, [management.titleKey] + (action.searchTitleKey.map { [$0] } ?? []) + action.searchAliasKeys
                                 + (management.aliasKeysByActionID[action.id] ?? []))
@@ -153,13 +149,7 @@ extension TrainerWorkbenchSearchCatalog {
         Self(query: query, placeholderKey: placeholderKey, emptyLabelKey: emptyLabelKey) { query, localization in
             search(query, localization).map { result in
                 guard let select = sections.first(where: { $0.id == result.sectionID })?.onSelect else { return result }
-                return Result(id: result.id, title: result.title, detail: result.detail, icon: result.icon,
-                    sectionID: result.sectionID, targetID: result.targetID, fallbackID: result.fallbackID,
-                    relevance: result.relevance, isAvailable: result.isAvailable, canNavigate: result.canNavigate,
-                    unavailableReason: result.unavailableReason, onNavigate: {
-                        result.onNavigate()
-                        select()
-                    })
+                return result.then(select)
             }
         }
     }

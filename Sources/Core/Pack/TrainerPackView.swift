@@ -8,18 +8,30 @@ struct TrainerPackView: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        @Bindable var sheets = model
-        let confirming = model.management.confirming
-        let question = confirming.map { localization.string($0.entry.title) } ?? ""
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ForEach(model.workbench.sections) { TrainerPackSection(model: model, section: $0) }
         }
         .trainerLocalizedFields(localization)
+        .modifier(TrainerPackPresentations(model: model))
+    }
+}
+
+/// The page's sheets and questions. Opening one does not touch the page itself.
+private struct TrainerPackPresentations: ViewModifier {
+    let model: TrainerPackModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    func body(content: Content) -> some View {
+        @Bindable var sheets = model
+        @Bindable var management = model.management
+        let confirming = management.confirming
+        let question = confirming.map { localization.string($0.entry.title) } ?? ""
+        content
         .sheet(isPresented: $sheets.shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }
-        .sheet(isPresented: $sheets.management.profilesPresented) {
+        .sheet(isPresented: $management.profilesPresented) {
             TrainerPackProfiles(model: model, help: model.workbench.management?.profiles?.help ?? "")
         }
-        .sheet(isPresented: $sheets.management.diagnosticsPresented) {
+        .sheet(isPresented: $management.diagnosticsPresented) {
             TrainerPackDiagnostics(model: model, help: model.workbench.management?.diagnostics?.help ?? "")
         }
         // Both buttons resolve their own question. SwiftUI can dismiss the alert before the action runs.
@@ -29,8 +41,8 @@ struct TrainerPackView: View {
         } message: { asked in
             Text(asked.entry.confirm.map { localization.string($0) } ?? "")
         }
-        .trainerDismissOnPageHidden([$sheets.shortcutSettingsPresented, $sheets.management.profilesPresented,
-                                     $sheets.management.diagnosticsPresented]) {
+        .trainerDismissOnPageHidden([$sheets.shortcutSettingsPresented, $management.profilesPresented,
+                                     $management.diagnosticsPresented]) {
             model.cancelMaintenance()
             model.cancelActionQuestion()
         }

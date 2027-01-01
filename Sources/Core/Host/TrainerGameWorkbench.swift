@@ -215,11 +215,17 @@ package struct TrainerWorkbenchSearchCatalog {
         package let targetID: String?
         package let fallbackID: String?
         let relevance: Int
-        package let isAvailable: Bool
+        // A destination is fixed for its query. Whether its control can be used
+        // now is read by the row that shows it, and again on each use, so a
+        // changed permission does not rebuild the results.
+        private let availability: @MainActor () -> Bool
+        private let navigable: Bool?
+        private let reason: @MainActor () -> String?
+        package private(set) var onNavigate: @MainActor () -> Void
+        @MainActor package var isAvailable: Bool { availability() }
         /// A disabled action can still have a section the user can reveal.
-        package let canNavigate: Bool
-        package let unavailableReason: String?
-        package let onNavigate: @MainActor () -> Void
+        @MainActor package var canNavigate: Bool { navigable ?? isAvailable }
+        @MainActor package var unavailableReason: String? { reason() }
 
         package init(
             id: String,
@@ -230,9 +236,9 @@ package struct TrainerWorkbenchSearchCatalog {
             targetID: String? = nil,
             fallbackID: String? = nil,
             relevance: Int = 2,
-            isAvailable: Bool = true,
+            isAvailable: @autoclosure @escaping @MainActor () -> Bool = true,
             canNavigate: Bool? = nil,
-            unavailableReason: String? = nil,
+            unavailableReason: @autoclosure @escaping @MainActor () -> String? = nil,
             onNavigate: @escaping @MainActor () -> Void
         ) {
             self.id = id
@@ -243,10 +249,19 @@ package struct TrainerWorkbenchSearchCatalog {
             self.targetID = targetID
             self.fallbackID = fallbackID
             self.relevance = relevance
-            self.isAvailable = isAvailable
-            self.canNavigate = canNavigate ?? isAvailable
-            self.unavailableReason = unavailableReason
+            availability = isAvailable
+            navigable = canNavigate
+            reason = unavailableReason
             self.onNavigate = onNavigate
+        }
+
+        func then(_ reveal: @escaping @MainActor () -> Void) -> Self {
+            var result = self
+            result.onNavigate = { [onNavigate] in
+                onNavigate()
+                reveal()
+            }
+            return result
         }
     }
 

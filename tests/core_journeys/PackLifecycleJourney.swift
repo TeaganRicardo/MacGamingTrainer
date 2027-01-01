@@ -138,7 +138,7 @@ private final class Journey {
     /// outlasts the look that ends a trial, which would hide a missing notice.
     func settle(_ seconds: TimeInterval = trialSeconds + 0.5) {
         var last = Date()
-        let watching = application.objectWillChange.sink { last = Date() }
+        let watching = application.objectWillChange.merge(with: application.lifecycleChanges).sink { last = Date() }
         wait("a quiet App") { Date().timeIntervalSince(last) > seconds }
         watching.cancel()
     }
@@ -1623,6 +1623,11 @@ private func changes(_ app: Journey, game: String) throws {
     // The dot follows this game's connection alone. Settings keep the color
     // that was observed before them, while a click on the card shows at once.
     let indicator = TrainerGameStatusIndicator(context: available)
+    // Nothing that this game does may redraw the other one or the App menu.
+    let unaffected = app.context(Journey.other)!, otherState = TrainerGameStatusIndicator(context: unaffected).state
+    var otherRedraws = 0, menuRedraws = 0
+    let otherDrawn = unaffected.objectWillChange.sink { otherRedraws += 1 }
+    let menuDrawn = app.application.objectWillChange.sink { menuRedraws += 1 }
     func colors(_ work: () -> Void, until message: String, _ ready: () -> Bool) -> Set<TrainerGameStatusIndicator.State> {
         var seen: Set<TrainerGameStatusIndicator.State> = [], reserved = false
         let observer = available.session.observeStatus { _, status in
@@ -1662,6 +1667,11 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the withdrawn refusal") { available.session.hasNothingPending && available.model.hostActionsEnabled }
     guard colors(available.performConnectionAction, until: "a manual connect", { available.model.connected }) == [.busy],
           indicator.state == .connected else { fail("a manual connect was not shown") }
+    guard otherRedraws == 0, menuRedraws == 0, TrainerGameStatusIndicator(context: unaffected).state == otherState else {
+        fail("one game's work redrew the other game \(otherRedraws) times and the App menu \(menuRedraws) times")
+    }
+    otherDrawn.cancel()
+    menuDrawn.cancel()
     let writes = count("set_gold")
 
     // The installed declaration (not a caller's interaction label) proves
@@ -2014,7 +2024,7 @@ private func recovery(_ app: Journey) throws {
         fail("The return was given up: \(app.library.rows)")
     }
     app.localization.unregisterModulePresentation(prefix: "referencePack.")
-    app.application.objectWillChange.send()
+    app.application.lifecycleChanges.send()
     app.wait("the return to version 2") { app.version() == "2.0.0" && app.status() == app.notStarted("3.1.0") && app.value("gifts") == .integer(0) }
     expectKeys(["G", "H"], "rejected trial with an edit")
     app.wait("the refused prefix") { app.status(Journey.other) == .refused(TrainerTextToken(key: "host.modules.refused.conflict")) }

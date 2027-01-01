@@ -53,6 +53,19 @@ struct TrainerConnectionStatusCard: View {
         self.onPrimaryOverride = onPrimaryOverride
     }
 
+    /// Everything the card shows. What its buttons do is resolved again on each click.
+    struct Reading: Equatable {
+        let primaryTitle: TrainerTextToken?
+        let primaryHelp: TrainerTextToken?
+        let primaryEnabled, offersLaunch, refreshEnabled: Bool
+    }
+
+    var reading: Reading {
+        Reading(primaryTitle: showsPrimaryButton ? primaryButtonTitle : nil, primaryHelp: primaryButtonHelp,
+                primaryEnabled: primaryActionEnabled, offersLaunch: onLaunch != nil,
+                refreshEnabled: backendAvailable && refreshEnabled)
+    }
+
     var primaryActionTitleKey: String {
         if localDisconnect { return "host.disconnectGame" }
         if !backendAvailable { return "host.restartBackend" }
@@ -81,24 +94,21 @@ struct TrainerConnectionStatusCard: View {
         !backendAvailable || primaryActionOverride != nil || connectionMode != .offlineOnly
     }
 
-    private var primaryButtonTitle: String {
-        if !backendAvailable && !localDisconnect { return localization.localized("host.restartBackend") }
-        if let primaryActionOverride {
+    private var primaryButtonTitle: TrainerTextToken {
+        if backendAvailable || localDisconnect, let primaryActionOverride {
             switch primaryActionOverride {
             case .action(let title, _, _, _), .unavailable(let title, _):
-                return localization.string(title)
+                return title
             }
         }
-        return localization.localized(primaryActionTitleKey)
+        return TrainerTextToken(key: primaryActionTitleKey)
     }
 
-    private var primaryButtonHelp: String? {
+    private var primaryButtonHelp: TrainerTextToken? {
         guard backendAvailable || localDisconnect, let primaryActionOverride else { return nil }
         switch primaryActionOverride {
-        case .action(_, _, let help, _):
-            return help.map { localization.string($0) }
-        case .unavailable(_, let reason):
-            return localization.string(reason)
+        case .action(_, _, let help, _): return help
+        case .unavailable(_, let reason): return reason
         }
     }
 
@@ -118,24 +128,25 @@ struct TrainerConnectionStatusCard: View {
     }
 
     var body: some View {
+        let shown = reading
         HStack(spacing: 0) {
-            if showsPrimaryButton {
+            if let title = shown.primaryTitle.map({ localization.string($0) }) {
                 let button = TrainerPrimaryActionButton(
-                    title: primaryButtonTitle,
-                    enabled: primaryActionEnabled,
+                    title: title,
+                    enabled: shown.primaryEnabled,
                     widthRole: .connection,
                     action: performPrimaryAction
                 )
                 .contentTransition(.opacity)
                 .animation(
                     TrainerMotion.animation(.transientFeedback),
-                    value: primaryButtonTitle
+                    value: title
                 )
-                button.help(primaryButtonHelp ?? "")
+                button.help(shown.primaryHelp.map { localization.string($0) } ?? "")
             }
             Spacer(minLength: 8)
             TrainerActionButton(
-                                enabled: backendAvailable && refreshEnabled,
+                                enabled: shown.refreshEnabled,
                                 action: onRefresh) {
                 TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
                     .frame(width: theme.sidebarTrailingColumnWidth)

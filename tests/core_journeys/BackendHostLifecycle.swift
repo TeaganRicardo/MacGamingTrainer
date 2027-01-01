@@ -136,11 +136,30 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let appeared = trackInvalidation { _ = model.number("current") }
     report()
     guard appeared() else { fail("first reading was not published") }
+    // The same report again is not news to anyone.
+    let pageChanged = trackInvalidation {
+        for group in model.workbench.sections.flatMap(\.groups) {
+            guard case .rows(let rows) = group else { continue }
+            for row in rows { _ = (model.unavailableReason(row), model.controlGeneration(row.id), model.number(row.id)) }
+        }
+        _ = (model.number("current"), model.number("maximum"), model.choices("choice"), model.choices("subject"))
+    }
+    // What the sidebar and the page frame show of this game.
+    func trackHost() -> () -> Bool {
+        trackInvalidation {
+            _ = (model.connected, model.waiting, model.connectionStatus, model.connectionDetailText, model.connectionMode,
+                 model.hostActionsEnabled, model.canRefreshFromHost, model.waitingConnectionActivity,
+                 model.primaryConnectionAction, model.localDisconnectAvailable, model.hostCurrentIssues)
+        }
+    }
+    let hostChanged = trackHost()
+    report()
+    guard !pageChanged(), !hostChanged() else { fail("an identical report was published again") }
     let rowChanged = trackInvalidation { _ = (model.togglePresentation(row), model.controlGeneration(row.id)) }
     let amountChanged = trackInvalidation { _ = model.number("current") }
     let maximumChanged = trackInvalidation { _ = model.number("maximum") }
     report(update: ("current", ["value": 13]))
-    guard amountChanged(), !maximumChanged(), !rowChanged(), model.number("current") == 13 else {
+    guard amountChanged(), !maximumChanged(), !rowChanged(), !hostChanged(), model.number("current") == 13 else {
         fail("one changed reading did not invalidate just its own readers")
     }
     let amountLost = trackInvalidation { _ = model.number("current") }
@@ -150,8 +169,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         fail("retiring a reading invalidated an unrelated control or kept the stale amount")
     }
     session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
-    guard waitUntil(waitBudget, { session.hasNothingPending }), !rowChanged() else {
-        fail("an ordinary observation invalidated a separate admitted control")
+    guard waitUntil(waitBudget, { session.hasNothingPending }), !rowChanged(), !hostChanged() else {
+        fail("an ordinary observation invalidated a separate admitted control or the sidebar")
     }
     session.send("read", operation: "fixture.read", interaction: .barrier, announceSuccess: false)
     guard rowChanged(), model.unavailableReason(row)?.key == "host.workbench.busy" else { fail("barrier was not published") }
@@ -159,6 +178,14 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     guard waitUntil(waitBudget, { session.hasNothingPending }), unblocked(), model.unavailableReason(row) == nil else {
         fail("the control remained blocked after its barrier")
     }
+    // The last reading above was withdrawn. Bring it back first.
+    report()
+    let attached = trackHost(), amountKept = trackInvalidation { _ = model.number("current") }
+    report(connected: true)
+    guard attached(), !amountKept(), model.connected else { fail("a real connection did not reach just the sidebar") }
+    let released = trackHost()
+    report()
+    guard released(), !model.connected else { fail("a real disconnect did not reach the sidebar") }
 
     // A sidebar request waits behind the page's own work. It is connection
     // activity from the click on, leaves once, and only if it still applies.
