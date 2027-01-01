@@ -170,6 +170,13 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         hostModel = model
         presentation = makePresentation(model)
         makePage = { AnyView(TrainerHostView(context: $0, model: model)) }
+        services.feedback.setIssueProvider(observing: model) { [weak model] in
+            model?.hostCurrentIssues ?? []
+        }
+        let target = services.targetObservation
+        lastKnownTargetProcessIdentifier = target.processIdentifier
+        previousBackendAvailable = false
+        previousConnected = model.connected
         if descriptor.supportsSaveManagement {
             toolWindows.makeSaveManagementAction = { [weak self] localization, theme in
                 .init(canOpen: { [weak self] in self?.canOpenSaveManagementFromHost == true },
@@ -178,13 +185,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
                       })
             }
         }
-        services.feedback.setIssueProvider(observing: model) { [weak model] in
-            model?.hostCurrentIssues ?? []
-        }
-        let target = services.targetObservation
-        lastKnownTargetProcessIdentifier = target.processIdentifier
-        previousBackendAvailable = false
-        previousConnected = model.connected
         notifyTargetLifetime(target)
         connectionPolicy.observeTarget(running: target.isRunning, launchGeneration: target.launchGeneration)
         model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
