@@ -138,6 +138,19 @@ def main() -> None:
                 assert line, f"Worker exited early on {req_id}"
                 return _decode_reply(session, line)
 
+            def apply(req_id: str, workspace: dict) -> dict | None:
+                """Apply to SaveData. Only macOS can tell that the game is closed, so elsewhere
+                the Worker must refuse and leave the file alone."""
+                before = save1.read_bytes()
+                reply = send(req_id, "save_editor_apply", {**workspace, "expectedTarget": key1})
+                if sys.platform == "linux":
+                    assert not reply["ok"] and reply["error"]["code"] == "target_unidentified", reply
+                    assert save1.read_bytes() == before
+                    return None
+                assert reply["ok"], reply
+                verify_checksum(save1.read_bytes())
+                return reply["result"]
+
             # 1. Inventory must discover both files without guessing a default.
             inv = send("inv", "save_editor_inventory", {"language": "en"})
             assert inv["ok"], inv
@@ -203,36 +216,30 @@ def main() -> None:
             # Preview MUST NOT write to disk.
             assert save1.read_bytes() == original1
 
-            # Apply edits and verify receipt, recomputed SHA-256 checksum, preserved opaque fields, and untouched sibling.
-            r_apply = send("apply", "save_editor_apply", {
-                "workspaceId": ws_id, "baselineGeneration": gen, "expectedTarget": key1,
-            })
-            assert r_apply["ok"], r_apply
-            receipt = r_apply["result"]
-            assert receipt["verified"] is True
-            assert receipt.get("hot") is False and receipt["runtimeReloaded"] is False
-            snap_id = receipt["previousSnapshotId"]
-            assert snap_id, receipt
-
-            updated_bytes = save1.read_bytes()
-            assert updated_bytes != original1
-            verify_checksum(updated_bytes)
-            parsed = json.loads(updated_bytes.decode("utf-8"))
-            assert int(parsed["Coins"]) == 98765
-            assert int(parsed["AdventureStars"]) == 25
-            assert parsed["BoughtPowerups"].count("POWER") == 5
-            assert parsed["BoughtPowerups"].count("ARMOR") == 1
-            assert int(parsed["EggData"]["PEPPINO"]["total"]) == 1000
-            assert parsed["AlwaysQuickTreasureAnim"] is True
-            assert parsed["Achievements"] == ["DO_NOT_TOUCH"]
-            assert parsed["OpaqueFutureField"] == {"nested": [1, 2, 3], "note": "preserve verbatim"}
+            # Apply changes only the staged values and leaves the sibling alone.
+            receipt = apply("apply", {"workspaceId": ws_id, "baselineGeneration": gen})
             assert save2.read_bytes() == original2
-
-            # Close workspace and restore exact original SaveData bytes via Core Save!
             assert send("close1", "save_editor_close", {"workspaceId": ws_id})["ok"]
-            r_restore = send("restore", "core.save.restore", {"snapshotId": snap_id, "preserveCurrent": True})
-            assert r_restore["ok"], r_restore
-            assert save1.read_bytes() == original1
+            if receipt:
+                assert receipt["verified"] is True
+                assert receipt.get("hot") is False and receipt["runtimeReloaded"] is False
+                snap_id = receipt["previousSnapshotId"]
+                assert snap_id, receipt
+
+                parsed = json.loads(save1.read_bytes().decode("utf-8"))
+                assert int(parsed["Coins"]) == 98765
+                assert int(parsed["AdventureStars"]) == 25
+                assert parsed["BoughtPowerups"].count("POWER") == 5
+                assert parsed["BoughtPowerups"].count("ARMOR") == 1
+                assert int(parsed["EggData"]["PEPPINO"]["total"]) == 1000
+                assert parsed["AlwaysQuickTreasureAnim"] is True
+                assert parsed["Achievements"] == ["DO_NOT_TOUCH"]
+                assert parsed["OpaqueFutureField"] == {"nested": [1, 2, 3], "note": "preserve verbatim"}
+
+                # Core Save restores the exact original SaveData bytes.
+                r_restore = send("restore", "core.save.restore", {"snapshotId": snap_id, "preserveCurrent": True})
+                assert r_restore["ok"], r_restore
+                assert save1.read_bytes() == original1
 
             # Fresh SaveData2 (scalar EggData={"total":0.0}) opens cleanly!
             r_open2 = send("o2", "save_editor_open", {"contract": 1, "source": key2, "language": "en"})
@@ -255,6 +262,9 @@ def main() -> None:
             # What the editor cannot represent stays exactly as it is.
             unusual = with_valid_checksum(unsigned.decode().replace('"TotalCoins":5000.0', '"TotalCoins":1e300')
                                           .replace('["POWER","POWER","ARMOR"]', '["POWER",7]')
+                                          .replace('"AdventureStars":7.0', '"AdventureStars":-0.5')
+                                          .replace('"LifetimeCoins":5000.0', '"LifetimeCoins":9007199254740993')
+                                          .replace('"SelectedMaxWeapons":6', '"SelectedMaxWeapons":6.5')
                                           .replace('"total":5.0', '"total":-1e300'))
             save1.write_bytes(unusual)
             r_odd = send("o_odd", "save_editor_open", {"contract": 1, "source": key1, "language": "en"})
@@ -264,14 +274,46 @@ def main() -> None:
             rows = send("q_odd", "save_editor_query", {"workspaceId": odd["workspaceId"], "language": "en"})
             assert rows["ok"], rows
             shown = {row["id"] for row in rows["result"]["rows"]}
-            assert "coins" in shown and not shown & {"totalCoins", "egg:ANTONIO", "powerup:POWER"}, shown
+            assert "coins" in shown and not shown & {
+                "totalCoins", "lifetimeCoins", "adventureStars", "selectedMaxWeapons", "egg:ANTONIO", "powerup:POWER",
+            }, shown
             assert send("s_odd", "save_editor_stage", {**odd, "entryId": "coins", "operation": "set", "value": 1})["ok"]
-            r_odd = send("a_odd", "save_editor_apply", {**odd, "expectedTarget": key1})
-            assert r_odd["ok"], r_odd
+            apply("a_odd", odd)
             changed = save1.read_bytes()
-            verify_checksum(changed)
-            for kept in (b'"TotalCoins":1e300', b'"BoughtPowerups":["POWER",7]', b'"ANTONIO":{"total":-1e300}'):
+            for kept in (b'"TotalCoins":1e300', b'"BoughtPowerups":["POWER",7]', b'"ANTONIO":{"total":-1e300}',
+                         b'"AdventureStars":-0.5', b'"LifetimeCoins":9007199254740993', b'"SelectedMaxWeapons":6.5'):
                 assert kept in changed, kept
+            assert send("c_odd", "save_editor_close", {"workspaceId": odd["workspaceId"]})["ok"]
+
+            # A decimal is shown as it is, the whole number beside it is another
+            # value, and one the player did not change keeps its own bytes.
+            exact = with_valid_checksum(unsigned.decode().replace('"Coins":1234.0', '"Coins":12.5')
+                                        .replace('"TotalCoins":5000.0', '"TotalCoins":0.30000000000000004')
+                                        .replace('"LifetimeCoins":5000.0', '"LifetimeCoins":1.50')
+                                        .replace('"total":42.0', '"total":41.75'))
+            save1.write_bytes(exact)
+            r_dec = send("o_dec", "save_editor_open", {"contract": 1, "source": key1, "language": "en"})
+            assert r_dec["ok"], r_dec
+            dec = {"workspaceId": r_dec["result"]["workspaceId"], "baselineGeneration": r_dec["result"]["baselineGeneration"]}
+            assert send("t_dec", "save_editor_target", {**dec, "target": key1})["ok"]
+            rows = send("q_dec", "save_editor_query", {"workspaceId": dec["workspaceId"], "language": "en"})
+            assert rows["ok"], rows
+            by_id = {row["id"]: row for row in rows["result"]["rows"]}
+            for entry_id, value in {"coins": 12.5, "totalCoins": 0.30000000000000004, "lifetimeCoins": 1.5,
+                                    "egg:PEPPINO": 41.75}.items():
+                row = by_id[entry_id]
+                assert (row["valueType"], row["value"], row["displayValue"]) == ("number", value, str(value)), row
+            for index, (entry_id, value) in enumerate([("coins", 12), ("lifetimeCoins", 1.5), ("egg:PEPPINO", 42.25)]):
+                reply = send(f"s_dec{index}", "save_editor_stage",
+                             {**dec, "entryId": entry_id, "operation": "set", "value": value})
+                assert reply["ok"], (entry_id, reply)
+            for index, (entry_id, value) in enumerate([("selectedMaxWeapons", 6.5), ("coins", -1), ("egg:PEPPINO", 1e12)]):
+                assert not send(f"r_dec{index}", "save_editor_stage",
+                                {**dec, "entryId": entry_id, "operation": "set", "value": value})["ok"], entry_id
+            if apply("a_dec", dec):
+                changed = save1.read_bytes()
+                for kept in (b'"Coins":12.0,', b'"LifetimeCoins":1.50,', b'"TotalCoins":0.30000000000000004,', b'"total":42.25}'):
+                    assert kept in changed, kept
         finally:
             if proc.stdin:
                 proc.stdin.close()

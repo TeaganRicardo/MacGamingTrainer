@@ -153,12 +153,135 @@ static int vsRunProfileValue(const VSLive *live, char **arguments, VSResult *res
     return VS_DONE;
 }
 
+/* ---------- What the game recorded ---------- */
+
+/* A call that returns normally may still have done nothing, so an action is
+ * confirmed only by something the game itself keeps about its effect. */
+typedef enum {
+    VS_PROOF_SCREEN, /* screens waiting to open */
+    VS_PROOF_PICKUP, /* pickups and coin drops on the stage */
+    VS_PROOF_LIGHTS, /* light sources on the stage */
+    VS_PROOF_HOMING, /* gems flying to the player */
+    VS_PROOF_DAMAGE, /* health of the enemies on the stage */
+    VS_PROOF_FEVER,  /* time left in Gold Fever */
+    VS_PROOF_FINGER, /* time since Gold Finger started */
+    VS_PROOF_WAVE,   /* what the stage spawns */
+} VSProof;
+
+/* `amount` grows with the effect. A wave has no amount and only changes. */
+typedef struct {
+    bool known;
+    double amount;
+    const void *list;
+    int32_t mode;
+} VSRecord;
+
+static bool vsCount(Object *list, double *total) {
+    int32_t count = 0;
+    Class *type = list ? vsManaged.object_get_class(list) : NULL;
+    if (!type || strcmp(vsManaged.class_get_name(type), "List`1") ||
+        !vsGet(list, vsFindField(type, "_size", "Int32", false), &count) || count < 0) return false;
+    *total += count;
+    return true;
+}
+
+/* One slot is {int hashCode, int next, T value}; a free one has a negative hash. */
+static bool vsCountHoming(Object *owner, Field *field, double *total) {
+    typedef struct { int32_t hash, next; Object *value; } Slot;
+    Object *set = NULL, *slots = NULL;
+    int32_t used = 0;
+    if (!vsGet(owner, field, &set) || !set) return false;
+    Class *type = vsManaged.object_get_class(set);
+    if (!vsGet(set, vsFindField(type, "_lastIndex", "Int32", false), &used) ||
+        !vsGet(set, vsFindField(type, "_slots", NULL, false), &slots) || used < 0) return false;
+    if (!slots) return used == 0;
+    Class *array = vsManaged.object_get_class(slots);
+    if (vsManaged.class_get_rank(array) != 1 || vsManaged.array_element_size(array) != (int)sizeof(Slot) ||
+        (uint32_t)used > vsManaged.array_length(slots)) return false;
+    const Slot *slot = (const Slot *)((const uint8_t *)slots + vsManaged.array_object_header_size());
+    for (int32_t i = 0; i < used; ++i) {
+        uint8_t homing = 0;
+        if (slot[i].hash < 0 || !slot[i].value) continue;
+        if (!vsIsObject(slot[i].value, vsClass.pickup) || !vsGet(slot[i].value, vsField.pickupHoming, &homing))
+            return false;
+        *total += homing != 0;
+    }
+    return true;
+}
+
+static VSRecord vsReadRecord(const VSLive *live, VSProof proof) {
+    VSRecord out = {0};
+    Object *stage = vsGetObject(live->manager, vsField.gmStage, vsClass.stage), *object = NULL;
+    uint8_t active = 0;
+    float elapsed = 0, duration = 0;
+    switch (proof) {
+    case VS_PROOF_SCREEN:
+        out.known = vsGet(live->manager, vsField.gmScreens, &object) && vsCount(object, &out.amount);
+        break;
+    case VS_PROOF_PICKUP:
+        if (!vsField.pickupItems || !vsManaged.class_is_inited(vsClass.pickupManager)) break;
+        vsManaged.field_static_get_value(vsField.pickupItems, &object);
+        out.known = vsCount(object, &out.amount) && vsGet(live->manager, vsField.gmCoinDrops, &object) &&
+                    vsCount(object, &out.amount);
+        break;
+    case VS_PROOF_LIGHTS:
+        out.known = vsCall(vsMethod.activeDestructibles, NULL, NULL, &object) && vsCount(object, &out.amount);
+        break;
+    case VS_PROOF_HOMING:
+        out.known = vsCountHoming(live->manager, vsField.gmGems, &out.amount) &&
+                    vsCountHoming(live->manager, vsField.gmBloodGems, &out.amount);
+        break;
+    case VS_PROOF_DAMAGE: {
+        VSList enemies;
+        out.known = vsOpenList(stage, vsField.stageEnemies, vsClass.enemy, sizeof(Object *), &enemies);
+        for (int32_t i = 0; out.known && i < enemies.count; ++i) {
+            float health = 0;
+            out.known = vsGet(vsListObject(&enemies, i), vsField.enemyHealth, &health) && isfinite(health);
+            if (health > 0) out.amount -= health;
+        }
+        break;
+    }
+    case VS_PROOF_FEVER:
+        if (!vsField.feverCurrent || !vsManaged.class_is_inited(vsClass.goldFeverController)) break;
+        vsManaged.field_static_get_value(vsField.feverCurrent, &object);
+        out.known = vsIsObject(object, vsClass.goldFeverController) && vsGet(object, vsField.feverActive, &active) &&
+                    vsGet(object, vsField.feverElapsed, &elapsed) && vsGet(object, vsField.feverDuration, &duration);
+        out.amount = active ? (double)duration - elapsed : 0;
+        break;
+    case VS_PROOF_FINGER:
+        object = vsGetObject(live->manager, vsField.gmGoldFinger, vsClass.goldFingerManager);
+        out.known = vsGet(live->manager, vsField.gmFingerActive, &active) &&
+                    vsGet(object, vsField.fingerElapsed, &elapsed);
+        out.amount = active ? -(double)elapsed : -INFINITY;
+        break;
+    case VS_PROOF_WAVE:
+        out.known = vsGet(stage, vsField.stageSpawnType, &out.mode) &&
+                    vsGet(stage, vsField.stageEnemyTypes, &object) && vsCount(object, &out.amount);
+        out.list = object;
+        break;
+    }
+    return out;
+}
+
+static bool vsRecorded(VSProof proof, VSRecord before, VSRecord after) {
+    if (!before.known || !after.known) return false;
+    return after.amount > before.amount ||
+           (proof == VS_PROOF_WAVE &&
+            (after.amount != before.amount || after.list != before.list || after.mode != before.mode));
+}
+
 /* ---------- Run actions ---------- */
 
-static int vsInvokeAction(const Method *method, Object *owner, void **arguments, VSResult *result) {
+/* A method that returns what it made proves itself with that object. */
+static int vsInvokeAction(const VSLive *live, const Method *method, Object *owner, void **arguments, VSProof proof,
+                          VSResult *result) {
     if (!method || !owner) return VS_REFUSED;
+    Object *made = NULL;
+    int32_t id = 0;
+    const VSRecord before = vsReadRecord(live, proof);
     result->started = true;
-    result->confirmed = vsCall(method, owner, arguments, NULL);
+    result->confirmed = vsCall(method, owner, arguments, &made) &&
+                        (vsUnityAlive(made, &id) || vsRecorded(proof, before, vsReadRecord(live, proof)));
     return VS_DONE;
 }
 
@@ -178,33 +301,37 @@ static int vsRunAction(const VSLive *live, char **arguments, VSResult *result) {
         return VS_DONE;
     }
     if (!strcmp(action, "triggerVacuum"))
-        return vsInvokeAction(vsMethod.vacuum, manager, (void *[]){character}, result);
+        return vsInvokeAction(live, vsMethod.vacuum, manager, (void *[]){character}, VS_PROOF_HOMING, result);
     if (!strcmp(action, "clearEnemies")) {
         bool flash = true, dark = false;
         float volume = 1.8f;
         int32_t weapon = 0;
         if (!vsEnumValue(vsClass.weaponType, "ROSARY", &weapon)) return VS_REFUSED;
-        return vsInvokeAction(vsMethod.rosary, manager, (void *[]){&flash, &volume, &weapon, &dark}, result);
+        return vsInvokeAction(live, vsMethod.rosary, manager, (void *[]){&flash, &volume, &weapon, &dark},
+                              VS_PROOF_DAMAGE, result);
     }
     if (!strcmp(action, "triggerGoldFever")) {
         float milliseconds = 10000.0f;
-        return vsInvokeAction(vsMethod.goldFever, manager, (void *[]){&milliseconds}, result);
+        return vsInvokeAction(live, vsMethod.goldFever, manager, (void *[]){&milliseconds}, VS_PROOF_FEVER, result);
     }
     if (!strcmp(action, "triggerGoldFinger"))
-        return vsInvokeAction(vsMethod.goldFinger,
+        return vsInvokeAction(live, vsMethod.goldFinger,
                               vsGetObject(manager, vsField.gmGoldFinger, vsClass.goldFingerManager),
-                              (void *[]){character}, result);
+                              (void *[]){character}, VS_PROOF_FINGER, result);
     if (!strcmp(action, "openMerchant")) {
         int32_t inventory = 0;
-        return vsInvokeAction(vsMethod.enterShop, manager, (void *[]){character, &inventory, NULL}, result);
+        return vsInvokeAction(live, vsMethod.enterShop, manager, (void *[]){character, &inventory, NULL},
+                              VS_PROOF_SCREEN, result);
     }
     if (!strcmp(action, "openArcanaSelection")) {
         int32_t page = 0;
-        return vsInvokeAction(vsMethod.openArcana, manager, (void *[]){&page, character}, result);
+        return vsInvokeAction(live, vsMethod.openArcana, manager, (void *[]){&page, character}, VS_PROOF_SCREEN,
+                              result);
     }
     if (!strcmp(action, "openSurvarotSelection")) {
         int32_t cards = 5;
-        return vsInvokeAction(vsMethod.openSurvarots, manager, (void *[]){&cards, character}, result);
+        return vsInvokeAction(live, vsMethod.openSurvarots, manager, (void *[]){&cards, character}, VS_PROOF_SCREEN,
+                              result);
     }
     return VS_INVALID;
 }
@@ -317,11 +444,14 @@ static int vsRunRemove(const VSLive *live, char **arguments, VSResult *result) {
     Object *facade = weapon ? vsGetObject(live->manager, vsField.gmWeapons, vsClass.weaponsFacade)
                             : vsGetObject(live->manager, vsField.gmAccessories, vsClass.accessoriesFacade);
     const Method *drop = weapon ? vsMethod.removeWeapon : vsMethod.removeAccessory;
-    if (!facade || !drop) return VS_REFUSED;
+    /* The game removes the first item of a type, so it cannot remove a later one. */
+    if (!facade || !drop || vsHeldEquipment(live, weapon, found.type) != item) return VS_REFUSED;
     VSList list;
     result->started = true;
     result->confirmed = vsCall(drop, facade, (void *[]){&found.type, live->character, &notify}, NULL) &&
-                        vsEquipmentList(live, weapon, &list) && vsHeldEquipment(live, weapon, found.type) != item;
+                        vsEquipmentList(live, weapon, &list);
+    for (int32_t i = 0; result->confirmed && i < list.count; ++i)
+        result->confirmed = vsListObject(&list, i) != item;
     return VS_DONE;
 }
 
@@ -372,11 +502,11 @@ static int vsRunTreasure(const VSLive *live, char **arguments, VSResult *result)
         !vsAssignList(treasure, vsField.treasureChances, "Void(Single)", chances, sizeof(*chances), 3) ||
         !vsAssignList(treasure, vsField.treasurePrizes, "Void(Nullable`1)", prizes, sizeof(*prizes), 5))
         return VS_REFUSED;
+    /* Rolling the level changes only this chest. */
     bool remote = false;
-    result->started = true;
-    result->confirmed = vsCall(vsMethod.treasureLevel, stage, (void *[]){treasure}, NULL) &&
-                        vsCall(vsMethod.makeTreasure, live->manager, (void *[]){&position, treasure, &remote}, NULL);
-    return VS_DONE;
+    if (!vsCall(vsMethod.treasureLevel, stage, (void *[]){treasure}, NULL)) return VS_REFUSED;
+    return vsInvokeAction(live, vsMethod.makeTreasure, live->manager, (void *[]){&position, treasure, &remote},
+                          VS_PROOF_PICKUP, result);
 }
 
 static int vsRunPickup(const VSLive *live, char **arguments, VSResult *result) {
@@ -386,26 +516,28 @@ static int vsRunPickup(const VSLive *live, char **arguments, VSResult *result) {
     VSVector2 position;
     if (!vsEnumValue(vsClass.itemType, arguments[0], &item)) return VS_INVALID;
     if (!vsMethod.makePickup || !vsNearPlayer(live, &position)) return VS_REFUSED;
-    return vsInvokeAction(vsMethod.makePickup, live->manager,
+    return vsInvokeAction(live, vsMethod.makePickup, live->manager,
                           (void *[]){&position, &item, &weapon, &value, &relic, &validate, &remote, &sync, &food},
-                          result);
+                          VS_PROOF_PICKUP, result);
 }
 
 static int vsRunEvent(const VSLive *live, char **arguments, VSResult *result) {
-    static const struct { const char *id, *method; } events[] = {
-        {"CANDYBOX", "fnCandybox"}, {"GOLD_FEVER", "fnGoldFever"}, {"FREE_PASSIVE", "fnPassive"},
-        {"CHICKEN_BONANZA", "fnChicken"}, {"ROSARY", "fnRosary"}, {"LUCK_BOOST", "fnClover"},
-        {"FIREBREATHING", "fnNduja"}, {"PET", "fnPet"}, {"LIGHT_SOURCES", "fnLights"},
-        {"PANIC_TIME", "fnMinuteOfPanic"}, {"CRAB_FEST", "fnCrabFest"}, {"ULTRA_WAVE", "fnUltraWave"},
-        {"SUMMON_MOLISE", "fnSummonMolise"}, {"SUMMON_NIGHT", "fnSummonNight"},
+    static const struct { const char *id, *method; VSProof proof; } events[] = {
+        {"CANDYBOX", "fnCandybox", VS_PROOF_PICKUP}, {"GOLD_FEVER", "fnGoldFever", VS_PROOF_FEVER},
+        {"FREE_PASSIVE", "fnPassive", VS_PROOF_PICKUP}, {"CHICKEN_BONANZA", "fnChicken", VS_PROOF_PICKUP},
+        {"ROSARY", "fnRosary", VS_PROOF_PICKUP}, {"LUCK_BOOST", "fnClover", VS_PROOF_PICKUP},
+        {"FIREBREATHING", "fnNduja", VS_PROOF_PICKUP}, {"PET", "fnPet", VS_PROOF_PICKUP},
+        {"LIGHT_SOURCES", "fnLights", VS_PROOF_LIGHTS}, {"PANIC_TIME", "fnMinuteOfPanic", VS_PROOF_WAVE},
+        {"CRAB_FEST", "fnCrabFest", VS_PROOF_WAVE}, {"ULTRA_WAVE", "fnUltraWave", VS_PROOF_WAVE},
+        {"SUMMON_MOLISE", "fnSummonMolise", VS_PROOF_WAVE}, {"SUMMON_NIGHT", "fnSummonNight", VS_PROOF_WAVE},
     };
-    const char *method = NULL;
-    for (size_t i = 0; i < sizeof(events) / sizeof(*events); ++i)
-        if (!strcmp(events[i].id, arguments[0])) method = events[i].method;
-    if (!method) return VS_INVALID;
     Object *stage = vsGetObject(live->manager, vsField.gmStage, vsClass.stage);
-    return vsInvokeAction(vsFindMethod(vsClass.stageEventManager, method, "Void()", false),
-                          vsGetObject(stage, vsField.stageEvents, vsClass.stageEventManager), NULL, result);
+    for (size_t i = 0; i < sizeof(events) / sizeof(*events); ++i)
+        if (!strcmp(events[i].id, arguments[0]))
+            return vsInvokeAction(live, vsFindMethod(vsClass.stageEventManager, events[i].method, "Void()", false),
+                                  vsGetObject(stage, vsField.stageEvents, vsClass.stageEventManager), NULL,
+                                  events[i].proof, result);
+    return VS_INVALID;
 }
 
 /* ---------- Progression ---------- */
@@ -532,13 +664,15 @@ static bool vsUnlock(const VSLive *live, const VSUnlockPlan *plan, int32_t entry
            vsOpenList(live->config, plan->list, plan->entries, 4, &list) && vsListHasEnum(&list, entry);
 }
 
-/* `only` is one entry's name, or NULL for everything the game data lists. */
-static int vsRunUnlocks(const VSLive *live, const char *group, const char *only, VSResult *result) {
+/* `only` is one entry's name, or NULL for everything the game data lists.
+ * `family` keeps one enum's rows, or NULL for all of the group. */
+static int vsRunUnlocks(const VSLive *live, const char *group, const char *family, const char *only,
+                        VSResult *result) {
     enum { rows = sizeof(kVSUnlocks) / sizeof(*kVSUnlocks) };
     VSUnlockPlan plans[rows];
     int planned = 0, known = 0;
     for (int i = 0; i < rows; ++i) {
-        if (strcmp(kVSUnlocks[i].group, group)) continue;
+        if (strcmp(kVSUnlocks[i].group, group) || (family && strcmp(kVSUnlocks[i].enumName, family))) continue;
         if (!vsMethod.save || !vsPlanUnlock(live, &kVSUnlocks[i], &plans[planned])) return VS_REFUSED;
         known++;
         int32_t entry = 0;
@@ -564,18 +698,27 @@ static int vsRunUnlocks(const VSLive *live, const char *group, const char *only,
 }
 
 static int vsRunBulk(const VSLive *live, char **arguments, VSResult *result) {
-    return vsRunUnlocks(live, arguments[0], NULL, result);
+    return vsRunUnlocks(live, arguments[0], NULL, NULL, result);
 }
 
 static int vsRunUnlock(const VSLive *live, char **arguments, VSResult *result) {
+    const char *entry = arguments[1], *family = NULL;
+    /* A weapon and an item can share a name, so a Collection entry is
+     * <enum>.<name>. */
+    if (!strcmp(arguments[0], "collection")) {
+        char *name = strchr(arguments[1], '.');
+        if (!name) return VS_INVALID;
+        *name = 0;
+        family = arguments[1];
+        entry = name + 1;
+    }
     /* Arcana names are numbered in the game data; the enum holds their names. */
-    const char *entry = arguments[1];
     int32_t arcana = 0;
     if (!strcmp(arguments[0], "arcanas") &&
         (!vsParseWhole(entry, 0, INT32_MAX, &arcana) || !vsIsArcana(arcana) ||
          !(entry = vsEnumName(vsClass.arcanaType, arcana))))
         return VS_INVALID;
-    return vsRunUnlocks(live, arguments[0], entry, result);
+    return vsRunUnlocks(live, arguments[0], family, entry, result);
 }
 
 static int vsRunAddEggs(const VSLive *live, char **arguments, VSResult *result) {
@@ -586,9 +729,12 @@ static int vsRunAddEggs(const VSLive *live, char **arguments, VSResult *result) 
     if (!eggs) eggs = vsService(vsClass.eggManager);
     float before = 0, after = 0, amount = (float)whole;
     if (!eggs || !vsMethod.lightEgg || !vsMethod.save || !vsReadEggCount(live, character, &before)) return VS_REFUSED;
+    /* The game counts in single precision, which cannot hold every large sum. */
+    const double sum = (double)before + whole;
+    if (!isfinite(sum) || sum - before != whole || (double)(float)sum != sum) return VS_REFUSED;
     result->started = true;
     result->confirmed = vsCall(vsMethod.lightEgg, eggs, (void *[]){&character, &amount}, NULL) &&
-                        vsReadEggCount(live, character, &after) && after >= before + amount && vsSave(live);
+                        vsReadEggCount(live, character, &after) && (double)after == sum && vsSave(live);
     return VS_DONE;
 }
 

@@ -86,7 +86,9 @@ struct VampireSurvivorsRequest: Codable, Equatable {
             guard VampireSurvivorsProjection.chests.contains(chest) else { throw invalid() }
             parts = ["spawn_treasure", run, chest]
         case .spawnPickup:
-            parts = ["spawn_pickup", try owner("runOwner"), try entry("pickup", in: catalog.pickups)]
+            let run = try owner("runOwner"), pickup = try text("pickup")
+            guard VampireSurvivorsCatalog.curatedPickupIDs.contains(pickup) else { throw invalid() }
+            parts = ["spawn_pickup", run, pickup]
         case .triggerRandomEvent:
             let run = try owner("runOwner"), event = try text("event")
             guard VampireSurvivorsCatalog.curatedEventIDs.contains(event) else { throw invalid() }
@@ -167,16 +169,23 @@ struct VampireSurvivorsRequest: Codable, Equatable {
         guard status.runtimeReady else { return false }
         if packet == "clear_effects" { return true }
         if let settings { return settings.allSatisfy { $0.0.admits($0.1, status) } }
-        let owner = Self.profileCommands.contains(parts[0]) ? status.profile?.owner : status.run?.owner
-        return status.offlinePlay && owner == parts[1]
+        return status.offlinePlay && owns(status)
+    }
+
+    /// A run or profile command names the owner it was shown for.
+    private func owns(_ status: VampireSurvivorsNativeStatus) -> Bool {
+        let parts = parts
+        return parts.count > 2 &&
+            (Self.profileCommands.contains(parts[0]) ? status.profile?.owner : status.run?.owner) == parts[1]
     }
 
     private static let profileCommands: Set<String> = [
         "profile_value", "set_powerup_rank", "add_golden_eggs", "clear_character_eggs", "unlock_single", "bulk_progression",
     ]
 
-    /// The game library already read back what it wrote. This checks the reading
-    /// that arrives with the receipt, wherever one shows the result.
+    /// The game library already read back what it wrote. This checks that the
+    /// reading that arrives with the receipt is the same owner's and, wherever
+    /// it can, that it shows the result.
     private func proved(_ receipt: VampireSurvivorsNativeReceipt) -> Bool {
         let parts = parts, status = receipt.status
         func same(_ actual: Double?, _ target: String) -> Bool {
@@ -201,6 +210,7 @@ struct VampireSurvivorsRequest: Codable, Equatable {
                 }
             }
         }
+        guard owns(status) else { return false }
         switch parts[0] {
         case "run_value": return same(status.run?.values[parts[2]], parts[3])
         case "profile_value": return same(status.profile?.values[parts[2]], parts[3])
@@ -211,10 +221,18 @@ struct VampireSurvivorsRequest: Codable, Equatable {
                 return pair.count == 2 && (ranks[pair[0]] ?? 0) == Int(pair[1])
             }
         case "clear_character_eggs": return status.profile?.eggs.map { $0[parts[2]] == nil } == true
+        case "add_golden_eggs":
+            guard let eggs = status.profile?.eggs?[parts[2]], let added = Double(parts[3]) else { return false }
+            return eggs >= added
         case "acquire_equipment":
-            return status.run?.equipment?.contains { $0.kind == parts[2] && $0.id == parts[3] } == true
+            guard let level = Int(parts[4]),
+                  let item = status.run?.equipment?.first(where: { $0.kind == parts[2] && $0.id == parts[3] }) else { return false }
+            return item.level >= min(level, item.maxLevel)
         case "set_equipment_level":
-            return status.run?.equipment?.contains { $0.id == parts[4] && $0.level == Int(parts[5]) } == true
+            let instance = parts[2...4].joined(separator: ":")
+            return status.run?.equipment?.contains { $0.instance == instance && $0.level == Int(parts[5]) } == true
+        // Later items move up by one, so the list alone cannot tell which one left.
+        case "remove_equipment": return status.run?.equipment != nil
         default: return true
         }
     }

@@ -34,10 +34,13 @@ enum ConnectedProjectionFixture {
             "profile": ["owner": profile, "isAdventure": false, "values": ["coins": 1234.9, "adventureStars": 7],
                         "powerUps": ["POWER": 2], "eggs": ["ANTONIO": 5]] as [String: Any],
             "run": ["owner": run, "values": ["health": 33.3, "might": Double(Float(1.1)), "level": 12, "kills": 40],
-                    "equipment": [["instance": "weapon:0:WHIP", "id": "WHIP", "kind": "weapon", "level": 3, "maxLevel": 8]]]
-                as [String: Any],
+                    "equipment": [whip("weapon:0:WHIP")]] as [String: Any],
         ]
         return fields.merging(changes) { _, new in new }
+    }
+
+    static func whip(_ instance: String, level: Int = 3) -> [String: Any] {
+        ["instance": instance, "id": "WHIP", "kind": "weapon", "level": level, "maxLevel": 8]
     }
 
     static func bytes(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
@@ -128,6 +131,14 @@ enum ConnectedProjectionFixture {
         let level = live.controls["equippedLevel"]?.variants?["weapon:0:WHIP"]
         try check(level?.minimum == .integer(3) && level?.ceiling == .integer(8), "held equipment is only raised")
         try check(live.controls["clearCharacterEggs"]?.allowedSubjects == ["ANTONIO"], "only held eggs can be cleared")
+        let pair = ["weapon:0:WHIP", "weapon:1:WHIP"]
+        let twins = try page(read(with("run", "equipment", pair.map { whip($0) })), .init(), catalog)
+        try check(twins.controls["removeEquipment"]?.allowedSubjects == ["weapon:0:WHIP"] &&
+                  twins.controls["setEquipmentLevel"]?.allowedSubjects == pair, "only the first of a type can be removed")
+        for (eggs, shown) in [(5, "5"), (1.5, "1.5"), (16_777_216, "16777216"), (1e20, "1e+20")] as [(Double, String)] {
+            let list = try page(read(with("profile", "eggs", ["ANTONIO": eggs])), .init(), catalog).lists?["characters"]
+            try check(list?.first { $0.id == "ANTONIO" }?.detail?.first?.arguments == [shown], "egg count \(eggs)")
+        }
 
         for fields in [try status(["isOnline": true]), try status(["isOnline": NSNull()])] {
             let online = try page(read(fields), .init(), catalog)
@@ -142,12 +153,23 @@ enum ConnectedProjectionFixture {
         let detached = try page(nil, .init(), catalog)
         try check(detached.controls.values.allSatisfy { $0.binding == nil } && detached.controls["health"]?.value == nil,
                   "no game, no readings")
-        for list in ["equipment", "arcanas", "characters", "stages", "secrets", "powerUps", "pickups", "events"] {
+        for list in ["equipment", "arcanas", "characters", "stages", "secrets", "powerUps", "pickups", "events",
+                     "collection"] {
             let rows = detached.lists?[list] ?? []
             try check(!rows.isEmpty && rows.allSatisfy { $0.names?["zh-CN"]?.isEmpty == false && $0.menu == nil },
                       "catalog stays browsable: " + list)
         }
         try check(Set(detached.controls.keys) == Set(live.controls.keys), "a control never disappears")
+
+        // The Collection names every weapon and item, and both of the same name.
+        let found = Set(detached.lists?["collection"]?.map(\.id) ?? [])
+        try check(found.isSuperset(of: catalog.weapons.keys.map { "WeaponType." + $0 }) &&
+                  found.isSuperset(of: ["ItemType.ROAST", "ItemType.RELIC_GRIMOIRE", "ItemType.FB_RAPIDFIRE",
+                                        "WeaponType.FB_RAPIDFIRE"]) &&
+                  detached.controls["unlockTarget"]?.variants?["collection"]?.list == "collection",
+                  "a single unlock covers the whole Collection")
+        try check(detached.lists?["pickups"]?.contains { ["COIN", "COINBAG1", "GEM"].contains($0.id) } == false,
+                  "no pickup the game refuses to make")
     }
 
     // MARK: Requests
@@ -216,6 +238,8 @@ enum ConnectedProjectionFixture {
             ("clear_character_eggs", ["character": .string("ANTONIO")], "clear_character_eggs:\(profile):ANTONIO"),
             ("unlock_single", ["category": .string("stages"), "target": .string("FOREST")],
              "unlock_single:\(profile):stages:FOREST"),
+            ("unlock_single", ["category": .string("collection"), "target": .string("ItemType.FB_RAPIDFIRE")],
+             "unlock_single:\(profile):collection:ItemType.FB_RAPIDFIRE"),
         ]
         for (command, params, packet) in packets {
             let edit = try request(command, params)
@@ -237,6 +261,8 @@ enum ConnectedProjectionFixture {
             ("acquire_equipment", ["item": .string("NOT_AN_ITEM"), "level": .integer(1)]),
             ("grant_arcana", ["arcana": .string("101")]),
             ("trigger_random_event", ["event": .string("NOT_AN_EVENT")]),
+            ("spawn_pickup", ["pickup": .string("COIN")]),
+            ("unlock_single", ["category": .string("collection"), "target": .string("FB_RAPIDFIRE")]),
             ("set_powerup_rank", ["powerup": .string("POWER"), "rank": .integer(6)]),
             ("add_golden_eggs", ["character": .string("ANTONIO"), "amount": .integer(0)]),
             ("unlock_single", ["category": .string("achievements"), "target": .string("FOREST")]),
@@ -258,6 +284,53 @@ enum ConnectedProjectionFixture {
         let after = try with("run", "values", ["level": 20])
         try check(try proves(level, after) && !proves(level, status()) && !proves(level, after, confirmed: false) &&
                   !proves(level, after, command: "status"), "a value is proved by its reading")
+
+        // The same reading in another run or profile proves nothing here.
+        func owned(_ group: String, by owner: String, _ fields: [String: Any]) throws -> [String: Any] {
+            var fields = fields, values = fields[group] as! [String: Any]
+            values["owner"] = owner
+            fields[group] = values
+            return fields
+        }
+        let instance: BackendValue = .string("weapon:1:WHIP")
+        let commands: [(SelectedWorkerCommand, String, BackendFields, [String: Any])] = [
+            (.setRunValue, "run", ["field": .string("level"), "value": .integer(20)], after),
+            (.runAction, "run", ["action": .string("openMerchant")], try status()),
+            (.spawnPickup, "run", ["pickup": .string("ROAST")], try status()),
+            (.acquireEquipment, "run", ["item": .string("WHIP"), "level": .integer(3)], try status()),
+            (.removeEquipment, "run", ["instance": instance], try status()),
+            (.setEquipmentLevel, "run", ["instance": instance, "level": .integer(6)],
+             try with("run", "equipment", [whip("weapon:0:WHIP"), whip("weapon:1:WHIP", level: 6)])),
+            (.setProfileValue, "profile", ["field": .string("adventureStars"), "value": .integer(7)], try status()),
+            (.addGoldenEggs, "profile", ["character": .string("ANTONIO"), "amount": .integer(5)], try status()),
+            (.clearCharacterEggs, "profile", ["character": .string("ANTONIO")], try with("profile", "eggs", [:])),
+            (.unlockSingle, "profile", ["category": .string("stages"), "target": .string("FOREST")], try status()),
+            (.bulkProgression, "profile", ["category": .string("stages")], try status()),
+        ]
+        for (command, group, params, reading) in commands {
+            var params = params
+            params[group + "Owner"] = .string(group == "run" ? run : profile)
+            let request = try VampireSurvivorsRequest(command, params: params, catalog: catalog)
+            try check(try proves(request, reading), "its own owner's receipt: " + command.rawValue)
+            try check(try !proves(request, owned(group, by: other, reading)) &&
+                      !proves(request, reading.merging([group: NSNull()]) { _, new in new }),
+                      "another owner's receipt: " + command.rawValue)
+            guard let replacement = VampireSurvivorsRequest.recovered(
+                method: command.rawValue, context: try request.mutation().proofContext) else { throw Failure(message: "recovered") }
+            try check(try proves(replacement, reading) && !proves(replacement, owned(group, by: other, reading)),
+                      "a replacement Worker judges alike: " + command.rawValue)
+        }
+        let raise = try VampireSurvivorsRequest(.setEquipmentLevel, params: [
+            "runOwner": .string(run), "instance": instance, "level": .integer(6)], catalog: catalog)
+        try check(try !proves(raise, with("run", "equipment", [whip("weapon:0:WHIP", level: 6), whip("weapon:1:WHIP")])),
+                  "the same level on another copy is not this one's")
+        let acquire = try VampireSurvivorsRequest(.acquireEquipment, params: [
+            "runOwner": .string(run), "item": .string("WHIP"), "level": .integer(5)], catalog: catalog)
+        try check(try !proves(acquire, status()) && proves(acquire, with("run", "equipment", [whip("weapon:0:WHIP", level: 5)])),
+                  "a new item is proved at its level")
+        let eggs = try VampireSurvivorsRequest(.addGoldenEggs, params: [
+            "profileOwner": .string(profile), "character": .string("ANTONIO"), "amount": .integer(6)], catalog: catalog)
+        try check(try !proves(eggs, status()), "fewer eggs than were added")
 
         let rank = try VampireSurvivorsRequest(.maxAllPowerups, params: ["profileOwner": .string(profile)], catalog: catalog)
         let all = Dictionary(uniqueKeysWithValues: catalog.powerups.keys.map { ($0, catalog.powerUpMaxRank($0)) })

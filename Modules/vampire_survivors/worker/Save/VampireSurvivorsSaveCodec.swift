@@ -73,7 +73,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         let slot: Int
         let isFloat: Bool
         let isBool: Bool
-        let bounds: ClosedRange<Int64>?
+        let bounds: ClosedRange<Double>?
         let warningKey: String
     }
 
@@ -131,10 +131,10 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
             throw SaveFailure.value("Not a recognized Vampire Survivors save profile.")
         }
 
-        /// A number the editor can show and write back. Anything else stays as it is.
-        func numeric(_ record: SaveObject, _ key: String) -> Int? {
-            guard let slot = record[key] as? Int, let n = storage[slot], saveBool(n) == nil,
-                  let value = Self.whole(n), value >= 0 else { return nil }
+        /// A number the editor can show exactly and write back. Anything else stays as it is.
+        func numeric(_ record: SaveObject, _ key: String, whole: Bool = false) -> Int? {
+            guard let slot = record[key] as? Int, let value = BackendFiles.number(storage[slot], in: Self.exactNumbers),
+                  !whole || value == value.rounded() else { return nil }
             return slot
         }
         func boolean(_ record: SaveObject, _ key: String) -> Int? {
@@ -143,7 +143,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         }
 
         var scalars = [ScalarField]()
-        let currencySpecs: [(String, String, ClosedRange<Int64>)] = [
+        let currencySpecs: [(String, String, ClosedRange<Double>)] = [
             ("coins", "Coins", 0...999_999_999_999),
             ("lifetimeCoins", "LifetimeCoins", 0...999_999_999_999),
             ("totalCoins", "TotalCoins", 0...999_999_999_999),
@@ -155,7 +155,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
                                      isFloat: true, isBool: false, bounds: bounds, warningKey: "warning.currency"))
             }
         }
-        if let slot = numeric(root, "SelectedMaxWeapons") {
+        if let slot = numeric(root, "SelectedMaxWeapons", whole: true) {
             scalars.append(.init(id: "selectedMaxWeapons", key: "SelectedMaxWeapons", domain: "options",
                                  slot: slot, isFloat: false, isBool: false, bounds: 1...20, warningKey: "warning.option"))
         }
@@ -289,15 +289,16 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
                     "constraints": SaveObject(), "warning": label(field.warningKey, language), "hasChildren": false,
                 ])
             } else {
-                let value = Self.whole(document.storage[field.slot]!)!
+                let value = BackendFiles.number(document.storage[field.slot])!
                 let bounds = field.bounds!
                 out.append([
                     "id": field.id, "name": label(field.id, language), "englishName": label(field.id, "en"),
                     "domain": field.domain, "group": title, "groupId": field.domain,
                     "owner": ownerName, "ownerId": "profile",
-                    "valueType": "integer", "value": value, "displayValue": String(value),
+                    "valueType": field.isFloat ? "number" : "integer", "value": Self.boxed(value),
+                    "displayValue": Self.text(value),
                     "editable": true, "operations": ["set"], "choices": [SaveObject](),
-                    "constraints": ["min": bounds.lowerBound, "max": bounds.upperBound, "integer": true],
+                    "constraints": ["min": bounds.lowerBound, "max": bounds.upperBound, "integer": !field.isFloat],
                     "warning": label(field.warningKey, language), "hasChildren": false,
                 ])
             }
@@ -318,16 +319,16 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         }
         let eggGroup = label("eggs", language)
         for egg in document.eggs {
-            let total = Self.whole(document.storage[egg.totalSlot]!)!
+            let total = BackendFiles.number(document.storage[egg.totalSlot])!
             let ownerEn = catalog?.characterName(egg.characterID, language: "en") ?? egg.characterID
             let ownerLoc = catalog?.characterName(egg.characterID, language: language) ?? egg.characterID
             out.append([
                 "id": "egg:\(egg.characterID)", "name": label("eggTotal", language), "englishName": ownerEn,
                 "domain": "eggs", "group": eggGroup, "groupId": "eggs",
                 "owner": ownerLoc, "ownerId": "egg:\(egg.characterID)",
-                "valueType": "integer", "value": total, "displayValue": String(total),
+                "valueType": "number", "value": Self.boxed(total), "displayValue": Self.text(total),
                 "editable": true, "operations": ["set"], "choices": [SaveObject](),
-                "constraints": ["min": 0, "max": 999_999_999, "integer": true],
+                "constraints": ["min": 0, "max": 999_999_999, "integer": false],
                 "warning": label("warning.eggs", language), "hasChildren": false,
             ])
         }
@@ -357,13 +358,12 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
                 }
                 return
             }
-            guard let bounds = field.bounds, let amount = BackendFiles.integer(value).map(Int64.init), bounds.contains(amount) else {
+            guard let bounds = field.bounds, let amount = BackendFiles.number(value, in: bounds),
+                  field.isFloat || amount == amount.rounded() else {
                 throw SaveFailure.value("Value is outside allowed range.")
             }
-            let current = Self.whole(draft.storage[field.slot]!)!
-            if current != amount {
-                let boxed = field.isFloat ? NSNumber(value: Double(amount)) : NSNumber(value: amount)
-                draft.storage.replace(field.slot, with: boxed)
+            if BackendFiles.number(draft.storage[field.slot]) != amount {
+                draft.storage.replace(field.slot, with: field.isFloat ? NSNumber(value: amount) : Self.boxed(amount))
                 draft.modified = true
             }
             return
@@ -384,12 +384,11 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         if entryID.hasPrefix("egg:") {
             let charID = String(entryID.dropFirst("egg:".count))
             guard let egg = draft.eggs.first(where: { $0.characterID == charID }),
-                  let amount = BackendFiles.integer(value).map(Int64.init), (0...999_999_999).contains(amount) else {
+                  let amount = BackendFiles.number(value, in: 0...999_999_999) else {
                 throw SaveFailure.value("Golden Egg count is outside allowed range.")
             }
-            let current = Self.whole(draft.storage[egg.totalSlot]!)!
-            if current != amount {
-                draft.storage.replace(egg.totalSlot, with: NSNumber(value: Double(amount)))
+            if BackendFiles.number(draft.storage[egg.totalSlot]) != amount {
+                draft.storage.replace(egg.totalSlot, with: NSNumber(value: amount))
                 draft.modified = true
             }
             return
@@ -397,8 +396,16 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         throw SaveFailure.value("Unknown or read-only save entry.")
     }
 
-    private static func whole(_ number: NSNumber) -> Int64? {
-        Int64(exactly: number.doubleValue.rounded(.towardZero))
+    /// Above this, neighbouring whole numbers share one value.
+    private static let exactNumbers: ClosedRange<Double> = 0...9_007_199_254_740_991
+
+    /// A whole amount without the ".0" the game stores it with.
+    private static func boxed(_ value: Double) -> NSNumber {
+        Int64(exactly: value).map { NSNumber(value: $0) } ?? NSNumber(value: value)
+    }
+
+    private static func text(_ value: Double) -> String {
+        Int64(exactly: value).map(String.init) ?? String(value)
     }
 
     private func label(_ name: String, _ language: String, _ arguments: [String] = []) -> String {

@@ -200,6 +200,111 @@ static void test_commands(void) {
     vsPut(&text, "8");
     assert(text.failed && !strcmp(small, "1234567"));
 }
+
+#include "vs_managed_game.h"
+
+static VSResult act(const VSLive *live, VSCommandRun command, const char *argument, int expected) {
+    char text[64];
+    VSResult result = {0};
+    snprintf(text, sizeof(text), "%s", argument);
+    assert(command(live, (char *[]){text}, &result) == expected);
+    return result;
+}
+
+/* A call that returns is not yet an effect: the game's own record decides. */
+static void test_action_receipts(void) {
+    static const struct { VSCommandRun run; const char *argument; } actions[] = {
+        {vsRunAction, "openMerchant"}, {vsRunAction, "openArcanaSelection"}, {vsRunAction, "openSurvarotSelection"},
+        {vsRunAction, "triggerVacuum"}, {vsRunAction, "clearEnemies"}, {vsRunAction, "triggerGoldFever"},
+        {vsRunAction, "triggerGoldFinger"}, {vsRunPickup, "ROAST"}, {vsRunTreasure, "normal"},
+        {vsRunTreasure, "evolution"}, {vsRunEvent, "CANDYBOX"}, {vsRunEvent, "GOLD_FEVER"},
+        {vsRunEvent, "LIGHT_SOURCES"}, {vsRunEvent, "PANIC_TIME"},
+    };
+    for (size_t i = 0; i < sizeof(actions) / sizeof(*actions); ++i) {
+        VSLive live = startGame();
+        VSResult result = act(&live, actions[i].run, actions[i].argument, VS_DONE);
+        assert(result.started && !result.confirmed);
+        gameWorks = true;
+        result = act(&live, actions[i].run, actions[i].argument, VS_DONE);
+        assert(result.started && result.confirmed);
+    }
+
+    VSLive live = startGame();
+    gameWorks = game.dropsCoins = true;
+    assert(act(&live, vsRunPickup, "ROAST", VS_DONE).confirmed);
+
+    /* Without its record an action still runs, and stays unconfirmed. */
+    vsField.gmScreens = NULL;
+    VSResult result = act(&live, vsRunAction, "openMerchant", VS_DONE);
+    assert(result.started && !result.confirmed && game.screens->cells[LIST_SIZE].whole == 1);
+
+    live = startGame();
+    gameWorks = gameThrows = true;
+    result = act(&live, vsRunAction, "triggerVacuum", VS_DONE);
+    assert(result.started && !result.confirmed);
+}
+
+static VSResult removeWeapon(const VSLive *live, const char *index, int expected) {
+    char kind[] = "weapon", at[4], name[] = "WHIP";
+    VSResult result = {0};
+    snprintf(at, sizeof(at), "%s", index);
+    assert(vsRunRemove(live, (char *[]){kind, at, name}, &result) == expected);
+    return result;
+}
+
+/* The game removes by type, so only the first of two whips can be removed. */
+static void test_removal(void) {
+    VSLive live = startGame();
+    Object *list = game.weapons->cells[0].object;
+    Object *second = list->cells[LIST_ITEMS].object->cells[ARRAY_ITEMS + 1].object;
+    assert(!removeWeapon(&live, "1", VS_REFUSED).started && list->cells[LIST_SIZE].whole == 2);
+    VSResult result = removeWeapon(&live, "0", VS_DONE);
+    assert(result.started && !result.confirmed);
+    gameWorks = true;
+    assert(removeWeapon(&live, "0", VS_DONE).confirmed);
+    assert(list->cells[LIST_SIZE].whole == 1 && list->cells[LIST_ITEMS].object->cells[ARRAY_ITEMS].object == second);
+}
+
+static VSResult addEggs(const VSLive *live, float before, const char *amount, int expected) {
+    char character[] = "ANTONIO", text[16];
+    VSResult result = {0};
+    snprintf(text, sizeof(text), "%s", amount);
+    game.eggCount = before;
+    assert(vsRunAddEggs(live, (char *[]){character, text}, &result) == expected);
+    return result;
+}
+
+static void test_eggs(void) {
+    const VSLive live = startGame();
+    assert(addEggs(&live, 0, "5", VS_DONE).confirmed && game.eggCount == 5);
+    assert(addEggs(&live, 1.5f, "1", VS_DONE).confirmed && game.eggCount == 2.5f);
+    /* The next whole number has no single-precision value. */
+    assert(!addEggs(&live, 16777216, "1", VS_REFUSED).started && game.eggCount == 16777216);
+    assert(!addEggs(&live, 1e20f, "1", VS_REFUSED).started);
+    game.eggGain = 2;
+    assert(!addEggs(&live, 0, "5", VS_DONE).confirmed);
+    game.eggGain = 0;
+    assert(!addEggs(&live, 3, "5", VS_DONE).confirmed);
+}
+
+/* A weapon and an item share one name, and each has its own list. */
+static void test_collection(void) {
+    const struct { const char *entry; int expected, weapons, items; } cases[] = {
+        {"ItemType.SHARED", VS_DONE, 0, 1}, {"WeaponType.SHARED", VS_DONE, 1, 0}, {"ItemType.WHIP", VS_REFUSED, 0, 0},
+        {"SHARED", VS_INVALID, 0, 0}, {"StageType.SHARED", VS_INVALID, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        const VSLive live = startGame();
+        gameWorks = true;
+        char group[] = "collection", entry[32];
+        VSResult result = {0};
+        snprintf(entry, sizeof(entry), "%s", cases[i].entry);
+        assert(vsRunUnlock(&live, (char *[]){group, entry}, &result) == cases[i].expected);
+        assert(result.confirmed == (cases[i].expected == VS_DONE));
+        assert(game.config->cells[0].object->cells[LIST_SIZE].whole == cases[i].weapons);
+        assert(game.config->cells[1].object->cells[LIST_SIZE].whole == cases[i].items);
+    }
+}
 #endif
 
 int main(void) {
@@ -208,6 +313,10 @@ int main(void) {
     test_stage_clock();
 #if defined(__APPLE__) && defined(__arm64__)
     test_commands();
+    test_action_receipts();
+    test_removal();
+    test_eggs();
+    test_collection();
 #endif
     puts("vampire_survivors_native_runtime_ok");
     return 0;

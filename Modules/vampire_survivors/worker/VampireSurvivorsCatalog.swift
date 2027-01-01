@@ -56,11 +56,32 @@ struct VampireSurvivorsCatalog: Decodable {
         switch category {
         case "characters": characters
         case "stages": stages
-        case "weapons", "collection": weapons
+        case "weapons": weapons
+        case "collection": collection
         case "arcanas": arcanas
         case "secrets": secrets
         default: nil
         }
+    }
+
+    /// Everything the game's Collection can hold. A weapon and an item can share
+    /// a name, so each ID starts with the game's own type for it. The game's
+    /// DUMMY_ items are level-up offers, not things to find.
+    private var collection: [String: Entry] {
+        var found: [String: Entry] = [:]
+        for (id, entry) in weapons { found["WeaponType." + id] = entry }
+        for (id, entry) in pickups where !id.hasPrefix("DUMMY_") { found["ItemType." + id] = entry }
+        return found
+    }
+
+    private func collectionChoice(_ id: String) -> WorkbenchState.Choice {
+        let name = String(id.drop { $0 != "." }.dropFirst())
+        if id.hasPrefix("WeaponType.") {
+            let weapon = weaponChoice(name)
+            return .init(id: id, names: weapon.names, help: weapon.help, section: weapon.section)
+        }
+        let section = "vampireSurvivors.section." + (name.contains("RELIC_") ? "relics" : "pickups")
+        return .init(id: id, names: pickups[name]?.names, help: pickups[name]?.help, section: .init(section))
     }
 
     /// Every list the page shares between its pickers.
@@ -72,7 +93,7 @@ struct VampireSurvivorsCatalog: Decodable {
             "equipment": weapons.keys.sorted().map(weaponChoice),
             "arcanas": arcanas.keys.sorted { (Int($0) ?? 0, $0) < (Int($1) ?? 0, $1) }.map(arcanaChoice),
             "characters": plain(characters), "stages": plain(stages), "secrets": plain(secrets),
-            "powerUps": plain(powerups),
+            "powerUps": plain(powerups), "collection": collection.keys.sorted().map(collectionChoice),
             "pickups": Self.curatedPickupIDs.map(pickupChoice), "events": Self.curatedEventIDs.map(eventChoice),
         ]
     }
@@ -112,9 +133,9 @@ struct VampireSurvivorsCatalog: Decodable {
         let entry = pickups[id]
         let sectionKey: String
         switch id {
-        case "ROAST", "TP_WALL_CHICKEN", "COIN", "COINBAG1", "COINBAG2", "COINBAGMAX":
+        case "ROAST", "TP_WALL_CHICKEN", "COINBAG2", "COINBAGMAX":
             sectionKey = "vampireSurvivors.pickupSection.healingGold"
-        case "GEM", "VACUUM", "ROSARY", "OROLOGION", "TP_NEUTRON_BOMB":
+        case "VACUUM", "ROSARY", "OROLOGION", "TP_NEUTRON_BOMB":
             sectionKey = "vampireSurvivors.pickupSection.utility"
         default:
             sectionKey = "vampireSurvivors.pickupSection.buffs"
@@ -128,9 +149,11 @@ struct VampireSurvivorsCatalog: Decodable {
         return .init(id: id, names: entry?.names ?? ["en": id, "zh-CN": id])
     }
 
+    /// `MakePickup` makes each of these. For single coins, small coin bags and
+    /// gems it only logs that another method makes them.
     static let curatedPickupIDs: [String] = [
-        "ROAST", "TP_WALL_CHICKEN", "COIN", "COINBAG1", "COINBAG2", "COINBAGMAX",
-        "GEM", "VACUUM", "ROSARY", "OROLOGION", "TP_NEUTRON_BOMB",
+        "ROAST", "TP_WALL_CHICKEN", "COINBAG2", "COINBAGMAX",
+        "VACUUM", "ROSARY", "OROLOGION", "TP_NEUTRON_BOMB",
         "CLOVER", "GILDED", "NFT", "GOLDFINGER", "SORBETTO", "RELIC_GOLDENEGG",
     ]
 

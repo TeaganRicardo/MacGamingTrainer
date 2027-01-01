@@ -98,10 +98,14 @@ static bool vsResolveManagedApi(void *image) {
     X(eggDouble, game, "VampireSurvivors.Framework.NumberTypes", "EggDouble") \
     X(eggManager, game, "VampireSurvivors", "EggManager") \
     X(goldFingerManager, game, "VampireSurvivors", "GoldFingerManager") \
+    X(goldFeverController, game, "VampireSurvivors", "GoldFeverController") \
     X(playerOptions, game, "VampireSurvivors.Objects", "PlayerOptions") \
     X(playerStats, game, "VampireSurvivors.Objects", "PlayerModifierStats") \
     X(stage, game, "VampireSurvivors.Objects", "Stage") \
     X(stageEventManager, game, "VampireSurvivors.Objects", "StageEventManager") \
+    X(destructibles, game, "VampireSurvivors.Objects", "DestructibleManager") \
+    X(pickup, game, "VampireSurvivors.Objects.Pickups", "Pickup") \
+    X(pickupManager, game, "VampireSurvivors.Objects.Pickups", "PickupManager") \
     X(equipment, game, "VampireSurvivors.Objects", "Equipment") \
     X(equipmentManager, game, "VampireSurvivors.Objects", "EquipmentManager") \
     X(character, game, "VampireSurvivors.Objects.Characters", "CharacterController") \
@@ -136,6 +140,18 @@ static bool vsResolveManagedApi(void *image) {
     X(gmRunning, gameManager, "_isGameRunning", "Boolean", false) \
     X(gmPaused, gameManager, "_isPaused", "Boolean", false) \
     X(gmGameOver, gameManager, "_inGameOverState", "Boolean", false) \
+    X(gmScreens, gameManager, "_queuedUiTransitions", "List`1", false) \
+    X(gmCoinDrops, gameManager, "_coinsToSpawn", "List`1", false) \
+    X(gmGems, gameManager, "_gems", "HashSet`1", false) \
+    X(gmBloodGems, gameManager, "_bloodGems", "HashSet`1", false) \
+    X(gmFingerActive, gameManager, "<HasGfBonus>k__BackingField", "Boolean", false) \
+    X(fingerElapsed, goldFingerManager, "_elapsedGfBonusTime", "Single", false) \
+    X(feverCurrent, goldFeverController, "<Current>k__BackingField", "GoldFeverController", true) \
+    X(feverActive, goldFeverController, "_isActive", "Boolean", false) \
+    X(feverElapsed, goldFeverController, "_totalTime", "Single", false) \
+    X(feverDuration, goldFeverController, "_durationInMS", "Single", false) \
+    X(pickupHoming, pickup, "_goToPlayer", "Boolean", false) \
+    X(pickupItems, pickupManager, "PickupItems", "List`1", true) \
     X(xpFactor, levelUpFactory, "_currentXpFactor", "Single", false) \
     X(mainConfig, playerOptions, "_mainGameConfig", "PlayerOptionsData", false) \
     X(characterStats, character, "_playerStats", "PlayerModifierStats", false) \
@@ -158,6 +174,9 @@ static bool vsResolveManagedApi(void *image) {
     X(equipmentLevels, equipment, "<LevelsNumber>k__BackingField", "Int32", false) \
     X(activeArcanas, arcanaManager, "<ActiveArcanas>k__BackingField", "List`1", false) \
     X(stageEvents, stage, "_stageEventManager", "StageEventManager", false) \
+    X(stageEnemies, stage, "_spawnedEnemies", "List`1", false) \
+    X(stageSpawnType, stage, "_spawnType", "SpawnType", false) \
+    X(stageEnemyTypes, stage, "_enemyTypes", "List`1", false) \
     X(boughtPowerUps, config, "<BoughtPowerups>k__BackingField", "List`1", false) \
     X(powerUpId, powerUpLevel, "PowerUp", "PowerUpType", false) \
     X(powerUpRank, powerUpLevel, "Level", "Int32", false) \
@@ -185,6 +204,7 @@ static bool vsResolveManagedApi(void *image) {
     X(makePickup, gameManager, "MakePickup", \
       "Pickup(Vector2,ItemType,WeaponType,Single,ItemType,Boolean,Boolean,Boolean,Boolean)", false) \
     X(treasureLevel, stage, "SetTreasureLevelFromChance", "Int32(Treasure)", false) \
+    X(activeDestructibles, destructibles, "AllActiveDestructibles", "List`1()", true) \
     X(treasureInit, treasure, ".ctor", "Void()", false) \
     X(updateXpFactor, levelUpFactory, "CalculateXpFactor", "Void()", false) \
     X(getConfig, playerOptions, "get_Config", "PlayerOptionsData()", false) \

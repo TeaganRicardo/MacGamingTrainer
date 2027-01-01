@@ -169,6 +169,58 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
         ])
 
         try save(journey, context: context, model: model)
+        try cancelPermanentActions(journey, context: context, model: model, ids: bulkIDs.sorted())
+    }
+
+    /// A permanent change to the whole profile names what it changes before it
+    /// starts, and Cancel sends nothing.
+    private static func cancelPermanentActions(_ journey: MountedPackParity, context: TrainerPackContext,
+                                               model: TrainerPackModel, ids: [String]) throws {
+        func sent() -> Int {
+            model.services.logSink.flush()
+            let log = (try? String(contentsOf: model.services.logSink.hostURL, encoding: .utf8)) ?? ""
+            return log.split(separator: "\n").filter {
+                $0.contains("request bulk_progression ") || $0.contains("request max_all_powerups ")
+            }.count
+        }
+        func ask(_ id: String) -> GamePackWorkbench.Row {
+            journey.press("trainer.action." + id)
+            journey.wait("question for " + id) { model.actionQuestion?.row.id == id && journey.window.attachedSheet != nil }
+            return model.workbench.rows.first { $0.id == id }!
+        }
+        let expanded = model.expandedSections
+        model.expandedSections.insert("progression")
+        // No game runs here. The page gets the owner it has once a profile is
+        // loaded, so its real buttons and questions can be used.
+        guard var loaded = model.state else { journey.fail("the detached page has no state") }
+        loaded.connected = true
+        for id in ids { loaded.controls[id] = .init(binding: ["profileOwner": .string(String(repeating: "b", count: 32))]) }
+        model.applyBackendPayload(["workbench": try TrainerJSON.object(with: JSONEncoder().encode(loaded))])
+        journey.require(model.connected, "the page refused a loaded profile")
+        for language in TrainerPresentationLanguage.allCases {
+            journey.changeLanguage(language)
+            for id in ids {
+                let question = ask(id).confirmation!
+                for key in [question.title, question.message] {
+                    journey.require(journey.shows(journey.localization.string(key), in: journey.window.attachedSheet?.contentView),
+                                    "the question does not say what it changes: " + key)
+                }
+                journey.answer("host.cancel", on: journey.window)
+                journey.require(model.actionQuestion == nil && context.session.hasNothingPending && sent() == 0,
+                                "cancelling sent a permanent change: " + id)
+            }
+        }
+        journey.changeLanguage(.en)
+
+        // Agreeing does send it, so the count above would have shown one. With
+        // no game attached the Worker refuses it.
+        let agreed = ask("unlockAllSecrets")
+        guard case .action(let button, _) = agreed.kind else { journey.fail("unlockAllSecrets is not an action") }
+        journey.answer(button, on: journey.window)
+        journey.wait("the agreed change is sent once") { !context.session.currentStatus.busy && sent() == 1 }
+        model.refreshFromHost()
+        journey.wait("detached page again") { !context.session.currentStatus.busy && !model.connected }
+        model.expandedSections = expanded
     }
 
     private static func save(_ journey: MountedPackParity, context: TrainerPackContext,

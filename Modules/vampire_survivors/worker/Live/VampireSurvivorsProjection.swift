@@ -86,8 +86,9 @@ enum VampireSurvivorsProjection {
         state.lists = catalog.lists
         for index in state.lists!["characters"]!.indices {
             guard let count = eggs[state.lists!["characters"]![index].id] else { continue }
-            state.lists!["characters"]![index].detail =
-                [.init("vampireSurvivors.detail.eggs", arguments: [String(Int(count))])]
+            // The game counts eggs in single precision, and not always in whole ones.
+            let shown = Int64(exactly: count).map(String.init) ?? "\(Float(count))"
+            state.lists!["characters"]![index].detail = [.init("vampireSurvivors.detail.eggs", arguments: [shown])]
         }
         state.controls["chestKind"] = .init(choices: chests.map {
             .init(id: $0, title: .init("vampireSurvivors.chest." + $0))
@@ -109,6 +110,10 @@ enum VampireSurvivorsProjection {
         let heldIssue = runBinding != nil && held.isEmpty ? WorkbenchState.Text("vampireSurvivors.issue.noEquipment") : runIssue
         let heldBinding = held.isEmpty ? nil : runBinding
         let raisable = held.filter { $0.level < $0.maxLevel }.map(\.instance)
+        // The game removes the first item of a type, never a later one.
+        let removable = held.filter { item in
+            held.first { $0.kind == item.kind && $0.id == item.id }?.instance == item.instance
+        }.map(\.instance)
         state.controls["equippedItem"] = .init(choices: held.map { item in
             .init(id: item.instance, names: catalog.weaponNames(item.id),
                   detail: [.init("vampireSurvivors.detail.level", arguments: [String(item.level)])])
@@ -119,7 +124,7 @@ enum VampireSurvivorsProjection {
                                   ceiling: .integer(Int64(max(item.level, item.maxLevel)))))
         }))
         subjectActions(["setEquipmentLevel", "maxEquipmentLevel"], raisable, heldBinding, heldIssue)
-        subjectActions(["removeEquipment"], held.map(\.instance), heldBinding, heldIssue)
+        subjectActions(["removeEquipment"], removable, heldBinding, heldIssue)
 
         let powerUps = catalog.powerups.keys.sorted(), characters = catalog.characters.keys.sorted()
         state.controls["powerUpSubject"] = .init(list: "powerUps", selectionOwner: profileBinding)
@@ -143,7 +148,7 @@ enum VampireSurvivorsProjection {
             .init(id: $0, title: .init("vampireSurvivors.unlockCategory." + $0))
         }, selected: .string(categories[0]))
         state.controls["unlockTarget"] = .init(variants: Dictionary(uniqueKeysWithValues: categories.map {
-            ($0, .init(list: ["weapons", "collection"].contains($0) ? "equipment" : $0))
+            ($0, .init(list: $0 == "weapons" ? "equipment" : $0))
         }))
         subjectActions(["unlockSingle"], Set(categories.flatMap { catalog.unlockable($0)!.keys }).sorted(),
                        profileBinding, profileIssue)
