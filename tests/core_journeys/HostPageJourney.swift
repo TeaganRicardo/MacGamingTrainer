@@ -246,6 +246,92 @@ private func verifyMetricReflow() {
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
 
+/// Visible and expanded cards stay two grids, so neither loses an editor. On a
+/// compact page they must still read, and take clicks, as one.
+@MainActor
+private func verifyContinuedMetrics() {
+    final class Values: ObservableObject {
+        @Published var compact = true
+        @Published var expanded = false
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        func grid(_ cards: Range<Int>, after preceding: Int) -> some View {
+            TrainerMetricGrid(columns: values.compact ? 3 : 4, precedingCards: preceding) {
+                ForEach(cards, id: \.self) {
+                    TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "card.\($0)")
+                }
+            }
+        }
+        var body: some View {
+            TrainerContinuedMetricLayout(continues: values.compact, spacing: 12) {
+                grid(0..<4, after: 0).zIndex(1)
+                TrainerDisclosure(isExpanded: values.expanded) { grid(4..<9, after: values.compact ? 4 : 0) }
+            }
+            .background { ContinuedBounds() }
+            .frame(width: 624)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    struct ContinuedBounds: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            view.identifier = .init("continued.bounds")
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+    let values = Values(), host = NSHostingView(rootView: Panel(values: values))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 680, height: 400), styleMask: [.titled],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func find(_ id: String, in view: NSView) -> NSView? {
+        if view.identifier?.rawValue == id { return view }
+        return view.subviews.lazy.compactMap { find(id, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted visible and hidden cards") { (0..<9).allSatisfy { find("card.\($0)", in: host) != nil } }
+    let cards = (0..<9).map { find("card.\($0)", in: host)! }
+    func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: host) }
+    func height() -> CGFloat { rect(find("continued.bounds", in: host)!).height }
+    /// Card n is in slot n of one grid.
+    func fills(_ columns: Int) -> Bool {
+        let first = rect(cards[0]), width = (624 - CGFloat(columns - 1) * 12) / CGFloat(columns)
+        return cards.indices.allSatisfy {
+            let frame = rect(cards[$0])
+            return abs(frame.minX - first.minX - CGFloat($0 % columns) * (width + 12)) <= 1
+                && abs(frame.minY - first.minY - CGFloat($0 / columns) * (first.height + 12)) <= 1
+        }
+    }
+    func receivesClick(_ card: NSView) -> Bool {
+        let frame = rect(card)
+        guard let hit = host.hitTest(host.convert(NSPoint(x: frame.midX, y: frame.midY), to: host.superview)) else { return false }
+        return hit === card || hit.isDescendant(of: card)
+    }
+    let row = rect(cards[0]).height + 12
+    waitWindow(host, message: "collapsed cards take no room") { abs(height() - 2 * row) <= 1 }
+    check(receivesClick(cards[3]) && !receivesClick(cards[4]), "a collapsed card took a click beside the visible ones")
+    guard let fourth = cards[3] as? NSTextField, window.makeFirstResponder(fourth),
+          let editor = fourth.currentEditor() as? NSTextView else { fail("cannot edit the last visible card") }
+    editor.selectAll(nil)
+    editor.insertText("007", replacementRange: editor.selectedRange())
+    values.expanded = true
+    waitWindow(host, message: "expanded cards fill the last visible row first") {
+        fills(3) && abs(height() - (3 * row - 12)) <= 1
+    }
+    waitWindow(host, message: "every joined card receives clicks") { cards.allSatisfy(receivesClick) }
+    values.compact = false
+    waitWindow(host, message: "a regular page keeps expanded cards below the visible ones") {
+        fills(4) && abs(height() - (3 * row - 12)) <= 1
+    }
+    values.compact = true
+    waitWindow(host, message: "the cards join again") { fills(3) }
+    check(cards.indices.allSatisfy { find("card.\($0)", in: host) === cards[$0] }
+          && fourth.currentEditor() === editor && editor.string == "007", "joining the cards replaced one or lost its draft")
+}
+
 @MainActor
 private func verifyDisclosureContinuity() {
     final class Values: ObservableObject {
@@ -1360,6 +1446,7 @@ func verifyRetainedHostPages() {
     verifyShortcutColumns()
     verifyLocalizedNumberRejection()
     verifyMetricReflow()
+    verifyContinuedMetrics()
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
@@ -1861,6 +1948,7 @@ private func verifyLocalizedMetricLayout() {
         @Published var compact = false
         @Published var columns = 4
         @Published var cards = 6
+        @Published var shared: CGFloat = 0
         @Published var title = "Bonus Critical Chance (percentage points)"
         @Published var reading = "100"
         @Published var locked = false
@@ -1873,7 +1961,7 @@ private func verifyLocalizedMetricLayout() {
         @State private var draft = "100"
 
         var body: some View {
-            TrainerMetricGrid(columns: values.columns, fittingHeaders: true) {
+            TrainerMetricGrid(columns: values.columns, fittingHeaders: true, minimumHeaderWidth: values.shared) {
                 ForEach(0..<values.cards, id: \.self) { index in
                     TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
@@ -1950,9 +2038,12 @@ private func verifyLocalizedMetricLayout() {
     // Fewer cards, each with at least the room it had at the regular width.
     expectColumns(3)
     check(field(0, in: host)!.bounds.width >= regular, "a compact page squeezed a reading")
-    // Three fit, but a fourth card would be left alone on the second row.
+    // A short first grid keeps the columns of the cards expanded below it.
     values.cards = 4
+    expectColumns(3)
+    values.shared = 250
     expectColumns(2)
+    values.shared = 0
     values.cards = 6
     expectColumns(3)
     values.title = "Bonus Critical Chance (percentage points)"

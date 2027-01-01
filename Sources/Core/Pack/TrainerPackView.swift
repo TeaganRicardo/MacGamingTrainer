@@ -49,6 +49,13 @@ private struct TrainerPackSection: View {
         })
     }
 
+    /// Collapsed cards directly below visible ones with the same columns.
+    private func hiddenMetrics(after index: Int) -> [GamePackWorkbench.Metric]? {
+        guard index + 1 < section.groups.count, case .metrics(_, false, let columns) = section.groups[index],
+              case .metrics(let hidden, true, columns) = section.groups[index + 1] else { return nil }
+        return hidden
+    }
+
     var body: some View {
         // These stacks align their immediate children by their bounds. Pin
         // the same guides here so a changed reading does not make SwiftUI
@@ -59,8 +66,15 @@ private struct TrainerPackSection: View {
             ForEach(section.groups.indices, id: \.self) { index in
                 switch section.groups[index] {
                 case .metrics(let metrics, let collapsed, let columns):
-                    if collapsed {
-                        TrainerDisclosure(isExpanded: expanded.wrappedValue) { TrainerPackMetrics(model: model, metrics: metrics, columns: columns) }
+                    if let hidden = hiddenMetrics(after: index) {
+                        TrainerPackContinuedMetrics(model: model, visible: metrics, hidden: hidden, columns: columns,
+                                                    isExpanded: expanded.wrappedValue)
+                    } else if collapsed {
+                        if index == 0 || hiddenMetrics(after: index - 1) == nil {
+                            TrainerDisclosure(isExpanded: expanded.wrappedValue) {
+                                TrainerPackMetrics(model: model, metrics: metrics, columns: columns)
+                            }
+                        }
                     } else {
                         TrainerPackMetrics(model: model, metrics: metrics, columns: columns)
                     }
@@ -94,9 +108,42 @@ private struct TrainerPackMetrics: View {
     let model: TrainerPackModel
     let metrics: [GamePackWorkbench.Metric]
     let columns: Int
+    var minimumHeaderWidth: CGFloat = 0
+    var precedingCards = 0
+
     var body: some View {
-        TrainerMetricGrid(columns: columns, fittingHeaders: true) {
+        TrainerMetricGrid(columns: columns, fittingHeaders: true, minimumHeaderWidth: minimumHeaderWidth,
+                          precedingCards: precedingCards) {
             ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
+        }
+    }
+}
+
+/// The visible cards and the ones their section expands. On a compact page
+/// they read as one grid: the longest title of either decides the columns of
+/// both, and the first expanded card follows the last visible one.
+private struct TrainerPackContinuedMetrics: View {
+    let model: TrainerPackModel
+    let visible: [GamePackWorkbench.Metric]
+    let hidden: [GamePackWorkbench.Metric]
+    let columns: Int
+    let isExpanded: Bool
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerWorkbenchCompact) private var compact
+    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.trainerTheme) private var theme
+    @State private var measurement = TrainerMetricHeaderWidth.Measurement()
+
+    var body: some View {
+        let header = compact
+            ? measurement.minimum((visible + hidden).map { localization.string($0.title) }, in: fontContext, compact: true) : 0
+        TrainerContinuedMetricLayout(continues: compact, spacing: theme.sectionSpacing) {
+            TrainerPackMetrics(model: model, metrics: visible, columns: columns, minimumHeaderWidth: header)
+                .zIndex(1)
+            TrainerDisclosure(isExpanded: isExpanded) {
+                TrainerPackMetrics(model: model, metrics: hidden, columns: columns, minimumHeaderWidth: header,
+                                   precedingCards: compact ? visible.count : 0)
+            }
         }
     }
 }
