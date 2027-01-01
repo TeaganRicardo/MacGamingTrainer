@@ -60,7 +60,7 @@ def check_runs(saves, snapshots, request, run):
         page("stats", "statistics"), page("history"), page("zh", language="zh-CN"), page("cn", "statistics", language="zh-CN"),
         page("inside", "statistics", offset=1, limit=1), page("tail", limit=2, offset=3), page("late", offset=300),
         page("run", parentId=past), page("descend", parentId=trait), page("leaf", parentId=trait + "/3"),
-        page("reward", "statistics", parentId=heat), page("record", "statistics", query="热度奖励记录 #0"),
+        page("reward", "statistics", parentId=heat), page("record", "statistics", query="悬赏记录 #0"),
         page("deep", query="祝福与效果 #1"), page("search", query="rARE", language="zh-CN"),
         page("archive", query="挑战记录 #1"), page("cache", query="Cache"), page("all", query=" "),
         edit("detail", "detail", entryId=trait + "/1/3"), edit("table", "detail", entryId=active + "/5/1"),

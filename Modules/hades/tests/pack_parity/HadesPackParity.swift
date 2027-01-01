@@ -22,16 +22,36 @@ enum HadesPackParity: MountedPackParityOwner {
         }
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func settled() -> Bool { !context.session.currentStatus.busy }
-        let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }
-            return []
+        let metrics = metricCards(workbench)
+        // The page order is also the order of the default shortcuts.
+        func order(_ section: String) -> [String] {
+            workbench.sections.first { $0.id == section }!.groups.flatMap { group -> [String] in
+                switch group {
+                case .metrics(let cards, _, _): return cards.map(\.id)
+                case .rows(let rows): return rows.map(\.id)
+                case .acquisition(let row): return [row.id]
+                case .resourceEditor(let editor): return [editor.id]
+                case .editor(let editor): return [editor.id]
+                case .management: return []
+                }
+            }
         }
-        journey.require(Set(metrics.map(\.id)) == [
-            "health", "money", "rerolls", "godGauge", "damageMultiplier", "incomingDamageMultiplier",
-            "moveSpeedMultiplier", "attackSpeedMultiplier", "dashBonus", "dodgeBonus", "dashIntervalMultiplier",
-            "criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier", "attackHitboxMultiplier",
-            "specialHitboxMultiplier", "castDurationMultiplier"
-        ], "Hades numeric cards changed")
+        journey.require(workbench.sections.map(\.id) == ["values", "common", "boons", "resources", "rooms", "management"],
+                        "Hades section order changed")
+        journey.require(order("values") == [
+            "health", "money", "rerolls", "godGauge", "damageMultiplier", "criticalBonus", "attackSpeedMultiplier",
+            "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier", "moveSpeedMultiplier",
+            "dashBonus", "dashIntervalMultiplier", "dodgeBonus", "enemyProjectileSpeedMultiplier",
+            "incomingDamageMultiplier", "enemyHealthMultiplier"
+        ], "Hades numeric cards or their order changed")
+        journey.require(order("common") == [
+            "invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
+            "fullGodGauge", "infiniteAmmo", "autoFishing", "freezeTightDeadline", "gameSpeed"
+        ], "Hades Common Controls order changed")
+        journey.require(order("boons") == ["boonRarityEnabled", "openSellTraits", "exactAcquisition", "currentEffects"],
+                        "Hades boon task order changed")
+        journey.require(metrics.allSatisfy { $0.tint != nil } && zip(metrics, metrics.dropFirst()).allSatisfy { $0.icon != $1.icon },
+                        "a numeric card lost its own color or repeats its neighbour's icon")
         journey.require(metrics.first { $0.id == "health" }?.maximumEdit?.id == "maxHealth",
                         "the independent maximum health editor is missing")
         journey.require(metrics.allSatisfy { $0.id == "godGauge" ? $0.feature == "fullGodGauge" : $0.lock?.id == $0.id + "Lock" },
@@ -140,6 +160,10 @@ enum HadesPackParity: MountedPackParityOwner {
                         model.state?.choices("currentTrait").isEmpty == true,
                         "detached Chaos/current-effect choices changed")
         let search = TrainerPackGame.workbenchSearch(model: model)!
+        for phrase in ["open pool of purging", "打开净化池", "打开净化之池"] {
+            journey.require(search.search(phrase, journey.localization).first?.id == "control.openSellTraits",
+                            "the whole phrase does not find its button: " + phrase)
+        }
         let picker = "trainer.resource.permanentResources.item"
         let directory = model.resourceCatalog(resources)!
         let keys = directory.items.first { $0.id == "LockKeys" }!
@@ -189,6 +213,13 @@ enum HadesPackParity: MountedPackParityOwner {
         try editorLayouts(journey, context: context, model: model)
     }
 
+    private static func metricCards(_ workbench: GamePackWorkbench) -> [GamePackWorkbench.Metric] {
+        workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let cards, _, _) = group { return cards }
+            return []
+        }
+    }
+
     /// The compound editors without a game, then for two effects of a run. Nothing here attaches to a game:
     /// the Worker's own projection (`HadesCatalog.swift`, linked beside this file) adds the effects to what the
     /// installed Worker has just reported.
@@ -234,6 +265,12 @@ enum HadesPackParity: MountedPackParityOwner {
         func chooseEffect(_ id: String) {
             model.choose(id, for: effectInput, in: effectRow, generation: model.inputGeneration(effectInput, in: effectRow))
             journey.require(model.value(of: effectInput, in: effectRow) == .string(id), "the projected effects were refused")
+        }
+        // The picker lists by name. The order of the game's own table is no order to show, but picks the default.
+        var strike = effects[0]; strike["instanceId"] = "strike"; strike["name"] = "AphroditeWeaponTrait"
+        show([strike, effects[0]])
+        journey.wait("owned boons are listed by name") {
+            journey.options("trainer.input.currentTrait").map { $0.representedObject as? String } == ["boon", "strike"]
         }
         show(effects)
         for (state, effect) in [("effect", "boon"), ("effect-uses", "temporary")] {
@@ -299,11 +336,31 @@ enum HadesPackParity: MountedPackParityOwner {
         func rewardEdges() -> [CGFloat] {
             rewards.compactMap { journey.popup($0, in: host).map { bounds($0).maxX } }
         }
+        let cards = metricCards(model.workbench)
+        /// The value field of each card, in the declared order.
+        func cardFrames() -> [NSRect] {
+            cards.compactMap { card -> NSRect? in
+                let title = journey.localization.string(card.title)
+                let id = switch card.style {
+                case .vital: title + ".current"
+                case .count: title
+                case .percent, .stat, .clock: "trainer.metric." + card.id
+                }
+                return journey.field(id, in: host).map { bounds($0) }
+            }
+        }
         for language in [TrainerPresentationLanguage.en, .zhCN] {
             journey.changeLanguage(language)
             journey.wait("760pt bilingual native reward and multiplier controls") {
                 host.layoutSubtreeIfNeeded()
                 return rewardEdges().count == 3 && fieldIDs.allSatisfy { journey.field($0, in: host) != nil }
+            }
+            journey.wait("the cards read in the declared order in " + language.rawValue) {
+                host.layoutSubtreeIfNeeded()
+                let frames = cardFrames()
+                return frames.count == cards.count && zip(frames, frames.dropFirst()).allSatisfy { card, next in
+                    abs(card.midY - next.midY) < 20 ? card.maxX <= next.minX : card.midY > next.midY
+                }
             }
             let fields = fieldIDs.map { journey.field($0, in: host)! }
             let edges = rewardEdges()

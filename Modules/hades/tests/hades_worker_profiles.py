@@ -72,7 +72,23 @@ def check_profile_worker(native, run, records):
             enabled = armed
         return fields | {key + "Locked": key in enabled for key in metrics}
 
+    # The archive gave these requests shared read, write and value errors and never named the loaded profile.
+    sent = []
+    not_found = {"code": "profile_not_found", "presentation": "hades.error.profileNotFound"}
+    damaged = {"code": "profile_read_failed", "presentation": "hades.error.profileCorrupt"}
+    outcomes = {
+        ("load_profile", "missing"): not_found, ("delete_profile", "missing"): not_found,
+        ("manage_newer_profile", "delete"): not_found, ("load_profile", "Invalid"): damaged,
+        ("save_profile", "invalid"): {"code": "invalid_value", "presentation": "hades.error.profileShortcutsInvalid"},
+    }
+
     def reply_v11(row):
+        item = next(item for item in sent if item["id"] == row["id"])
+        command, params = item["command"], item["params"]
+        if not row["ok"]:
+            row["error"] = outcomes.get((command, params.get("name", params.get("action"))), row["error"])
+        elif command == "load_profile":
+            row["result"]["loadedProfile"] = params["name"]
         for key in ("result", "state"):
             state = row.get(key, {})
             if "features" in state:
@@ -101,7 +117,10 @@ def check_profile_worker(native, run, records):
         saved_name=lambda item, reply: item["params"]["name"].strip(),
         transform_reply=reply_v11, transform_documents=documents_v11,
     )
-    compare = comparator.compare
+
+    def compare(*batch):
+        sent[:] = batch
+        return comparator.compare(*batch)
 
     def profile(name):
         return profile_path(folder, name)
@@ -212,9 +231,15 @@ def check_profile_worker(native, run, records):
         for command in ("load_profile", "save_profile", "delete_profile"):
             attempts.append(dict(request(command, name), id=str(len(attempts))))
     preferences.write_text(json.dumps(records["旧版"]))
-    assert all(not r["ok"] for r in run(*attempts))
+    for reply in run(*attempts):
+        assert {key: reply["error"][key] for key in damaged} == damaged, reply
     for i, raw in enumerate(bad):
         assert profile(f"Invalid-{i}").read_bytes() == raw
+    # A path that cannot be read is neither missing nor damaged.
+    profile("Unreadable").mkdir()
+    unread, = run(dict(request("load_profile", "Unreadable"), id="unreadable"))
+    assert (unread["error"]["code"], unread["error"]["presentation"]) == (
+        "profile_read_failed", "hades.error.profileReadFailed"), unread
     print(f"Hades Swift profiles and preferences: {comparator.total} worker replies and persisted documents matched the independent contract; "
           f"{len(attempts) + len(bad) * len(writes)} unreadable-version requests refused with bytes intact")
 

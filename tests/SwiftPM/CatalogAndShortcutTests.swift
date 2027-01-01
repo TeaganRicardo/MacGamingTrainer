@@ -64,6 +64,7 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertEqual(matches("立即催熟"), ["first", "second"])
         XCTAssertEqual(matches("植物 mature"), ["first"])
         XCTAssertEqual(matches("field 催熟"), ["second"])
+        XCTAssertEqual(matches("立即催熟field"), ["second"], "a phrase without spaces joins the button and its title")
         XCTAssertTrue(matches("garden field").isEmpty)
         names.unregisterModulePresentation(prefix: "fixture.")
         XCTAssertTrue(matches("mature").isEmpty)

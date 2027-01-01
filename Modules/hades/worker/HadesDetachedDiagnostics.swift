@@ -10,11 +10,12 @@ extension HadesPresence.Observation {
         let unavailable = "host.diagnostics.detail.unavailable"
         let display = [WorkerConfiguration.displayName]
         var checks = [[String: Any]]()
-        func add(_ id: String, _ detail: String, ok: Bool?, name: String? = nil,
+        func add(_ id: String, _ detail: String, ok: Bool?, status: String? = nil, name: String? = nil,
                  labels: [String] = [], arguments: [String] = []) {
             var row: [String: Any] = ["id": id, "name": name == "speed" ? "host.control.gameSpeed" : "hades.diagnostics." + (name ?? "check." + id),
                                       "ok": ok ?? false, "detail": detail]
             if ok == nil { row["status"] = "unknown" }
+            if let status { row["status"] = status }
             if !labels.isEmpty { row["nameArguments"] = labels }
             if !arguments.isEmpty { row["detailArguments"] = arguments }
             checks.append(row)
@@ -25,20 +26,21 @@ extension HadesPresence.Observation {
         ])
         add("backend", "Swift · " + ProcessInfo.processInfo.operatingSystemVersionString + " · " + CommandLine.arguments[0],
             ok: true, name: "backend")
-        let absent = "hades.diagnostics.detail.notInstalled"
-        add("install", build?.bundle.path ?? absent, ok: build != nil, labels: display)
-        if let build {
+        add("install", build?.bundle.path ?? "hades.diagnostics.detail.notInstalled", ok: build == nil ? nil : true, labels: display)
+        if let build, build.uuid != nil {
             if let mismatch = build.mismatch {
                 add("gameBuild", "hades.diagnostics.detail.gameBuildMismatch", ok: false, arguments: [mismatch])
             } else if !build.warnings.isEmpty {
-                add("gameBuild", "hades.status.releaseMetadataAdvisory", ok: true,
+                add("gameBuild", "hades.status.releaseMetadataAdvisory", ok: false, status: "warning",
                     arguments: [build.warnings.joined(separator: ", ")])
             } else {
                 add("gameBuild", "hades.diagnostics.detail.gameBuild", ok: true,
                     arguments: [version, build.steam.isEmpty ? "-" : build.steam, build.uuid ?? "-"])
             }
         } else {
-            add("gameBuild", absent, ok: false)
+            // Without an installed, readable image there is neither a match nor a mismatch.
+            add("gameBuild", unavailable, ok: nil)
+            checks[checks.count - 1]["diagnostic"] = build?.mismatch
         }
         let symbols = WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent("backend/symbols.json")
         if let data = try? BackendFiles.json(Data(contentsOf: symbols)),
@@ -122,13 +124,9 @@ extension HadesPresence.Observation {
             add("profiles", "hades.error.profileReadFailed", ok: false)
         }
         if let recovery = reply.payload["recovery"] as? [String: Any] {
-            if recovery["outcome"] as? String == "unavailable" {
-                add("recovery", "hades.error.recoveryFailed", ok: false)
-            } else {
-                add("recovery", "hades.diagnostics.detail.recoveryPending", ok: false,
-                    arguments: [recovery["outcome"] as? String ?? "unknown", recovery["method"] as? String ?? "-",
-                                (recovery["pid"] as? NSNumber)?.stringValue ?? "-"])
-            }
+            // An unconfirmed effect needs no restart. The report's state keeps the record itself.
+            let outcome = recovery["outcome"] as? String
+            add("recovery", HadesPackReadings.recoveryText(outcome), ok: false, status: outcome == "unconfirmed" ? "warning" : nil)
         } else {
             add("recovery", "hades.diagnostics.detail.recoveryClean", ok: true)
         }
