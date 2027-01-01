@@ -3,6 +3,7 @@ import SwiftUI
 struct TrainerSaveManagerView: View {
     @ObservedObject var model: TrainerSaveManagerModel
     var managedBackupEditor: (@MainActor (TrainerSaveSnapshot) -> TrainerToolWindowContent)? = nil
+    var currentEditor: TrainerManagementAction? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.trainerToolWindows) private var toolWindows
     @Environment(\.trainerCloseToolWindow) private var closeWindow
@@ -16,6 +17,7 @@ struct TrainerSaveManagerView: View {
     }
 
     @State private var selectedIDs: Set<String> = []
+    @State private var revealedRequest: UUID?
     @State private var rename: RenameDraft?
     @State private var pendingRenameNames: [String: String] = [:]
     @State private var review: Review?
@@ -204,23 +206,51 @@ struct TrainerSaveManagerView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             TrainerSection(title: localization.localized("host.save.history"), icon: TrainerSemanticIcon.Tool.saveHistory) {
+                if let currentEditor {
+                    Button(action: currentEditor.perform) {
+                        Label(currentEditor.title, trainerIcon: currentEditor.icon)
+                    }
+                    .disabled(model.busy || reviewing || !currentEditor.isEnabled)
+                    .accessibilityIdentifier("trainer.save.openEditor")
+                }
+            } content: {
                 VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                     if !selectedIDs.isEmpty {
                         selectionActions
                     }
 
-                    ScrollView {
-                        if model.snapshots.isEmpty {
-                            // A list that could not be read is not an empty one.
-                            if model.error.isEmpty { TrainerEmptyState(text: localization.localized("host.save.empty")) }
-                        } else {
-                            LazyVStack(spacing: 1) {
-                                ForEach(model.snapshots, id: \.byteID) { snapshot in
-                                    snapshotRow(snapshot)
+                    if let target = model.revealRequest, !model.busy, model.error.isEmpty,
+                       !model.snapshots.contains(where: { $0.byteID == target.byteID }) {
+                        TrainerMessageBanner(
+                            text: localization.localized("host.save.backupNotFound", arguments: [target.snapshotID]),
+                            icon: .warning, color: theme.warning
+                        )
+                    }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            if model.snapshots.isEmpty {
+                                // A list that could not be read is not an empty one.
+                                if model.error.isEmpty { TrainerEmptyState(text: localization.localized("host.save.empty")) }
+                            } else {
+                                LazyVStack(spacing: 1) {
+                                    ForEach(model.snapshots, id: \.byteID) { snapshot in
+                                        snapshotRow(snapshot)
+                                            .overlay {
+                                                if model.revealRequest?.byteID == snapshot.byteID {
+                                                    RoundedRectangle(cornerRadius: theme.controlCornerRadius)
+                                                        .strokeBorder(theme.accent, lineWidth: 1)
+                                                        .allowsHitTesting(false)
+                                                }
+                                            }
+                                            .id(snapshot.byteID)
+                                    }
                                 }
+                                .trainerGroupedRows()
                             }
-                            .trainerGroupedRows()
                         }
+                        .onChange(of: model.revealRequest, initial: true) { _, _ in revealBackup(proxy) }
+                        .onChange(of: model.snapshots) { _, _ in revealBackup(proxy) }
+                        .onChange(of: model.busy) { _, _ in revealBackup(proxy) }
                     }
                 }
                 .frame(minHeight: 320, maxHeight: 540)
@@ -349,6 +379,14 @@ struct TrainerSaveManagerView: View {
             .disabled(model.busy || deletable.isEmpty)
         }
         .trainerPanel(padding: 14)
+    }
+
+    private func revealBackup(_ proxy: ScrollViewProxy) {
+        guard let target = model.revealRequest, target.id != revealedRequest,
+              !model.busy, model.error.isEmpty,
+              model.snapshots.contains(where: { $0.byteID == target.byteID }) else { return }
+        proxy.scrollTo(target.byteID, anchor: .center)
+        revealedRequest = target.id
     }
 
     @ViewBuilder

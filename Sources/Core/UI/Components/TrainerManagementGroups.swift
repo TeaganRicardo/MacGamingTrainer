@@ -88,6 +88,29 @@ package struct TrainerManagementGroup: Identifiable {
     package let id: String
     let title: String
     let actions: [TrainerManagementAction]
+
+    /// The commands and search keep their identities; their low-frequency
+    /// log actions share one visible menu in the workbench.
+    var groupedLogs: [TrainerManagementAction] {
+        guard id == "maintenance" else { return [] }
+        return actions.filter {
+            ["log", "logHistory", "clearLogs"].contains($0.id)
+        }
+    }
+
+    var pageActions: [TrainerManagementAction] {
+        guard id == "daily" else { return actions }
+        let frequent = ["refreshStatus", "disableAll"]
+        return actions.filter { frequent.contains($0.id) } + actions.filter { !frequent.contains($0.id) }
+    }
+
+    func pageTargetID(for actionID: String) -> String {
+        let logs = groupedLogs
+        if logs.count > 1, logs.contains(where: { $0.id == actionID }) {
+            return "management." + logs[0].id
+        }
+        return "management." + actionID
+    }
 }
 
 /// One common grouping for the page and app menu. Optional document actions
@@ -238,19 +261,42 @@ extension EnvironmentValues {
 
 package struct TrainerManagementGroups: View {
     @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let source: TrainerManagementGroupSource?
 
     package init(groups source: TrainerManagementGroupSource?) {
         self.source = source
     }
 
-    private func buttons(_ actions: [TrainerManagementAction]) -> some View {
-        ForEach(actions) { action in
-            TrainerSecondaryActionButton(title: action.title,
-                                         enabled: action.isEnabled || action.actionPause?.active == true,
-                                         action: action.perform)
-                .environment(\.trainerActionPause, action.actionPause)
-                .accessibilityIdentifier("trainer.management.\(action.id)")
+    private func button(_ action: TrainerManagementAction) -> some View {
+        TrainerSecondaryActionButton(title: action.title,
+                                     enabled: action.isEnabled || action.actionPause?.active == true,
+                                     action: action.perform)
+            .environment(\.trainerActionPause, action.actionPause)
+            .accessibilityIdentifier("trainer.management.\(action.id)")
+    }
+
+    private func buttons(_ group: TrainerManagementGroup) -> some View {
+        let logs = group.groupedLogs
+        return ForEach(group.pageActions) { action in
+            if logs.count > 1 && logs.contains(where: { $0.id == action.id }) {
+                if action.id == logs[0].id {
+                    Menu {
+                        ForEach(logs) { item in
+                            Button(action: item.perform) { Label(item.title, trainerIcon: item.icon) }
+                                .disabled(!item.isEnabled)
+                        }
+                    } label: {
+                        Label(localization.localized("host.manage.logs"), trainerIcon: action.icon)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(!logs.contains(where: \.isEnabled))
+                    .accessibilityIdentifier("trainer.management.\(action.id)")
+                }
+            } else {
+                button(action)
+            }
         }
     }
 
@@ -264,15 +310,8 @@ package struct TrainerManagementGroups: View {
                     if !group.title.isEmpty {
                         Text(group.title).font(.subheadline.weight(.semibold))
                     }
-                    if group.id == "maintenance" {
-                        TrainerMaintenanceActionLayout(spacing: theme.compactControlSpacing) {
-                            buttons(group.actions)
-                        }
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: theme.compactControlSpacing) { buttons(group.actions) }
-                            VStack(alignment: .leading, spacing: theme.compactControlSpacing) { buttons(group.actions) }
-                        }
+                    TrainerManagementActionLayout(spacing: theme.compactControlSpacing) {
+                        buttons(group)
                     }
                 }
             }
@@ -282,7 +321,7 @@ package struct TrainerManagementGroups: View {
 }
 
 /// Keep each button at its intrinsic width and wrap only where the next action will not fit.
-private struct TrainerMaintenanceActionLayout: Layout {
+private struct TrainerManagementActionLayout: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

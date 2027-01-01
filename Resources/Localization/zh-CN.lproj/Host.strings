@@ -140,6 +140,7 @@
 "host.show" = "显示";
 "host.save.history" = "备份历史";
 "host.save.empty" = "暂无存档备份。";
+"host.save.backupNotFound" = "备份 {0} 已不在列表中。";
 "host.done" = "完成";
 "host.deletePermanently" = "永久删除";
 "host.save.deleteSelectedMessage" = "将永久删除所选的 {0} 个备份。此操作不会修改当前游戏存档。";
@@ -219,6 +220,7 @@
 "host.manage.daily" = "常用与工具";
 "host.manage.settings" = "设置";
 "host.manage.maintenance" = "诊断与维护";
+"host.manage.logs" = "日志";
 "host.shortcutSettings" = "快捷键设置";
 "host.viewLog" = "查看当前日志";
 "host.viewLogHistory" = "查看历史日志";

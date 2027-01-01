@@ -9,6 +9,19 @@ final class TrainerSaveManagerModel: ObservableObject {
         let operation: String
     }
 
+    struct RevealRequest: Equatable {
+        let id = UUID()
+        let snapshotID: String
+        var byteID: Data { Data(snapshotID.utf8) }
+    }
+
+    /// Navigation only: it does not select a backup or authorize a write.
+    @Published private(set) var revealRequest: RevealRequest?
+
+    func requestReveal(snapshotID: String?) {
+        revealRequest = snapshotID.map { RevealRequest(snapshotID: $0) }
+    }
+
     @Published private(set) var snapshots: [TrainerSaveSnapshot] = []
     @Published private(set) var pendingRestore: TrainerPendingRestore?
     @Published private(set) var pendingReviewID: UUID?
@@ -62,7 +75,8 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func windowContent(
-        managedBackupEditor: (@MainActor (TrainerSaveSnapshot) -> TrainerToolWindowContent)? = nil
+        managedBackupEditor: (@MainActor (TrainerSaveSnapshot) -> TrainerToolWindowContent)? = nil,
+        currentEditor: TrainerManagementAction? = nil
     ) -> TrainerToolWindowContent {
         let window = UUID()
         inventoryWindow = window
@@ -70,10 +84,11 @@ final class TrainerSaveManagerModel: ObservableObject {
         return TrainerToolWindowContent(canClose: { !self.busy }, onClose: {
             guard self.inventoryWindow == window else { return }
             self.inventoryWindow = nil
+            self.revealRequest = nil
             self.requests.invalidate(.inventory)
             self.invalidateInventory()
         }) {
-            TrainerSaveManagerView(model: self, managedBackupEditor: managedBackupEditor)
+            TrainerSaveManagerView(model: self, managedBackupEditor: managedBackupEditor, currentEditor: currentEditor)
         }
     }
 

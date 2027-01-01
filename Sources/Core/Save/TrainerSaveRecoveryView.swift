@@ -5,6 +5,7 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
     @Binding private var showingRecovery: Bool
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerToolWindows) private var toolWindows
 
     package init(model: Model, showingRecovery: Binding<Bool>) {
         self.model = model
@@ -60,7 +61,18 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                 ) {
                     files(receipt.plan)
                     Text(text("installed", [receipt.plan.sourceSHA256])).font(.caption.monospaced()).textSelection(.enabled)
-                    Text(text("backupReceipt", [receipt.previousSnapshotID])).font(.callout)
+                    let title = text("backupReceipt", [receipt.previousSnapshotID])
+                    if let management = toolWindows.saveManagement {
+                        Button(title) {
+                            guard active() else { return }
+                            management.open(receipt.previousSnapshotID)
+                        }
+                        .buttonStyle(.link)
+                        .disabled(model.busy || !management.canOpen())
+                        .accessibilityIdentifier("trainer.save.revealRecoveryBackup")
+                    } else {
+                        Text(title).font(.callout)
+                    }
                     Text(text("wholeSetRestore")).font(.callout)
                 }
                 Text(text("openAgain")).font(.callout)
@@ -78,6 +90,14 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                 ))
                 if model.snapshotID == nil {
                     Text(text("backupSourceHint")).font(.callout)
+                    if let management = toolWindows.saveManagement {
+                        Button(localization.localized("host.saveManagement")) {
+                            guard choosing() else { return }
+                            management.open(nil)
+                        }
+                        .disabled(model.busy || !management.canOpen())
+                        .accessibilityIdentifier("trainer.save.openRecoveryManagement")
+                    }
                 }
                 picker("target", options: model.recoveryTargets, selection: Binding(
                     get: { model.recovery.targetID },
