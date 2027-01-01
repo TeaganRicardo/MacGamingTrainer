@@ -41,7 +41,7 @@ extension FixtureContracts {
         {"connected":true,"status":"ready","scene":"run","version":"1","catalogGeneration":"G",
          "hasCurrentRuntimeObservations":true,"health":27,"maxHealth":50,"healthLocked":true,
          "metricOwnerScope":{"profile":{"token":"G:metric:profile:1"}},
-         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true}},
+         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true,"primedManaSupported":true}},
          "desiredLocks":{"vitals":{"health":{"current":28,"max":50}}},"desiredFeatures":{"invincibility":true},
          "activeFeatures":{"invincibility":false},"featureSupport":{"gameSpeed":true},"gameSpeed":1.125,
          "runtimeDiagnostics":{"gameSpeedAppliedValue":1.0},"capabilities":{"setHealth":true,"setResource":true},
@@ -199,7 +199,7 @@ extension FixtureContracts {
          "desiredLocks":{}}
         """)
         let awaiting = try XCTUnwrap(Hades2PackWorkbench.project(pending))
-        for id in ["health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "armor", "armorLock"] {
+        for id in ["health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "armor", "armorLock", "primedMana", "primedManaLock"] {
             let control = try XCTUnwrap(awaiting.controls[id])
             XCTAssertEqual(control.preEntry, .init(token: heroToken, phase: .awaitingOwner), id)
             XCTAssertNil(control.value, id); XCTAssertNil(control.binding, id)
@@ -212,12 +212,12 @@ extension FixtureContracts {
         pending = try packFields("""
         {"connected":true,"status":"ready","catalogGeneration":"G","hasCurrentRuntimeObservations":true,
          "capabilities":{"setHealth":false,"setMana":false,"setStats":true,"setResource":true},
-         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true},
+         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true,"primedManaSupported":true},
           "session":{"grant":"D0EE7DC5-B708-45C0-AA19-4AA5D8A68C11","phase":"eligibleOwner","token":"G:metric:session:2"}},
          "desiredLocks":{},"statSupport":{"crit":true},"statAvailable":{"crit":true},"money":10}
         """)
         let eligible = try XCTUnwrap(Hades2PackWorkbench.project(pending))
-        for id in ["health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock"] {
+        for id in ["health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "primedMana", "primedManaLock"] {
             let control = try XCTUnwrap(eligible.controls[id])
             XCTAssertEqual(control.preEntry, .init(token: heroToken, phase: .eligibleOwner), id)
             XCTAssertNil(control.value, id); XCTAssertNil(control.issue, id)
@@ -236,8 +236,8 @@ extension FixtureContracts {
 
         pending["health"] = .integer(30); pending["maxHealth"] = .integer(80)
         pending["mana"] = .integer(30); pending["maxMana"] = .integer(90)
-        pending["availableMana"] = .integer(45)
-        pending["capabilities"] = .object(["setHealth":.bool(true),"setMana":.bool(true),"setStats":.bool(true)])
+        pending["availableMana"] = .integer(45); pending["primedMana"] = .integer(45)
+        pending["capabilities"] = .object(["setHealth":.bool(true),"setMana":.bool(true),"setPrimedMana":.bool(true),"setStats":.bool(true)])
         pending["stats"] = .object(["crit":.object(["value":.integer(42),"target":.integer(42)])])
         let ready = try XCTUnwrap(Hades2PackWorkbench.project(pending))
         XCTAssertEqual(ready.controls["health"]?.value, .integer(30))
@@ -246,6 +246,8 @@ extension FixtureContracts {
         XCTAssertEqual(ready.controls["healthLock"]?.value, .bool(false))
         XCTAssertEqual(ready.controls["healthLock"]?.preEntry, ready.controls["health"]?.preEntry)
         XCTAssertEqual(ready.controls["mana"]?.ceiling, .integer(45), "native unreserved capacity, not the maximum")
+        XCTAssertEqual(ready.controls["primedMana"]?.value, .integer(45))
+        XCTAssertEqual(ready.controls["primedMana"]?.ceiling, .integer(90))
         XCTAssertEqual(ready.controls["crit"]?.value, .integer(42))
         XCTAssertEqual(ready.controls["crit"]?.readback?.kind, .setting)
         XCTAssertEqual(ready.controls["critLock"]?.value, .bool(false))

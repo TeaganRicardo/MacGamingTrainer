@@ -1618,12 +1618,55 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the attached surrogate") { available.model.connected && !available.backendStatus.busy }
     if app.value("enabled") != .bool(true) { app.toggleEnabled() }
     app.wait("durable enabled intent") { app.value("enabled") == .bool(true) && !available.backendStatus.busy }
+
+    let fixtureRoot = app.settings.deletingLastPathComponent()
+    // The dot follows this game's connection alone. Settings keep the color
+    // that was observed before them, while a click on the card shows at once.
+    let indicator = TrainerGameStatusIndicator(context: available)
+    func colors(_ work: () -> Void, until message: String, _ ready: () -> Bool) -> Set<TrainerGameStatusIndicator.State> {
+        var seen: Set<TrainerGameStatusIndicator.State> = [], reserved = false
+        let observer = available.session.observeStatus { _, status in
+            guard status.busy else { return }
+            reserved = true
+            seen.insert(indicator.state)
+        }
+        work()
+        app.wait(message) { ready() && available.session.hasNothingPending }
+        available.session.removeStatusObserver(observer)
+        guard reserved else { fail("\(message) never reached the Worker") }
+        return seen
+    }
+    // This surrogate answers 14 late. Its switch also ends the connection, so gold is the setting here.
+    func checkSetting(_ gold: Int64, keeps state: TrainerGameStatusIndicator.State) {
+        let before = indicator.state
+        let seen = colors({ app.setGold(Double(gold)) }, until: "the setting \(gold)") { app.value("gold") == .integer(gold) }
+        guard before == state, seen == [state], indicator.state == state else {
+            fail("a setting changed the dot from \(before) to \(seen), then \(indicator.state); expected \(state)")
+        }
+    }
+    checkSetting(14, keeps: .connected)
+    guard colors(available.performConnectionAction, until: "a manual disconnect", { !available.model.connected }) == [.busy] else {
+        fail("a manual disconnect was not shown")
+    }
+    checkSetting(20, keeps: .running)
+    // A Connect that waits behind a read leaves only if that report still allows it.
+    let connects = count("fixture_connect"), refusal = fixtureRoot.appendingPathComponent("fixture-declarative-refusal")
+    try Data("host.status.incompatible".utf8).write(to: refusal)
+    available.model.refresh()
+    available.performConnectionAction()
+    guard indicator.state == .busy else { fail("a waiting Connect was not shown") }
+    app.wait("the refused Connect") { available.session.hasNothingPending && !available.model.hostActionsEnabled }
+    guard count("fixture_connect") == connects, indicator.state == .running else { fail("a refused Connect was sent") }
+    try FileManager.default.removeItem(at: refusal)
+    available.model.refresh()
+    app.wait("the withdrawn refusal") { available.session.hasNothingPending && available.model.hostActionsEnabled }
+    guard colors(available.performConnectionAction, until: "a manual connect", { available.model.connected }) == [.busy],
+          indicator.state == .connected else { fail("a manual connect was not shown") }
     let writes = count("set_gold")
 
     // The installed declaration (not a caller's interaction label) proves
     // this read cannot write. Lose the actual Worker before its first
     // reply while no mutation uncertainty exists at all.
-    let fixtureRoot = app.settings.deletingLastPathComponent()
     let initialReadWorker = available.session.lifecycleID
     let initialRevision = available.backendStatus.outcomeRevision
     let initialReadLosses = count("fixture_pure_read_lost")

@@ -55,6 +55,11 @@ def check_profiles(root, run):
         updated = {**wanted, "moduleProtocolVersion": 26}
         for key in ("result", "state"):
             payload = updated.get(key, {})
+            # The archived disconnected state predates the primed Magick control.
+            if "armorLocked" in payload:
+                payload.update(primedMana=None, primedManaLocked=False, primedManaLock=None)
+            if "setArmor" in payload.get("capabilities", {}):
+                payload["capabilities"]["setPrimedMana"] = False
             if "desiredLocks" in payload:
                 observed_locks = dict(payload["desiredLocks"],
                                       damageMultiplier=payload.get("damageMultiplier", 1) != 1

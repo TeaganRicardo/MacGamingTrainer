@@ -151,7 +151,7 @@ extension Hades2Profiles {
             adopted["vitalLocks"] = Hades2DesiredReconciler.normalizeVitalLocks(residentVitals)
         } else {
             var vitals: Fields = [:]
-            for vital in ["health", "mana", "armor"] {
+            for vital in ["health", "mana", "armor", "primedMana"] {
                 if let row = Hades2DesiredReconciler.observedVitalLock(vital, in: decoded) { vitals[vital] = row }
             }
             adopted["vitalLocks"] = Hades2DesiredReconciler.normalizeVitalLocks(vitals)

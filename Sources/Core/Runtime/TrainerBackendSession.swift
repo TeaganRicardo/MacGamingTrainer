@@ -16,6 +16,11 @@ package struct TrainerBackendStatus: Equatable {
     package fileprivate(set) var interaction: TrainerRequestInteraction = .barrier
     fileprivate var packBlockingRequests = 0
     fileprivate var packRepeatableRequests = 0
+    /// What the connection is doing, while it is changing or the player asked to
+    /// read it. Unlike `busy`, settings, actions, saves and automatic reads leave it nil.
+    package fileprivate(set) var connectionActivity: TrainerTextToken?
+    /// The Worker is being replaced, so there is no connection to report.
+    fileprivate var replacesWorker = false
     /// Ordinary actions do not get to follow even a repeatable request queued
     /// behind a setting edit or observation.
     var hasRepeatableActions: Bool { packRepeatableRequests > 0 }
@@ -97,6 +102,15 @@ package enum TrainerRequestInteraction: Equatable {
         if let active { return !active.blocksFollowingAction }
         return !busy
     }
+}
+
+/// Whom a request concerns, independent of how it queues: an automatic refresh
+/// and the player's own send the same command with the same interaction.
+package enum TrainerRequestActivity: Equatable {
+    /// Settings, actions, saves and automatic reads.
+    case ordinary
+    /// Connect, disconnect, launch, and a refresh that the player asked for.
+    case connection
 }
 
 /// The part of `TrainerBackendStatus` that decides command admission. A module
@@ -205,6 +219,8 @@ package final class TrainerBackendSession {
     private var status = TrainerBackendStatus()
     private var packBlockingRequests = 0
     private var packRepeatableRequests = 0
+    /// From admission to completion, so that a click is shown while it waits.
+    private var connectionRequests: [(id: UUID, operation: TrainerTextToken)] = []
     private var startingInteraction: TrainerRequestInteraction = .barrier
     private var statusObservers: [(id: UUID, observer: (TrainerBackendStatus, TrainerBackendStatus) -> Void)] = []
     package private(set) var lifecycleID = UUID() {
@@ -451,6 +467,7 @@ package final class TrainerBackendSession {
         params: [String: Any] = [:],
         operation: String,
         interaction: TrainerRequestInteraction = .barrier,
+        activity: TrainerRequestActivity = .ordinary,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
@@ -467,6 +484,7 @@ package final class TrainerBackendSession {
             connected: connected,
             operation: operation,
             interaction: interaction,
+            activity: activity,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
@@ -492,6 +510,7 @@ package final class TrainerBackendSession {
         params: [String: Any] = [:],
         operation: String,
         interaction: TrainerRequestInteraction = .barrier,
+        activity: TrainerRequestActivity = .ordinary,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
@@ -514,6 +533,7 @@ package final class TrainerBackendSession {
             params: params,
             operation: operation,
             interaction: interaction,
+            activity: activity,
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
@@ -544,6 +564,7 @@ package final class TrainerBackendSession {
         typedParameters: BackendTypedParameters? = nil,
         operation: String,
         interaction: TrainerRequestInteraction = .barrier,
+        activity: TrainerRequestActivity = .ordinary,
         operationArguments: [String] = [],
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
@@ -602,8 +623,12 @@ package final class TrainerBackendSession {
         if tracksBarrier {
             packBlockingRequests += 1
             if interaction == .repeatableAction { packRepeatableRequests += 1 }
-            updateStatus { _ in }
         }
+        let connectionRequest = activity == .connection ? UUID() : nil
+        if let connectionRequest {
+            connectionRequests.append((connectionRequest, TrainerTextToken(key: operation, arguments: operationArguments)))
+        }
+        if tracksBarrier || connectionRequest != nil { updateStatus { _ in } }
         client.send(
             command,
             body: typedParameters.map(BackendRequestBody.typed) ?? .legacy(params),
@@ -654,10 +679,13 @@ package final class TrainerBackendSession {
                 failed?(failure)
             },
             completion: { [weak self] success in
-                if tracksBarrier, let self {
-                    self.packBlockingRequests -= 1
-                    if interaction == .repeatableAction { self.packRepeatableRequests -= 1 }
-                    self.updateStatus { _ in }
+                if let self {
+                    if tracksBarrier {
+                        self.packBlockingRequests -= 1
+                        if interaction == .repeatableAction { self.packRepeatableRequests -= 1 }
+                    }
+                    if let connectionRequest { self.connectionRequests.removeAll { $0.id == connectionRequest } }
+                    if tracksBarrier || connectionRequest != nil { self.updateStatus { _ in } }
                 }
                 completion?(success)
             }
@@ -674,6 +702,7 @@ package final class TrainerBackendSession {
         suppressTerminationError = true
         updateStatus {
             $0.busy = true
+            $0.replacesWorker = true
             $0.interaction = .barrier
             $0.operation = TrainerTextToken(key: "host.restartBackend")
             $0.errorCode = nil
@@ -1161,6 +1190,7 @@ package final class TrainerBackendSession {
                     self.updateStatus {
                         if recoveryOwned {
                             $0.busy = true
+                            $0.replacesWorker = true
                             $0.interaction = .barrier
                             $0.operation = TrainerTextToken(key: "host.backend.operation.recover")
                             $0.errorCode = nil
@@ -1237,6 +1267,7 @@ package final class TrainerBackendSession {
             $0.backendModuleProtocolVersion = nil
             if !mismatch { $0.protocolCompatible = true }
             $0.busy = willRecover
+            $0.replacesWorker = willRecover
             $0.operation = TrainerTextToken(key: willRecover ? "host.backend.operation.recover" : "")
             if !willRecover && !suppressTerminationError && !mismatch {
                 $0.errorCode = "backend_terminated"
@@ -1317,7 +1348,11 @@ package final class TrainerBackendSession {
 
     private func setStatus(_ value: TrainerBackendStatus) {
         var next = value
-        if !next.busy { next.interaction = .barrier }
+        if !next.busy {
+            next.interaction = .barrier
+            next.replacesWorker = false
+        }
+        next.connectionActivity = next.replacesWorker ? next.operation : connectionRequests.first?.operation
         next.packBlockingRequests = packBlockingRequests
         next.packRepeatableRequests = packRepeatableRequests
         next.requiresTargetRestart = untrustedTargetLifetimeID == targetLifetimeID

@@ -213,7 +213,7 @@ package struct TrainerHostWorkbenchSearch: View {
 }
 
 /// The expanded card and the selected icon's popover use the same live
-/// actions, including module overrides, pause and recovery eligibility.
+/// actions, including module overrides and recovery eligibility.
 struct TrainerSidebarConnectionControls: View {
     @ObservedObject var context: TrainerGameContext
 
@@ -229,7 +229,6 @@ struct TrainerSidebarConnectionControls: View {
 
     var body: some View {
         context.connectionStatusCard(onLaunch: launchAction)
-            .environment(\.trainerActionPause, context.hostModel.hostActionPause)
     }
 }
 

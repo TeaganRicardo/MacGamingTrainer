@@ -51,6 +51,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     {"workbenchVersion":1,"session":{"refresh":{"command":"status"},
        "connect":{"command":"fixture_edit","params":{"session":"connect"}},
        "disconnect":{"command":"fixture_edit","params":{"session":"disconnect"}},
+       "deferAutomaticConnectUntilReady":{"ready":["roomLoaded"],"reset":["roomTransitionStarted"]},
        "disableAll":{"command":"fixture_edit","params":{"session":"disable"}}},
      "management":{"maintenance":[{"id":"cleanup","title":"stub.cleanup","icon":"shield",
                                    "confirm":"stub.review","action":{"command":"fixture_edit"}}]},
@@ -86,7 +87,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
      ]}]}]}
     """#
     let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "read", "fixture_edit"].map { name in
-        TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: false,
+        // Some games read through the live route, so that a new scene also drops a queued read.
+        TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: name == "status",
                            requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name != "fixture_edit")
     })
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
@@ -97,7 +99,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
                 subject: [String: Any]? = nil, other: String = "B",
                 update: (id: String, fields: [String: Any])? = nil, withoutReading: String? = nil,
-                connected: Bool = false) {
+                connected: Bool = false, waiting: Bool = false) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1], "generate": [:],
             "pick": ["latched": latched],
@@ -117,7 +119,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         if let update { controls[update.id]?.merge(update.fields) { _, new in new } }
         if let withoutReading { controls[withoutReading]?["value"] = nil }
         if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
-        model.applyBackendPayload(["workbench": ["connected": connected, "controls": controls]])
+        model.applyBackendPayload(["workbench": ["connected": connected, "waiting": waiting, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
     }
     func choices(_ value: String) {
@@ -157,6 +159,262 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     guard waitUntil(waitBudget, { session.hasNothingPending }), unblocked(), model.unavailableReason(row) == nil else {
         fail("the control remained blocked after its barrier")
     }
+
+    // A sidebar request waits behind the page's own work. It is connection
+    // activity from the click on, leaves once, and only if it still applies.
+    enum Ahead: CaseIterable { case setting, action, sameSession, otherSession }
+    for connected in [false, true] {
+        for ahead in Ahead.allCases {
+            let role = connected ? "disconnect" : "connect"
+            report(connected: connected)
+            model.following.disconnected = nil
+            let before = edits().count
+            switch ahead {
+            case .setting: model.toggle(row, generation: model.controlGeneration(row.id))
+            case .action: session.send("read", operation: "fixture.read", interaction: .barrier, announceSuccess: false)
+            case .sameSession, .otherSession:
+                session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                             reply: { _ in report(connected: ahead == .otherSession ? !connected : connected) })
+            }
+            guard session.currentStatus.busy, session.currentStatus.connectionActivity == nil,
+                  model.hostActionsEnabled, model.canRefreshFromHost else {
+                fail("\(ahead) was shown as connection activity or held the sidebar back")
+            }
+            for _ in 0..<2 {
+                if connected { model.disconnectFromHost() } else { model.connectFromHost(reason: .manual) }
+            }
+            guard session.currentStatus.connectionActivity?.key == "host.\(role)Game",
+                  !model.hostActionsEnabled, !model.canRefreshFromHost else {
+                fail("a waiting \(role) was not shown behind \(ahead)")
+            }
+            guard waitUntil(waitBudget, { session.hasNothingPending }), session.currentStatus.connectionActivity == nil else {
+                fail("\(role) behind \(ahead) did not settle")
+            }
+            let sent = edits().dropFirst(before).map { $0["session"] as? String ?? "setting" }
+            let applies = ahead != .otherSession
+            guard sent == (ahead == .setting ? ["setting"] : []) + (applies ? [role] : []) else {
+                fail("\(role) behind \(ahead) was lost, repeated or sent for another session: \(sent)")
+            }
+            guard (model.following.disconnected != nil) == (connected && applies) else {
+                fail("an unsent disconnect still holds the game, or a sent one does not")
+            }
+        }
+    }
+    model.following.disconnected = nil
+
+    // A running, unchanged target can report waiting while a sidebar request
+    // has the next queue slot. The receipt-driven auto-follow must neither
+    // duplicate an admitted Connect nor undo an admitted explicit detach.
+    let absentTarget = services.targetObservation
+    let runningTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+    services.targetObservation = runningTarget
+    model.following.target = runningTarget
+    for connected in [false, true] {
+        report(connected: connected)
+        let before = edits().count
+        model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                   reply: { _ in report(waiting: true) })
+        if connected { model.disconnectFromHost() } else { model.connectFromHost(reason: .manual) }
+        guard waitUntil(waitBudget, { session.hasNothingPending }), session.currentStatus.connectionActivity == nil else {
+            fail("the same-target waiting receipt did not settle")
+        }
+        let sent = edits().dropFirst(before).compactMap { $0["session"] as? String }
+        guard sent == (connected ? [] : ["connect"]) else {
+            fail("the same-target waiting receipt repeated or contradicted the pending connection: \(sent)")
+        }
+        guard model.isHeld == connected else { fail("the already-detached running target lost the explicit hold") }
+        if connected {
+            // A later lifecycle observation cannot spend an attach intent
+            // while this same running process is explicitly held.
+            model.following.signalled = true
+            model.askAfterSignal()
+            guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.signalled }),
+                  edits().count == before, model.isHeld else {
+                fail("a lifecycle signal reconnected the explicitly held process")
+            }
+            report(waiting: true)
+            model.connectFromHost(reason: .manual)
+            guard waitUntil(waitBudget, { session.hasNothingPending }),
+                  edits().dropFirst(before).compactMap({ $0["session"] as? String }) == ["connect"], !model.isHeld else {
+                fail("the player could not explicitly connect again")
+            }
+        }
+    }
+
+    // An automatic attach queued by the first reply must recheck the waiting
+    // report at dispatch, after work already ahead of it changes the session.
+    report()
+    let beforeAutomatic = edits().count
+    model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+               reply: { _ in report(waiting: true) })
+    model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+               reply: { _ in report(connected: true) })
+    guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == beforeAutomatic,
+          model.connected, session.currentStatus.connectionActivity == nil else {
+        fail("an automatic Connect outlived the waiting report that admitted it")
+    }
+
+    // The player's Refresh of a waiting page is that Connect. It is still answered
+    // by one read if the report ahead of it makes the Connect unnecessary, also
+    // when that report was stale and made the page ask again by itself.
+    for (attached, stale) in [(false, false), (true, false), (true, true)] {
+        report(waiting: true)
+        model.following.connects = false
+        let before = edits().count
+        var clicked = 0
+        let observer = session.observeStatus { previous, status in
+            if status.busy, status.operation.key == "host.refreshStatus", status.connectionActivity != nil,
+               !previous.busy || previous.operation != status.operation { clicked += 1 }
+        }
+        model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                   reply: { _ in
+                       report(connected: attached, waiting: !attached)
+                       guard stale else { return }
+                       model.following.signalled = true
+                       model.applyStaleBackendPayload(["workbench": ["connected": true, "controls": [:]]])
+                       if model.following.signalled { fail("the stale report did not ask again") }
+                   })
+        model.refreshFromHost()
+        guard waitUntil(waitBudget, { clicked > 0 && session.hasNothingPending && !model.following.hasQuestion }), clicked == 1,
+              edits().count == before + (attached ? 0 : 1), model.waitingConnectionActivity == nil else {
+            fail("a Refresh of a waiting page was answered \(clicked) times, attached \(attached), after a stale report \(stale)")
+        }
+        session.removeStatusObserver(observer)
+    }
+    // That click is about this process and this Worker. A new one drops the
+    // Connect too, but must not be asked in the player's name.
+    for replacesWorker in [false, true] {
+        services.targetObservation = runningTarget
+        model.following.target = runningTarget
+        report(waiting: true)
+        model.following.connects = false
+        let before = edits().count
+        var clicked = 0
+        let observer = session.observeStatus { previous, status in
+            if status.busy, status.operation.key == "host.refreshStatus", status.connectionActivity != nil,
+               !previous.busy || previous.operation != status.operation { clicked += 1 }
+        }
+        model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false)
+        model.refreshFromHost()
+        guard session.currentStatus.connectionActivity != nil else { fail("the clicked Connect was not queued") }
+        if replacesWorker {
+            model.backendWillRestart()
+        } else {
+            services.targetObservation = .init(isRunning: true, launchGeneration: 2, processIdentifier: 43)
+            model.hostTargetLifetimeChanged(observation: services.targetObservation)
+            session.targetLifetimeChanged()
+        }
+        var shown = false
+        guard waitUntil(waitBudget, {
+            shown = shown || model.waitingConnectionActivity != nil
+            return session.hasNothingPending && !model.following.hasQuestion && !model.following.asking
+        }), clicked == 0, !shown, edits().count == before, session.currentStatus.connectionActivity == nil else {
+            fail("a Refresh of a replaced \(replacesWorker ? "Worker" : "process") was carried over \(clicked) times")
+        }
+        session.removeStatusObserver(observer)
+    }
+    model.stopWatchingTargetProcess()
+    services.targetObservation = absentTarget
+    model.following.target = absentTarget
+
+    // A new scene can become readable while other work runs. Its read then has
+    // to wait before it may even be queued. The player's own Refresh is shown
+    // from the click and always sent; an automatic read shows nothing.
+    for connected in [false, true] {
+        for clicked in [false, true] {
+            let what = "\(clicked ? "a clicked" : "an automatic") read, connected \(connected)"
+            model.following.runtimeReadiness = nil
+            report(connected: connected)
+            var reads = 0, wrong = 0
+            let observer = session.observeStatus { previous, status in
+                guard status.busy else { return }
+                let reading = status.operation.key == "host.refreshStatus"
+                if reading, !previous.busy || previous.operation != status.operation { reads += 1 }
+                if (status.connectionActivity != nil) != (reading && clicked) { wrong += 1 }
+            }
+            session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+            model.following.runtimeReadiness = .readyToRead
+            if clicked { model.refreshFromHost() } else { model.refresh() }
+            guard model.waitingConnectionActivity?.key == (clicked ? "host.refreshStatus" : nil),
+                  model.hostActionsEnabled == !clicked, model.canRefreshFromHost == !clicked else {
+                fail("\(what) did not show what waits")
+            }
+            guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.signalled }) else {
+                fail("\(what) did not settle")
+            }
+            session.removeStatusObserver(observer)
+            guard reads == (clicked || connected ? 1 : 0), wrong == 0, model.waitingConnectionActivity == nil else {
+                fail("\(what) was sent \(reads) times, with \(wrong) wrong readings")
+            }
+        }
+    }
+    // The real room-event handler may invalidate a just-announced scene while
+    // a manual refresh awaits another request. Keep the player's read and send
+    // it once that work ends: the next scene may never come, and until then
+    // the player could not disconnect. The next scene still gets its own read.
+    let previousTarget = services.targetObservation
+    let target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+    services.targetObservation = target
+    model.following.target = target
+    model.following.runtimeReadiness = nil
+    report(connected: true)
+    guard let lifecycle = model.lifecycle else { fail("missing room lifecycle") }
+    var reads: [TrainerTextToken?] = []
+    let observer = session.observeStatus { previous, status in
+        if status.busy, status.operation.key == "host.refreshStatus",
+           !previous.busy || previous.operation != status.operation {
+            reads.append(status.connectionActivity)
+        }
+    }
+    // The queue drops a Refresh that it already holds with the scene. It is still owed, once.
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    model.refreshFromHost()
+    guard model.waitingConnectionActivity == nil, session.currentStatus.connectionActivity != nil else {
+        fail("a Refresh behind other work was not queued")
+    }
+    lifecycle.onEvent?(.roomTransitionStarted)
+    guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion && !model.following.asking }),
+          reads == [.init(key: "host.refreshStatus")], model.waitingConnectionActivity == nil, model.hostActionsEnabled else {
+        fail("a queued Refresh was lost or repeated with its scene: \(reads)")
+    }
+    reads = []
+    report(connected: true)
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    lifecycle.onEvent?(.roomTransitionStarted)
+    lifecycle.onEvent?(.roomLoaded)
+    model.refreshFromHost()
+    guard model.waitingConnectionActivity?.key == "host.refreshStatus" else { fail("a waiting Refresh was not shown") }
+    lifecycle.onEvent?(.roomTransitionStarted)
+    guard model.following.runtimeReadiness == .awaiting, !model.following.signalled,
+          model.waitingConnectionActivity?.key == "host.refreshStatus",
+          !model.hostActionsEnabled, !model.canRefreshFromHost else {
+        fail("a same-process room transition dropped the player's pending Refresh")
+    }
+    guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion }),
+          reads == [.init(key: "host.refreshStatus")], model.waitingConnectionActivity == nil,
+          model.hostActionsEnabled else {
+        fail("a manual Refresh was lost, repeated or held the sidebar until the next room: \(reads)")
+    }
+    // This fixture's status has no report. A real one leaves the page between rooms.
+    report(connected: true)
+    lifecycle.onEvent?(.roomTransitionStarted)
+    lifecycle.onEvent?(.roomLoaded)
+    guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion }),
+          reads == [.init(key: "host.refreshStatus"), nil], model.waitingConnectionActivity == nil,
+          services.targetObservation == target else {
+        fail("the next room was not read once, or its read was shown as the player's")
+    }
+    session.removeStatusObserver(observer)
+
+    // A retired Worker ends an unanswered question, unlike native scene changes.
+    model.following.manualRefreshWaits = true
+    model.backendDidStop()
+    guard model.waitingConnectionActivity == nil else { fail("a retired Worker's Refresh still shows") }
+    services.targetObservation = previousTarget
+    model.following.target = previousTarget
+    model.following.cancelQuestion()
+    model.following.runtimeReadiness = nil
+    report()
 
     // The live request ID must advance even if pre-entry authority did not.
     guard case .metrics(let cards, _, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }

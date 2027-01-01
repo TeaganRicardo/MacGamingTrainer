@@ -33,7 +33,7 @@ enum Hades2PackWorkbench {
     static let sessionStats: Set<String> = ["grasp", "crit", "enemyDamage", "enemyHealth"]
     static let heroStats: Set<String> = ["dodge", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "manaRegen",
         "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"]
-    static let defaultHeroMetrics: Set<String> = ["health", "maxHealth", "mana", "maxMana", "armor"]
+    static let defaultHeroMetrics: Set<String> = ["health", "maxHealth", "mana", "maxMana", "armor", "primedMana"]
     static func metricOwnerDomain(_ command: String, params: [String: Any]) -> String? {
         if command == "set_resource" || command == "lock_resource" {
             guard let resource = params["resource"] as? String else { return nil }
@@ -116,10 +116,10 @@ enum Hades2PackWorkbench {
             dormant: damageDormant)
         let vitalLocks = object(locks["vitals"])
         for (id, capability, maximum) in [("health", "setHealth", "maxHealth"), ("mana", "setMana", "maxMana"),
-                                          ("armor", "setArmor", nil)] as [(String, String, String?)] {
+                                          ("armor", "setArmor", nil), ("primedMana", "setPrimedMana", nil)] as [(String, String, String?)] {
             let value = live ? number(state[id]) : nil, max = live ? maximum.flatMap { number(state[$0]) } : nil
             let editable = canMutate && capabilities[capability] == .bool(true)
-            let ceiling = id == "mana" ? (live ? number(state["availableMana"]) : nil) : max
+            let ceiling = id == "primedMana" ? number(state["maxMana"]) : id == "mana" ? (live ? number(state["availableMana"]) : nil) : max
             controls[id] = .init(value: value, issue: editable && value != nil ? nil : unavailable, binding: binding, maximum: max, ceiling: ceiling)
             if let maximum { controls[maximum] = .init(value: max, issue: editable && max != nil ? nil : unavailable, binding: binding) }
             let target = object(vitalLocks[id]), locked = !target.isEmpty
@@ -204,6 +204,7 @@ enum Hades2PackWorkbench {
                 }
             default:
                 stageable = ["health": true, "maxHealth": true, "armor": true,
+                    "primedMana": scope["primedManaSupported"] == .bool(true),
                     "mana": scope["manaSupported"] == .bool(true), "maxMana": scope["manaSupported"] == .bool(true),
                     "spellCharge": true, "biomeTime": scope["biomeActive"] == .bool(true)]
                 for id in heroStats { stageable[id] = statSupport[id] == .bool(true) && statAvailable[id] == .bool(true) }
@@ -389,7 +390,7 @@ enum Hades2PackWorkbench {
 
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "catalogRevision", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
         "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "residentDesiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "metricApplied", "workbenchMetricScope", "metricOwnerScope",
-        "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
+        "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "primedMana", "primedManaLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
         "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
     static func inputFields(_ raw: [String: Any]) throws -> BackendFields {

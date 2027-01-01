@@ -42,7 +42,7 @@ published = [
 ]
 for command, parameter, ids in (
     ("set_desired", "value", ("gameSpeed", "damageMultiplier", "moneyMultiplier", "resourceMultiplier")),
-    ("set_vital", "value", ("health", "mana", "armor")),
+    ("set_vital", "value", ("health", "mana", "armor", "primedMana")),
     ("set_resource", "amount", ("runGold",)),
     ("set_rerolls", "amount", ("rerolls",)),
     ("set_counter", "value", ("spellCharge", "biomeTime")),
@@ -54,7 +54,7 @@ for command, parameter, ids in (
 ):
     published += [definition(name, "value", command, parameter) for name in ids]
 for command, ids in (
-    ("lock_vital", ("healthLock", "manaLock", "armorLock")),
+    ("lock_vital", ("healthLock", "manaLock", "armorLock", "primedManaLock")),
     ("lock_resource", ("moneyLock",)), ("lock_rerolls", ("rerollsLock",)), ("lock_biome_time", ("biomeTimeLock",)),
 ):
     published += [definition(name, "lock", command, "locked") for name in ids]
@@ -74,7 +74,7 @@ published += [
         ("disableAll", "disable_all", "disableAll"),
     )),
 ]
-assert len(published) == 67
+assert len(published) == 69
 assert {row["action"]["command"] for row in published} <= {row["name"] for row in load_command_rows(manifest)}
 
 labels = {}
