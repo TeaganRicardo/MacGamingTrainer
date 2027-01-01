@@ -314,7 +314,7 @@
     "deadcells.metric.forgeInvestedPlus": "传奇铸造所 +",
     "deadcells.metric.forgeInvestedPlusPlus": "传奇铸造所 ++",
     "deadcells.metric.forgeInvestedS": "传奇铸造所 S",
-    "deadcells.feature.oneHitKills.help": "你和召唤物造成的伤害可直接击杀普通敌人，包括下砸、部署物和持续伤害。Boss、机关和有伤害上限的敌人沿用原版规则。",
+    "deadcells.feature.oneHitKills.help": "你和召唤物的有效伤害可一击击杀敌人，或使 Boss 进入下一阶段。原生无敌、完全吸收伤害的护盾和剧情阶段仍然生效。",
     "deadcells.feature.invisible.help": "使用原生隐身效果；显形后按游戏原有冷却恢复。",
     "deadcells.feature.reforge.help": "重掷当前所选、可重铸装备的词条，不消耗金币，不改变品质。",
     "deadcells.feature.rapidFire.help": "加快已装备远程武器的出手、蓄力、连续射击和收招。弹药消耗和主动技能冷却不变。",
