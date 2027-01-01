@@ -817,6 +817,8 @@ struct Runner {
         guard raw.count >= 2 else { fail("expected subcommand") }
         switch raw[1] {
         case "text-field":
+            _ = NSApplication.shared
+            prepareNativeFixture()
             verifyWorkbenchSearchInput()
             verifyRetainedHostPages()
             verifySectionScrollInterruptions()
@@ -825,6 +827,8 @@ struct Runner {
             return
         case "game-set":
             guard raw.count >= 4 else { fail("expected python, worker") }
+            _ = NSApplication.shared
+            prepareNativeFixture()
             try verifyChangeableGameSet(python: URL(fileURLWithPath: raw[2]), worker: URL(fileURLWithPath: raw[3]))
             return
         case "lifecycle", "startup-crash":

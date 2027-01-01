@@ -2063,6 +2063,7 @@ struct PackRootJourney {
             return
         }
         JourneyApplication.shared.setActivationPolicy(.accessory)
+        prepareNativeFixture()
         let packs = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         if CommandLine.arguments[1] == "hold-copy" {
             try holdCopy(packs)

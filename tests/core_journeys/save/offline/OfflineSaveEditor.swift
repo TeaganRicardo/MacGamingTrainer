@@ -739,10 +739,31 @@ import SwiftUI
         precondition(editableSheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
         let validDraft = payloadField(editableSheet.contentView!)!
         precondition(editableSheet.makeFirstResponder(validDraft))
-        validDraft.selectAll(nil)
         let json = #"{"cancelled":41}"#
-        validDraft.insertText(json, replacementRange: validDraft.selectedRange())
+        func enterDraft(_ editor: NSTextView) {
+            editor.selectAll(nil)
+            editor.insertText(json, replacementRange: editor.selectedRange())
+        }
+        enterDraft(validDraft)
         wait("valid JSON draft was not retained") { model.hasUnsavedDrafts && validDraft.string == json }
+        // Both actual key events belong to the active native IME composition.
+        // The native editor may commit or cancel its marked text, but neither
+        // event can stage or dismiss the sheet.
+        for gesture in [FixtureSheetGesture.returnKey, .escape] {
+            precondition(editableSheet.makeFirstResponder(validDraft))
+            enterDraft(validDraft)
+            validDraft.setMarkedText("输入", selectedRange: NSRange(location: 1, length: 0),
+                                     replacementRange: validDraft.selectedRange())
+            precondition(validDraft.hasMarkedText(), "missing native Advanced marked text")
+            gesture.send(toSheetOf: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            precondition(window.attachedSheet === editableSheet && model.editingRow?.id == "payload"
+                         && model.review == reviewBeforeCancel && model.hasUnsavedDrafts && !model.busy,
+                         "IME \(gesture) staged or discarded an Advanced draft")
+            if validDraft.hasMarkedText() { validDraft.unmarkText() }
+        }
+        precondition(editableSheet.makeFirstResponder(validDraft))
+        enterDraft(validDraft)
         FixtureSheetGesture.returnKey.send(toSheetOf: window)
         wait("Return did not insert a multiline newline") {
             window.attachedSheet === editableSheet && validDraft.string == json + "\n"
@@ -760,6 +781,31 @@ import SwiftUI
         FixtureSheetGesture.escape.send(toSheetOf: window)
         wait("Escape did not cancel the valid JSON draft") { window.attachedSheet == nil && model.editingRow == nil && !model.busy }
         precondition(model.review == reviewBeforeCancel && !model.hasUnsavedDrafts, "Escape staged a valid local JSON draft")
+
+        // Exercise the editor's native cancellation command independently
+        // from the key monitor, and Escape when no editor owns the key.
+        for nativeCommand in [true, false] {
+            precondition(editPayload.press())
+            wait("Advanced cancellation witness did not reopen") {
+                model.editingRow?.id == "payload" && detailControl("host.cancel")?.enabled == true
+            }
+            let sheet = window.attachedSheet!
+            let draft = payloadField(sheet.contentView!)!
+            precondition(sheet.makeFirstResponder(draft))
+            enterDraft(draft)
+            wait("Advanced cancellation draft missing") { model.hasUnsavedDrafts && draft.string == json }
+            if nativeCommand {
+                draft.cancelOperation(nil)
+            } else {
+                precondition(sheet.makeFirstResponder(nil))
+                FixtureSheetGesture.escape.send(toSheetOf: window)
+            }
+            wait("Advanced native cancellation did not close") {
+                window.attachedSheet == nil && model.editingRow == nil && !model.busy
+            }
+            precondition(model.review == reviewBeforeCancel && !model.hasUnsavedDrafts,
+                         "Native cancellation changed staged JSON")
+        }
 
         edit(41)
         wait("First draft unavailable") { button()?.enabled == true }
