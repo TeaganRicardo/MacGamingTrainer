@@ -8,7 +8,8 @@ enum WorkerConfiguration {
         manifestURL.deletingLastPathComponent().appendingPathComponent("fixture-hello.json")))
     static let identity = probe
         ? BackendProtocolExpectation(gameID: "hades", hostProtocolVersion: 1, moduleProtocolVersion: 1)
-        : BackendProtocolExpectation(gameID: "hades", hostProtocolVersion: hello["hostVersion"] as! Int,
+        : BackendProtocolExpectation(gameID: "hades",
+                                     hostProtocolVersion: (hello["hostProtocolRange"] as! [String: Any])["maximum"] as! Int,
                                      moduleProtocolVersion: hello["moduleVersion"] as! Int)
     static let backendVersion = "hades-save-fixture"
     static let gameJSON = hello["gameJSON"] as! String

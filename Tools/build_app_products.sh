@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
-# Called by build.sh, or sourced by the CI step to bound reuse to one unmodified
-# checkout. Do not restore compiled batch products from Actions cache.
-with_app_build_batch() (
-    MGT_APP_BUILD_BATCH_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mgt-app-batch.XXXXXXXX")"
-    export MGT_APP_BUILD_BATCH_DIR
-    trap 'rm -rf "$MGT_APP_BUILD_BATCH_DIR"' EXIT
-    "$@"
-)
-
 # compile_swift_modules MODE ARCH [BINARY]
 # typecheck: emit each library module's interface and typecheck the App.
 # optimized: build each library module as a static archive and link the App.
 compile_swift_modules() {
     local mode="$1" arch="$2" binary="${3:-}"
-    local modules_root="${batch_products:-$GENERATED_DIR/swift-build}/$mode/$arch"
+    local modules_root="$GENERATED_DIR/swift-build/$mode/$arch"
     local name role dependencies dependency file module_dir
     local archives=()
     while IFS=$'\t' read -r name role dependencies; do
@@ -59,13 +50,7 @@ compile_swift_modules() {
             # Load every object so runtime conformance lookup sees the whole module.
             archives+=(-Xlinker -force_load -Xlinker "$module_dir/lib$name.a")
         fi
-        # Each checkout, compiler, SDK and set of flags has its own batch directory.
-        # Relink the App against the Core built for this batch.
-        if [[ "$role" != app && -f "$module_dir/complete" ]]; then
-            continue
-        fi
         "${command[@]}"
-        if [[ "$role" != app ]]; then touch "$module_dir/complete"; fi
     done < "$SWIFT_MODULE_ORDER"
 }
 
@@ -78,15 +63,9 @@ build_app_products() {
     record_build_timing "product-frontend-inputs"
 
     local arch
-    local batch_products=
     if [[ "$BUILD_MODE" == typecheck ]]; then
         for arch in "${ARCHITECTURES[@]}"; do compile_swift_modules typecheck "$arch"; done
         return
-    fi
-    if [[ -n "${MGT_APP_BUILD_BATCH_DIR:-}" ]]; then
-        local recipe
-        recipe="$(printf '%s\0' "$ROOT" "$SWIFTC" "$SDK" "$MIN_MACOS" "$SWIFT_PACKAGE_NAME" | shasum -a 256)"
-        batch_products="$MGT_APP_BUILD_BATCH_DIR/${recipe%% *}"
     fi
     local started=$SECONDS binary
     mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"

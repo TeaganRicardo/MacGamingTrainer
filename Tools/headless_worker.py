@@ -15,11 +15,6 @@ import tempfile
 import time
 from uuid import uuid4
 
-if __package__:
-    from .manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION
-else:
-    from manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION
-
 SESSION_ENVIRONMENT = "MGT_JSONL_SESSION_V1"
 INLINE_BYTES = 4096
 PROFILE_SCHEMA = 2
@@ -159,11 +154,18 @@ def _valid_receipt(reply: dict) -> bool:
 class WorkerSession:
     """One worker per session. The caller owns its private, disposable home."""
 
-    def __init__(self, argv, *, home: Path, manifest: Path):
+    def __init__(self, argv, *, home: Path, manifest: Path, protocol_range=None):
+        if protocol_range is None:
+            if __package__:
+                from .manifest_contract import host_protocol
+            else:
+                from manifest_contract import host_protocol
+            protocol_range = host_protocol()
+        self.protocol_range = protocol_range
         module = json.loads(manifest.read_text(encoding="utf-8"))
         self.identity = {
             "type": "result",
-            "protocolVersion": HOST_PROTOCOL_VERSION,
+            "protocolVersion": protocol_range["maximum"],
             "gameID": module["id"],
             "moduleProtocolVersion": module["protocolVersion"],
         }
@@ -180,10 +182,7 @@ class WorkerSession:
                 "version": 1,
                 "inlineBytes": INLINE_BYTES,
                 "hostPID": os.getpid(),
-                "hostProtocolRange": {
-                    "minimum": MINIMUM_HOST_PROTOCOL_VERSION,
-                    "maximum": HOST_PROTOCOL_VERSION,
-                },
+                "hostProtocolRange": self.protocol_range,
                 "capabilities": [
                     "file_channel_v1",
                     "lifecycle_events_v1",

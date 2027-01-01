@@ -1,19 +1,12 @@
 // swift-tools-version: 6.1
 import PackageDescription
 
-// The static macOS development graph: a Core-only App and independent Workers.
-// Production packaging validates each pack declaration and does not modify this graph.
-let games: [(id: String, name: String)] = [("hades2", "Hades2"), ("hades", "Hades"), ("deadcells", "DeadCells"), ("dave_the_diver", "DaveTheDiver"), ("lies_of_p", "LiesOfP"), ("demonic_mahjong", "DemonicMahjong"), ("vampire_survivors", "VampireSurvivors")]
+// The static macOS development graph owns the Core App and its tests.
+// Game Workers are built only by the independent Pack build graph.
 let strict: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
 let native: [Target.Dependency] = ["MGTMailboxClient"]
 let probeDependencies: [Target.Dependency] = []
-
-let gameProducts: [Product] = games.map { .executable(name: $0.id + "-worker", targets: [$0.name + "Worker"]) }
-let gameTargets: [Target] = games.map { game in
-    .executableTarget(name: game.name + "Worker", dependencies: ["TrainerBackendCore"] + native,
-                      path: "Modules/\(game.id)/worker", swiftSettings: strict, plugins: bindings)
-}
 
 let commonTargets: [Target] = [
     .systemLibrary(name: "MGTMailboxClient", path: "Native/CommandMailbox/SwiftClient"),
@@ -42,8 +35,8 @@ let package = Package(
         .executable(name: "TrainerApp", targets: ["TrainerApp"]),
         .library(name: "TrainerCore", targets: ["TrainerCore"]),
         .executable(name: "reference_fixture-worker", targets: ["ReferenceFixtureWorker"]),
-    ] + gameProducts,
+    ],
     dependencies: [.package(path: "Tools")],
-    targets: commonTargets + gameTargets,
+    targets: commonTargets,
     swiftLanguageModes: [.v5]
 )
