@@ -110,6 +110,24 @@ extension MGTModuleManifestContract {
         }
         return try relative(s, "appResources.source")
     }
+    struct AppResource {
+        let source, destination: String
+
+        func resolve(in module: URL) throws -> URL {
+            try MGTBuildManifest.resolved(module, source, "appResource source")
+        }
+    }
+
+    /// Parse declared paths without requiring files that may exist only in a staged Pack.
+    static func appResources(_ raw: Object) throws -> [AppResource] {
+        try array(raw["appResources"], "appResources").map { item in
+            let r = try object(item, "appResource")
+            try check(Set(r.keys) == ["source", "destination"], "appResource must contain exactly source and destination.")
+            return AppResource(source: try resourceSource(r["source"], build: raw["supportedBuild"] as? Object),
+                               destination: try relative(r["destination"], "appResources.destination"))
+        }
+    }
+
     static func folded(_ value: String) -> String {
         value.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
@@ -192,15 +210,10 @@ extension MGTModuleManifestContract {
             let name = try string(item, "testPrerequisite")
             try check(matches(name, "[a-z0-9_][a-z0-9_-]*") && prereqs.insert(name).inserted && fm.fileExists(atPath: root.appendingPathComponent("Tools/ci_prerequisites/\(name).sh").path), "Invalid test prerequisite: \(name).")
         }
-        let supported = raw["supportedBuild"] as? Object
         var resources: [Object] = [], destinations = ["module.json"], resourceSources: [String: String] = [:]
-        for item in try array(raw["appResources"], "appResources") {
-            let r = try object(item, "appResource")
-            try check(Set(r.keys) == ["source", "destination"], "appResource must contain exactly source and destination.")
-            let source = try resourceSource(r["source"], build: supported), destination = try relative(r["destination"], "resource destination")
-            let path = try resolved(module, source, "appResource source")
-            resources.append(["source": repoRelative(path, root), "destination": destination])
-            destinations.append(destination); resourceSources[destination] = source
+        for resource in try appResources(raw) {
+            resources.append(["source": repoRelative(try resource.resolve(in: module), root), "destination": resource.destination])
+            destinations.append(resource.destination); resourceSources[resource.destination] = resource.source
         }
         var lua: [String] = []
         for item in try array(req["luaScripts"], "luaScripts") {
@@ -266,6 +279,14 @@ extension MGTModuleManifestContract {
         let distinct = Set(paths)
         try check(distinct.count == paths.count && distinct.isSubset(of: resources),
                   "hostCapabilities.residentResources must name declared resources once.")
+    }
+
+    static func timeWarpArchitecture(_ raw: Object) throws -> String {
+        guard let arch = (raw["supportedBuild"] as? Object)?["architecture"] as? String,
+              ["arm64", "x86_64"].contains(arch) else {
+            throw MGTManifestError("Process Time Warp requires a supported target architecture.")
+        }
+        return arch
     }
 
     /// Runtime paths produced by the module native build, shared by the

@@ -586,6 +586,25 @@ done
             if sys.platform == "linux":
                 receipt = json.loads(self.run_tool("verify-pack", pack, "--module-dir", source).stdout)
                 self.assertEqual(receipt["minimumMacOS"], "26.1")
+            # Emission uses declared paths and staged resource bytes, not a complete source export.
+            emitted = (pack / "pack.json").read_bytes()
+            items = source / "items.json"
+            items.unlink()
+            self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                          "--worker", "worker/reference_pack-worker")
+            self.assertEqual((pack / "pack.json").read_bytes(), emitted)
+            self.run_tool("verify-pack", pack)
+            missing = self.run_tool("verify-pack", pack, "--module-dir", source, check=False)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("items.json", missing.stderr)
+            for bad in ({"source": "../items.json", "destination": "items.json"},
+                        {"source": "items.json", "destination": "items.json", "extra": True}):
+                resources = [bad if r["destination"] == "items.json" else r for r in raw["appResources"]]
+                declaration.write_text(json.dumps({**raw, "appResources": resources}))
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", "worker/reference_pack-worker", check=False)
+                self.assertEqual(refused.returncode, 2)
+                self.assertEqual((pack / "pack.json").read_bytes(), emitted)
             for bad in ({"architectures": ["arm64", "arm64"]}, {"minimumMacOS": "bad"}):
                 declaration.write_text(json.dumps({**raw, "buildRequirements": {**raw["buildRequirements"], **bad}}))
                 refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,

@@ -641,6 +641,20 @@ do
     eq(result.source, source, "gain source")
     eq(result.args, context, "unchanged gain context")
   end
+  -- Resident range rejection must leave the previous factor intact.
+  for _, key in ipairs({"moneyMultiplier", "resourceMultiplier"}) do
+    for _, value in ipairs({1, 100}) do
+      setFeature(key, value)
+      eq(M[key], value, "inclusive multiplier boundary")
+    end
+    for _, value in ipairs({0.99, 100.01, 0/0, math.huge, true}) do
+      local ok, message = pcall(setFeature, key, value)
+      check(not ok and tostring(message):find("Multiplier must be 1..100", 1, true), "multiplier range refusal")
+      eq(M[key], 100, "refusal preserved factor")
+    end
+  end
+  local speedOK = pcall(setFeature, "gameSpeed", 2)
+  check(not speedOK, "Core-owned gameSpeed must not become a resident feature")
   setFeature("moneyMultiplier", 1.5)
   setFeature("resourceMultiplier", 1.5)
   for _, id in ipairs({"Money", "PlantFMoly"}) do gain(id, 3, "Reward", 3) end

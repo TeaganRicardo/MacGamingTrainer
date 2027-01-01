@@ -7,49 +7,7 @@
 
 // A small subset of the IL2CPP embedding API. All managed values are opaque.
 // Only keep class and method metadata between samples, never scene objects.
-typedef struct Il2CppClass Class;
-typedef struct Il2CppDomain Domain;
-typedef struct Il2CppAssembly Assembly;
-typedef struct Il2CppImage Image;
-typedef struct Il2CppType Type;
-typedef struct MethodInfo Method;
-typedef struct FieldInfo Field;
-typedef struct Il2CppObject Object;
-typedef struct Il2CppException Exception;
-
-typedef struct {
-    Domain *(*domain_get)(void);
-    const Assembly **(*domain_get_assemblies)(Domain *, size_t *);
-    const Image *(*assembly_get_image)(const Assembly *);
-    const char *(*image_get_name)(const Image *);
-    const Image *(*get_corlib)(void);
-    Class *(*class_from_name)(const Image *, const char *, const char *);
-    Class *(*class_get_nested_types)(Class *, void **);
-    const char *(*class_get_name)(Class *);
-    const Method *(*class_get_methods)(Class *, void **);
-    const Type *(*class_get_type)(Class *);
-    Class *(*class_from_type)(const Type *);
-    bool (*type_is_byref)(const Type *);
-    const char *(*method_get_name)(const Method *);
-    uint32_t (*method_get_flags)(const Method *, uint32_t *);
-    bool (*method_is_generic)(const Method *);
-    uint32_t (*method_get_param_count)(const Method *);
-    const Type *(*method_get_param)(const Method *, uint32_t);
-    const Type *(*method_get_return_type)(const Method *);
-    Object *(*type_get_object)(const Type *);
-    Object *(*runtime_invoke)(const Method *, void *, void **, Exception **);
-    void *(*object_unbox)(Object *);
-    Field *(*class_get_field_from_name)(Class *, const char *);
-    size_t (*field_get_offset)(Field *);
-    const Type *(*field_get_type)(Field *);
-    void (*field_static_get_value)(Field *, void *);
-    Class *(*class_get_parent)(Class *);
-    void (*field_set_value)(Object *, Field *, void *);
-    Object *(*field_get_value_object)(Field *, Object *);
-    Class *(*object_get_class)(Object *);
-    bool (*class_is_assignable_from)(Class *, Class *);
-    void *(*thread_current)(void);
-} Engine;
+#include "ManagedApi.h"
 
 typedef struct {
     Class *player, *gun;
@@ -59,7 +17,7 @@ typedef struct {
     int32_t gunSlot;
     bool hasGun;
 } Dive;
-static Engine engine;
+static MGTManagedApi engine;
 static Dive dive;
 // One native getter/setter pair per metric. The specialized accessors
 // still own conversion, dynamic bounds and multi-argument writes.
@@ -110,18 +68,12 @@ static void bindProperty(DaveMetric key, Class *owner, Class *type, Class *empty
 }
 
 static Object *call(const Method *method, Object *target, void **args) {
-    if (!method) return NULL;
-    Exception *exception = NULL;
-    Object *result = engine.runtime_invoke(method, target, args, &exception);
-    return exception ? NULL : result;
+    Object *result;
+    return mgtManagedInvoke(&engine, method, target, args, &result) ? result : NULL;
 }
 
 static bool readValue(const Method *method, Object *target, void *value, size_t size) {
-    Object *box = call(method, target, NULL);
-    void *raw = box ? engine.object_unbox(box) : NULL;
-    if (!raw) return false;
-    memcpy(value, raw, size);
-    return true;
+    return mgtManagedCallValue(&engine, method, target, NULL, value, size);
 }
 
 static bool flag(Object *target, const Method *method, bool expected) {
@@ -137,10 +89,7 @@ typedef struct {
 } Scene;
 
 static bool invoke(const Method *m, Object *target, void **args) {
-    if (!m) return false;
-    Exception *exception = NULL;
-    engine.runtime_invoke(m, target, args, &exception);
-    return !exception;
+    return mgtManagedInvoke(&engine, m, target, args, NULL);
 }
 
 static bool setValue(const Method *setter, Object *target, void *value) {

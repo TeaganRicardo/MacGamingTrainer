@@ -6,12 +6,21 @@ import Foundation
 enum Hades2Preferences {
     typealias Fields = [String: Any]
     static let versions = 0...16
+    // BEGIN GENERATED DURABLE FEATURE TABLES
     static let toggles = [
-        "invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls",
-        "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
-        "forceEnableRerolls", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
+        "invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney",
+        "infiniteRerolls", "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo",
+        "autoMiniGames", "boonRarityEnabled", "forceEnableRerolls", "moneyMultiplierEnabled",
+        "resourceMultiplierEnabled",
     ]
-    static let multipliers = ["damageMultiplier": 1.0, "moneyMultiplier": 2.0, "resourceMultiplier": 2.0, "gameSpeed": 1.0]
+    private static let multiplierSpecs: [String: (defaultValue: Double, bounds: ClosedRange<Double>)] = [
+        "damageMultiplier": (1, 1...100),
+        "moneyMultiplier": (2, 1...100),
+        "resourceMultiplier": (2, 1...100),
+        "gameSpeed": (1, 0...10),
+    ]
+    static let multipliers = multiplierSpecs.mapValues { $0.defaultValue }
+    // END GENERATED DURABLE FEATURE TABLES
     private static let rarities = ["Common", "Rare", "Epic", "Heroic"]
     private static let gatheringFamilies = ["flora", "mining", "digging", "shades", "fishing"]
     private static let stats: [String: ClosedRange<Double>] = [
@@ -33,10 +42,6 @@ enum Hades2Preferences {
     private static func boolean(_ raw: Any?) -> Bool? {
         guard let value = raw as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
         return value.boolValue
-    }
-
-    private static func multiplierBounds(_ key: String) -> ClosedRange<Double> {
-        key == "gameSpeed" ? 0...10 : 1...100
     }
 
     private static func number(_ raw: Any?, _ bounds: ClosedRange<Double>? = nil) -> Double? {
@@ -95,7 +100,7 @@ enum Hades2Preferences {
         }
         for (key, neutral) in multipliers {
             if let value = raw[key] {
-                guard let parsed = number(value, multiplierBounds(key)) else { throw BackendStorageError.invalidPayload }
+                guard let parsed = number(value, multiplierSpecs[key]!.bounds) else { throw BackendStorageError.invalidPayload }
                 result[key] = parsed
             } else {
                 result[key] = neutral
@@ -214,7 +219,7 @@ enum Hades2Preferences {
         if version < 8 { result["forceEnableRerolls"] = false }
         if version < 10 { result["infiniteMoney"] = false; result["infiniteRerolls"] = false }
         for (key, neutral) in multipliers {
-            let value = number(raw[key], multiplierBounds(key))
+            let value = number(raw[key], multiplierSpecs[key]!.bounds)
             if key == "damageMultiplier", version < 13, let enabled = boolean(raw["damageEnabled"]) {
                 result[key] = enabled ? (value ?? 2.0) : 1.0
             } else { result[key] = value ?? neutral }
@@ -277,7 +282,7 @@ enum Hades2Preferences {
                 next[key] = value
             } else if multipliers[key] != nil {
                 guard let value = number(params["value"]) else { throw invalid("multiplierFinite") }
-                guard multiplierBounds(key).contains(value) else {
+                guard multiplierSpecs[key]!.bounds.contains(value) else {
                     throw invalid(key == "gameSpeed" ? "gameSpeedRange" : "multiplierRange")
                 }
                 next[key] = value
