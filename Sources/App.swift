@@ -42,7 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func window(_ window: NSWindow,
                 willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions)
         -> NSApplication.PresentationOptions {
-        proposedOptions.union(.autoHideToolbar)
+        // Respect AppKit's proposed menu-bar policy and only request toolbar
+        // auto-hide for the compatible full-screen presentation.
+        guard proposedOptions.contains([.fullScreen, .autoHideMenuBar]) else { return proposedOptions }
+        return proposedOptions.union(.autoHideToolbar)
     }
 }
 
