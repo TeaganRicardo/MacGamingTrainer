@@ -5,8 +5,10 @@ package struct TrainerGamePages: View {
     let application: TrainerApplicationCoordinator
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
 
     @Binding private var sidebarVisible: Bool
+    @State private var topBarHidden = false
     @State private var short = false
     @State private var narrow = false
     @State private var windowLimit: CGFloat? = .infinity
@@ -99,6 +101,10 @@ package struct TrainerGamePages: View {
             }
         }
         .frame(minHeight: shown ? nil : minimumHeight)
+        // Full screen hides the top bar until the pointer reaches the top
+        // edge. The pages then need their own margin there.
+        .environment(\.trainerUnifiedTopBar, unifiedTopBar && !topBarHidden)
+        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.top == 0 } action: { topBarHidden = $0 }
         .background(TrainerSidebarWindow(requiredWidth: required, limit: $windowLimit)
             .allowsHitTesting(false))
         .onGeometryChange(for: Bool.self) { $0.size.height < theme.contentMinHeight } action: { short = $0 }

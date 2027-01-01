@@ -36,6 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
         return false
     }
+
+    // This delegate replaces SwiftUI's own, so windowToolbarFullScreenVisibility
+    // has no effect on the main window.
+    func window(_ window: NSWindow,
+                willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions)
+        -> NSApplication.PresentationOptions {
+        // Respect AppKit's proposed menu-bar policy and only request toolbar
+        // auto-hide for the compatible full-screen presentation.
+        guard proposedOptions.contains([.fullScreen, .autoHideMenuBar]) else { return proposedOptions }
+        return proposedOptions.union(.autoHideToolbar)
+    }
 }
 
 private struct WindowCloseBridge: NSViewRepresentable {

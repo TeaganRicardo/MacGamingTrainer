@@ -4,6 +4,8 @@ import SwiftUI
 /// selected page is started, even when the entire rail is visible.
 struct TrainerGameRail: View {
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let application: TrainerApplicationCoordinator
     let width: CGFloat
 
@@ -24,6 +26,7 @@ struct TrainerGameRail: View {
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity)
+                .padding(.top, unifiedTopBar ? 0 : theme.sidebarPadding)
                 .padding(.bottom, theme.sidebarPadding)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -41,8 +44,32 @@ struct TrainerGameRail: View {
                 if let id { proxy.scrollTo(id, anchor: old == id ? .center : nil) }
             }
         }
+        // The top bar can be hidden, so lasting problems stay in the rail.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let game = application.context(id: selected) {
+                TrainerHostSidebarSectionStack(feedback: game.feedback, diagnostics: game.services.diagnostics) {
+                    EmptyView()
+                }
+                .labelStyle(TrainerRailLabelStyle())
+                .buttonStyle(.plain)
+                .help(localization.localized("host.feedback.currentIssues"))
+                .environment(\.trainerGamePageVisibility, game.pageVisibility)
+                .id(ObjectIdentifier(game))
+            }
+        }
         .frame(width: width)
         .trainerSurface(.sidebar)
+    }
+}
+
+/// An icon with the same target as the games above it.
+private struct TrainerRailLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration)
+            .labelStyle(.iconOnly)
+            .font(.title3)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
     }
 }
 
