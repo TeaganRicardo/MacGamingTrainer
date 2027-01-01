@@ -190,13 +190,13 @@ final class PortableControlTests: XCTestCase {
         XCTAssertFalse(effective(requested:0.7))
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"]), .enabled)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], independent: true), .completed)
-        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .unconfirmed)
         let disabled: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": false]]]
         XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: false, independent: true), .disabled)
-        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: true, independent: true), .deferred)
-        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "disabled"], controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: true, independent: true), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "disabled"], controlID: "flag", expectedToggle: false, independent: true), .unconfirmed)
         let unconfirmedOff: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": true]]]
-        XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "not_known"]), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
     }

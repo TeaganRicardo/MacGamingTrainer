@@ -73,12 +73,12 @@ struct WorkbenchState: Codable, Equatable {
 
             let control = controlID.flatMap { (report["controls"] as? [String: [String: Any]])?[$0] }
             let choice = control?["value"].flatMap { try? BackendValue($0) }
-            // A detached acknowledgement may confirm saved OFF intent, never
-            // a native effect. Otherwise keep its existing deferred feedback.
-            if independent || connected == .bool(false) {
-                return !expected && declared == .disabled && choice == .bool(false) ? .disabled : .deferred
-            }
             guard let control, choice == .bool(expected) else { return .unconfirmed }
+            // A detached reply can only acknowledge the matching durable
+            // choice, never claim a native effect from an old active bit.
+            if independent || connected == .bool(false) {
+                return !expected && declared == .disabled ? .disabled : .deferred
+            }
             // A deferred effect may be saved without a current native owner.
             // The tag is not authority to acknowledge a different choice.
             if declared == .deferred { return .deferred }
