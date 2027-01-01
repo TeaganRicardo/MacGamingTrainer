@@ -1861,7 +1861,7 @@ private func verifyLocalizedMetricLayout() {
         @Published var compact = false
         @Published var columns = 4
         @Published var cards = 6
-        @Published var title = "Bonus Critical Chance (percentage points)"
+        @Published var title = "Movement Speed While Carrying Supplies"
         @Published var reading = "100"
         @Published var locked = false
         @Published var expanded = false
@@ -1931,7 +1931,7 @@ private func verifyLocalizedMetricLayout() {
     values.locked = true
     values.reading = "98765432123456789"
     expectColumns(2)
-    values.title = "暴击率加成（百分点）"
+    values.title = "特殊攻击范围判定倍率"
     expectColumns(4)
     // This standard-width caption must keep the partial second row aligned
     // at the regular page width, even with an active lock.
@@ -1955,7 +1955,7 @@ private func verifyLocalizedMetricLayout() {
     expectColumns(2)
     values.cards = 6
     expectColumns(3)
-    values.title = "Bonus Critical Chance (percentage points)"
+    values.title = "Movement Speed While Carrying Supplies"
     expectColumns(1)
     values.title = "Fire"
     values.compact = false
