@@ -13,7 +13,7 @@ Declarations contain no expressions; the Worker decides game-dependent behavior.
 
 ## Declare the page
 
-Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship it and both `<id>.en.json` and `<id>.zh-CN.json` as `appResources`. Top-level fields: `workbenchVersion`, [`session`](#session), `sections`, optional [`management`](#management), [`shortcuts`](#shortcuts). A section has `id`, `title`, `icon`, `groups`, optional `separated` (sidebar divider). Use pack text keys (except `GamePackWorkbench.hostTexts`) and [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.swift) names. Common control names and short verbs are owned by the Core Host tables; use the exact shared keys in `GamePackWorkbench.sharedControlTexts` when the meaning matches. Keep game-specific terminology and effect help in the Pack. The emitter advertises `shared_control_titles_v1` only when a declaration refers to these keys. Publish the supporting Core before such Packs; previously published Packs with their own text keys remain compatible.
+Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship it and both `<id>.en.json` and `<id>.zh-CN.json` as `appResources`. Top-level fields: `workbenchVersion`, [`session`](#session), `sections`, optional [`management`](#management), [`shortcuts`](#shortcuts). A section has `id`, `title`, `icon`, `groups`, optional `separated` (sidebar divider). Use pack text keys (except `GamePackWorkbench.hostTexts`) and [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.swift) names.
 
 | Group `kind` | Fields |
 | --- | --- |
@@ -23,6 +23,12 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 | `editor` | Choice editor `editor` |
 | `resourceEditor` | Resource `editor` |
 | `management` | Core management, exactly once |
+
+### Shared terminology
+
+Common control names and short verbs belong to the Core [Host tables](../../Resources/Localization/en.lproj/Host.strings). Reuse an exact allowed key in `GamePackWorkbench.sharedControlTexts` for the same meaning; a Pack must not redefine or duplicate it. Retain genuine game terminology and specific effect explanations in the Pack. A shared name describes the player-facing outcome, not the native implementation; keep actual units, scope and limitations in Pack-specific declarations and help.
+
+`shared_control_titles_v1` owns a fixed, published allowlist and meanings. Do not remove, rename or repurpose its keys; wording corrections must preserve their meaning. Before adding a token, reuse an existing equivalent if possible. A genuinely new token requires a new negotiated capability, derived from the declaration that actually uses it, rather than expanding v1 in place. Publish the supporting Core before Packs that require it. Previously published Packs with local text keys stay compatible.
 
 ### Actions
 
