@@ -1,4 +1,9 @@
 "host.noModules" = "尚未安装游戏模块";
+"host.noModules.hint" = "下载对应游戏的模块，在访达中打开 ZIP，再把其中的模块拖到此窗口。";
+"host.gameBuild.title" = "游戏版本不受支持";
+"host.gameBuild.other" = "当前游戏为 {0}，此游戏模块支持 {1}，因此无法连接。请获取支持当前版本的游戏模块，或在 Steam 中检查游戏更新。存档、备份及其他无需连接的功能不受影响。";
+"host.gameBuild.changed" = "当前游戏与此游戏模块支持的版本 {0} 不一致，因此无法连接。请在 Steam 中验证游戏文件，或获取支持当前版本的游戏模块。存档、备份及其他无需连接的功能不受影响。";
+"host.modules.get" = "获取游戏模块";
 "host.modules.hint" = "将游戏模块拖到此窗口即可安装或更新。移除模块时会保留你的设置和备份。";
 "host.modules.hold.busy" = "当前操作完成后生效。";
 "host.modules.hold.connected" = "断开游戏连接后生效。";
@@ -12,7 +17,8 @@
 "host.modules.refused.builtIn" = "此游戏已内置于应用中。";
 "host.modules.refused.conflict" = "此模块与另一个游戏冲突。";
 "host.modules.refused.damaged" = "{0} 不是完整的游戏模块。未作任何更改。";
-"host.modules.refused.incompatible" = "{0} 需要其他版本的本应用。未作任何更改。";
+"host.modules.refused.needsNewerApp" = "{0} 需要更新版本的本应用。请先更新本应用。未作任何更改。";
+"host.modules.refused.outdated" = "{0} 适用于旧版本的本应用。请获取最新的游戏模块。未作任何更改。";
 "host.modules.refused.notSaved" = "无法复制或记录 {0}。请检查可用磁盘空间。未作任何更改。";
 "host.modules.refused.unreadableRecord" = "无法读取 {0} 的版本记录。已保留现有副本。";
 "host.modules.refused.notStarted" = "版本 {0} 未能启动。";
@@ -35,6 +41,7 @@
 "host.language.zhCN" = "简体中文";
 "host.language.en" = "English";
 "host.saveManagement" = "存档管理";
+"host.connect.approval" = "仍在连接。如果 macOS 询问是否允许调试，请在一分钟内批准。";
 "host.connectGame" = "连接游戏";
 "host.disconnectGame" = "断开游戏连接";
 "host.connected" = "已连接";

@@ -33,10 +33,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
             session = .init(state: .available, pid: 42, preparation: .prepared,
                             buildWarnings: ["Steam build metadata unavailable; executable UUID and bundle version verified."])
         case "external-stock": session = .init(state: .signatureRequired, pid: 42, preparation: .stock)
-        case "external-incompatible": session = .init(state: .incompatible, pid: 42, preparation: .conflict)
+        case "external-incompatible":
+            session = .init(state: .incompatible, pid: 42, preparation: .conflict, unsupportedBuild: "9.9.9 · Steam 1")
         case "stopped-external-debug-signed-no-record": session = .init(state: .notRunning, preparation: .conflict)
         case "stopped-stock": session = .init(state: .notRunning, preparation: .stock, canPrepare: true)
-        case "stopped-incompatible": session = .init(state: .notRunning, preparation: .conflict)
+        case "stopped-incompatible":
+            session = .init(state: .notRunning, preparation: .conflict, unsupportedBuild: "9.9.9 · Steam 1")
         default: session = .init(state: .notRunning, preparation: .prepared, canRestore: true)
         }
         try Data().write(to: traceFile, options: .atomic)

@@ -700,7 +700,7 @@
               "id": "damageMultiplier",
               "title": "host.control.damageMultiplier",
               "help": "daveTheDiver.metric.damageMultiplier.help",
-              "icon": "hit",
+              "icon": "burst",
               "tint": "impact",
               "edit": {
                 "percent": {

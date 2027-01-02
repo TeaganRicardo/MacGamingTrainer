@@ -24,6 +24,11 @@ struct TrainerTargetExecutable {
     /// holds its app bundle.
     var folder: URL { (bundle ?? url).deletingLastPathComponent() }
 
+    /// One game build as players can compare it, the same in every language.
+    static func build(version: String?, steamBuild: String?) -> String {
+        [version, steamBuild.map { "Steam " + $0 }].compactMap { $0 }.joined(separator: " · ")
+    }
+
     static func path(for pid: pid_t) -> String? {
         #if canImport(Darwin)
         var buffer = [CChar](repeating: 0, count: 4096)

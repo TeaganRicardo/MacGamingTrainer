@@ -27,7 +27,7 @@ enum HadesPackParity: MountedPackParityOwner {
         func order(_ section: String) -> [String] {
             workbench.sections.first { $0.id == section }!.groups.flatMap { group -> [String] in
                 switch group {
-                case .metrics(let cards, _, _): return cards.map(\.id)
+                case .metrics(let cards, _): return cards.map(\.id)
                 case .rows(let rows): return rows.map(\.id)
                 case .acquisition(let row): return [row.id]
                 case .resourceEditor(let editor): return [editor.id]
@@ -216,7 +216,7 @@ enum HadesPackParity: MountedPackParityOwner {
 
     private static func metricCards(_ workbench: GamePackWorkbench) -> [GamePackWorkbench.Metric] {
         workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }
+            if case .metrics(let cards, _) = group { return cards }
             return []
         }
     }

@@ -1,4 +1,9 @@
-"host.noModules" = "No games installed";
+"host.noModules" = "No game modules installed";
+"host.noModules.hint" = "Download the module of your game, open the ZIP in Finder, then drop the module on this window.";
+"host.gameBuild.title" = "Game Version Not Supported";
+"host.gameBuild.other" = "Your game is {0}. This game module supports {1}, so it cannot connect. Get a game module for your version, or check Steam for a game update. Saves, backups and other tools that need no connection are not affected.";
+"host.gameBuild.changed" = "Your game does not match {0}, the version that this game module supports, so it cannot connect. Verify the game files in Steam, or get a game module for your version. Saves, backups and other tools that need no connection are not affected.";
+"host.modules.get" = "Get Game Modules";
 "host.modules.hint" = "Drop a game module on this window to install or update it. Your settings and backups are kept when a module is removed.";
 "host.modules.hold.busy" = "This happens after the current action finishes.";
 "host.modules.hold.connected" = "This happens after you disconnect the game.";
@@ -12,7 +17,8 @@
 "host.modules.refused.builtIn" = "This game is already built into the App.";
 "host.modules.refused.conflict" = "This module conflicts with another game.";
 "host.modules.refused.damaged" = "{0} is not a complete game module. Nothing was changed.";
-"host.modules.refused.incompatible" = "{0} needs a different version of this App. Nothing was changed.";
+"host.modules.refused.needsNewerApp" = "{0} needs a newer version of this App. Update the App first. Nothing was changed.";
+"host.modules.refused.outdated" = "{0} was made for an older version of this App. Get the newest game module. Nothing was changed.";
 "host.modules.refused.notSaved" = "{0} could not be copied or recorded. Check the free disk space. Nothing was changed.";
 "host.modules.refused.unreadableRecord" = "The App could not read the saved version record for {0}. Existing copies were kept.";
 "host.modules.refused.notStarted" = "Version {0} did not start.";
@@ -35,6 +41,7 @@
 "host.language.zhCN" = "Simplified Chinese";
 "host.language.en" = "English";
 "host.saveManagement" = "Save Management";
+"host.connect.approval" = "Still connecting. If macOS asks to allow debugging, approve it within a minute.";
 "host.connectGame" = "Connect Game";
 "host.disconnectGame" = "Disconnect Game";
 "host.connected" = "Connected";

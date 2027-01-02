@@ -651,7 +651,8 @@ private extension TrainerPackStore.Item {
 private extension TrainerPackStore.Problem {
     func token(_ item: String) -> TrainerTextToken {
         let reason = switch kind {
-        case .incompatible: "incompatible"
+        case .needsNewerApp: "needsNewerApp"
+        case .outdated: "outdated"
         case .damaged: "damaged"
         case .archive: "archive"
         case .notSaved: "notSaved"

@@ -286,6 +286,8 @@
     "hades2.lock.pendingSeconds": "Saved target: {0} s. Waiting for game confirmation.",
     "hades2.lock.pendingValue": "Saved target: {0}. Waiting for game confirmation.",
     "hades2.lock.resource": "Resource {0}",
+    "hades2.manage.prepareHelp": "Back up the original game executable and re-sign it to allow the trainer to connect. Your saves are not changed. A game update may require repeating this.",
+    "hades2.manage.restoreHelp": "Restore the original game executable. Your saves and backups stay in place.",
     "hades2.manage.signatureExplanation": "Quit Hades II and disconnect before preparing or restoring the game executable's signature.",
     "hades2.metric.biomeTime": "Vow of Time",
     "hades2.metric.cost": "Cost {0}",

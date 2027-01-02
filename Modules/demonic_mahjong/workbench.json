@@ -592,7 +592,7 @@
               "id": "infiniteHealth",
               "title": "demonicMahjong.control.infiniteHealth",
               "help": "demonicMahjong.control.infiniteHealth.help",
-              "icon": "shield",
+              "icon": "heart",
               "action": {
                 "command": "set_match_guard",
                 "valueParam": "enabled",
@@ -957,7 +957,7 @@
           "editor": {
             "id": "inventoryManageEditor",
             "title": "host.control.ownedItems",
-            "icon": "box",
+            "icon": "chest",
             "searchInput": "ownedItem",
             "searchTerms": [
               "demonicMahjong.search.spirit",

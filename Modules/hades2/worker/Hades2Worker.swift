@@ -603,7 +603,7 @@ final class Hades2Worker: WorkerAdapter {
                     return publish(refreshed, full: true)
                 }
                 if let snapshot = latest, var live = snapshot.projected() {
-                    for key in ["version", "warnings", "warningArguments", "steamBuild", "runtimeImageRequired", "recovery"] {
+                    for key in ["version", "warnings", "warningArguments", "steamBuild", "unsupportedBuild", "runtimeImageRequired", "recovery"] {
                         if let value = refreshed.payload[key] { live[key] = value }
                     }
                     if snapshot.connectionLost || snapshot.tainted ||

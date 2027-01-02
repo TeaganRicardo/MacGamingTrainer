@@ -21,7 +21,7 @@ enum DeadCellsPackNavigation {
         let management = ["refreshStatus", "saveEditor", "saveManagement", "disableAll", "profiles", "shortcuts",
                           "log", "diagnostics", "logHistory", "clearLogs"]
         let rules = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case let .metrics(metrics, _, _) = group { return metrics }; return []
+            if case let .metrics(metrics, _) = group { return metrics }; return []
         }
         let offline = Set(model.workbench.rows.filter { row in
             row.action.offline != nil

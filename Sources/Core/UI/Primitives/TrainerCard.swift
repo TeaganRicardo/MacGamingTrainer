@@ -6,10 +6,10 @@ enum TrainerMetricCardSize {
     static let font = Font.caption.weight(.medium)
     static let padding: CGFloat = 12
     static let compactPadding: CGFloat = 8
-    /// A compact page drops a column instead of giving a reading less room
-    /// than one of four cards has at the regular width.
-    static let compactMinimum = (TrainerTheme.standard.contentRegularWidth - 3 * TrainerMetricGrid.spacing) / 4
-        - 2 * (padding - compactPadding)
+    /// A narrower page drops a column instead of giving a reading less room
+    /// than one has in a full row at the regular width.
+    static let minimumWidth = (TrainerTheme.standard.contentRegularWidth + TrainerMetricGrid.spacing) / CGFloat(TrainerMetricGrid.columns)
+        - TrainerMetricGrid.spacing - 2 * (padding - compactPadding)
 }
 
 struct TrainerMetricCard<Content: View, Accessory: View>: View {

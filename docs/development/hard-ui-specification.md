@@ -8,7 +8,7 @@ Packs declare the page in `workbench.json`; Workers report state and Core draws 
 
 Every page follows this order:
 
-1. **Values** (`host.section.values`): all editable numbers. The most-used metrics come first: collapsed, the section shows exactly one row, as many cards as the width fits. Four columns by default, three on a narrow page; the width alone decides, in every game and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
+1. **Values** (`host.section.values`): all editable numbers. The most-used metrics come first: collapsed, the section shows exactly one row, as many cards as the width fits. Four columns, three on a narrow page; the width alone decides, in every game, section and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
 2. **Common Controls** (`host.section.common`): frequent toggles, then `gameSpeed` alone in a separate row group. Choices and actions belong in game sections.
 3. Game sections, with short titles (about 1–3 English words or 2–6 Chinese characters).
 4. **Game Management** (`host.section.management`), last and `separated`.
@@ -43,7 +43,7 @@ Use short verbs and shared terms: Game Speed / 游戏速度, Apply / 应用, Can
 
 ### Icons and tints
 
-Select [semantic icons](../../Sources/Core/UI/TrainerSemanticIcon.swift) and [metric tints](../../Sources/Core/UI/TrainerMetricTint.swift) by meaning; neighboring icons must be distinguishable. Health is `vitality`, mana/stamina `energy`, main money `currency`, armor `protection`. Only icons are tinted; titles convey meaning.
+Select [semantic icons](../../Sources/Core/UI/TrainerSemanticIcon.swift) and [metric tints](../../Sources/Core/UI/TrainerMetricTint.swift) by meaning; neighboring icons must be distinguishable. A control that several games share has the same icon and tint in each. Health is `vitality`, mana/stamina `energy`, main money `currency`, armor `protection`. Only icons are tinted; titles convey meaning.
 
 ## Changing Core's views
 
@@ -70,6 +70,8 @@ Connection, selection and warnings must not change row height. Only disclosure, 
 | Choice status/warning | Muted picker note, full help |
 | Action result | Toast; a warning stays until the App is in front and its time has passed |
 | Lasting problem | Current Issues, removed once resolved |
+| Game build the pack does not support | The same Current Issue for every game, also while it is closed: both builds, what still works, and **Get Game Modules** |
+| macOS may be asking the player to allow a connection | A toast while a connection to an Intel game takes longer than usual |
 | Sheet/tool guidance | `TrainerInlineNotice` |
 
 ### Keep native fields mounted

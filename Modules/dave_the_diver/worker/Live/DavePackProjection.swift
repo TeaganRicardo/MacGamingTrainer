@@ -205,29 +205,34 @@ struct DavePackProjection {
         let restart = evidence.liveRestartRequired || discovery["liveRestartRequired"] as? Bool == true
         let state = evidence.directState
         let prep = discovery["preparation"] as? String ?? "missing"
+        let unsupportedBuild = discovery["unsupportedBuild"] as? String
         let targetIssue = (discovery["targetIssue"] as? [String: Any]).flatMap { row in
             (row["key"] as? String).map { Self.text($0, row["arguments"] as? [String] ?? []) }
         }
         let running = evidence.observedPID != nil || state != "absent" || targetIssue != nil
         let live = connected || evidence.observedPID != nil && (state == "ready" || state == "restart")
         let canLaunch = !running && discovery["canLaunch"] as? Bool == true
+        // A running game that cannot connect still reports the installed signature.
+        let preparation: BackendValue? = switch prep {
+        case "stock": Self.text(running ? "daveTheDiver.status.unprepared" : "daveTheDiver.status.prepareFirst")
+        case "prepared": Self.text(running ? "daveTheDiver.status.verified" : "daveTheDiver.status.launchable")
+        case "repair", "conflict": Self.text("daveTheDiver.status.conflict")
+        case "newer": Self.text("daveTheDiver.status.newerBackupRecord")
+        default: nil
+        }
         let detail: BackendValue = {
             if restart { return Self.text("host.status.restartRequired") }
             if connected { return snapshot == nil ? Self.text("host.backend.error.observationUnavailable") : Self.text("host.connected") }
             if live { return Self.text("daveTheDiver.status.ready") }
             if let targetIssue { return targetIssue }
             if !running {
-                switch prep {
-                case "stock", "prepared": return Self.text("daveTheDiver.status.launchable")
-                case "repair", "conflict": return Self.text("daveTheDiver.status.conflict")
-                case "newer": return Self.text("daveTheDiver.status.newerBackupRecord")
-                default: break
-                }
+                if unsupportedBuild != nil { return Self.text("daveTheDiver.status.incompatible") }
+                if let preparation { return preparation }
             } else {
                 switch state {
                 case "unsupported": return Self.text("daveTheDiver.status.unsupported")
                 case "incompatible": return Self.text("daveTheDiver.status.incompatible")
-                case "verified": return Self.text(prep == "prepared" ? "daveTheDiver.status.verified" : "daveTheDiver.status.noSession")
+                case "verified": if let preparation { return preparation }
                 default: break
                 }
             }
@@ -351,6 +356,7 @@ struct DavePackProjection {
             var control = BackendFields()
             if running { control["issue"] = Self.text("daveTheDiver.status.quitFirst") }
             else if prep == "newer" { control["issue"] = Self.text("host.preparation.error.newerRecord") }
+            else if unsupportedBuild != nil && id == "prepare" { control["issue"] = detail }
             else if prep != "repair" && prep != (id == "prepare" ? "stock" : "prepared") { control["issue"] = detail }
             controls[id] = .object(control)
         }
@@ -368,8 +374,12 @@ struct DavePackProjection {
             current("recovery", "host.backend.error.targetOutcomeUnknown")
         }
         if !evidence.settingsAvailable { current("settingsUnavailable", "daveTheDiver.status.settings") }
-        if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
+        if let unsupportedBuild {
+            issues.append(.object(["id": .string(WorkbenchState.CurrentIssue.unsupportedGameID),
+                                   "text": Self.text("daveTheDiver.status.incompatible", [unsupportedBuild])]))
+        } else if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
         if prep == "newer" { current("preparation", "daveTheDiver.status.newerBackupRecord") }
+        if running, state == "verified", prep == "stock" { current("unprepared", "daveTheDiver.status.unprepared") }
         var report: BackendFields = ["connected": .bool(connected), "status": Self.text(running ? "host.status.running" : "host.status.notRunning"),
             "detail": detail, "controls": .object(controls), "connectionMode": .string(live ? "attachable" : canLaunch ? "launchOwned" : "offlineOnly"),
             "sessionIssues": .object(sessionIssues), "currentIssues": .array(issues)]

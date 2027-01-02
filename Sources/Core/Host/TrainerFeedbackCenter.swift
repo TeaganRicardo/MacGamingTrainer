@@ -78,7 +78,7 @@ package final class TrainerFeedbackCenter {
         if unconfirmedLaunch { appendCore("launch", Self.launchWarning) }
         let backendToken = backendStatus.errorText
         if !backendToken.key.isEmpty, backendToken != transientBackendError,
-           !issues.contains(where: { $0.text == backendToken }) {
+           !issues.contains(where: { $0.text == backendToken || $0.replacedKey == backendToken.key }) {
             issues.append(TrainerCurrentIssue(id: "backend", text: backendToken))
         }
         return issues

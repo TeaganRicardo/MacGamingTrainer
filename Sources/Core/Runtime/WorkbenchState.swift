@@ -227,6 +227,13 @@ struct WorkbenchState: Codable, Equatable {
         var id: String
         var text: Text
         var title: Text? = nil
+
+        /// The installed or running game is not the build this pack supports.
+        /// Its first argument is that build. Core shows its own text instead.
+        static let unsupportedGameID = "unsupportedGame"
+        static func unsupportedGame(_ text: String, installed: String) -> Self {
+            .init(id: unsupportedGameID, text: .init(text, arguments: [installed]))
+        }
     }
     struct ReceiptNotice: Codable, Equatable {
         enum Tone: String, Codable { case success, information, warning }

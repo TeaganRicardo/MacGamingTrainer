@@ -138,6 +138,7 @@
     "deadcells.live.installMissing": "The supported Dead Cells Steam installation could not be found.",
     "deadcells.live.unsupportedBuild": "This Dead Cells build is unavailable for live controls.",
     "deadcells.live.unsupportedPlatform": "Dead Cells live controls require macOS.",
+    "deadcells.live.attachDenied": "macOS did not allow the connection. Connect again and approve its request within a minute.",
     "deadcells.live.ioError": "The live run could not be reached.",
     "deadcells.live.malaiseUnavailable": "Malaise is disabled in this run.",
     "deadcells.live.valueUnavailable": "The current run does not report this value.",

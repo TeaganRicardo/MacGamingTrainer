@@ -558,16 +558,19 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     // Use the selected workbench's actual native window, never a synthetic
     // spare window that happens to be in NSApp.windows.
     check(context(Beta.self).navigation.viewport?.workbenchWindow === window, "the selected page does not own its mounted window")
-    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
-    sheet.isReleasedWhenClosed = false
-    window.beginSheet(sheet)
-    waitUntil(message: "the selected page's actual sheet opens") { window.attachedSheet === sheet }
-    stays("a sheet") {
-        window.endSheet(sheet)
-        sheet.orderOut(nil)
-        waitUntil(message: "the sheet closes") { window.attachedSheet == nil }
+    // AppKit autoreleases the page it puts a sheet on, as the field above.
+    autoreleasepool {
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        window.beginSheet(sheet)
+        waitUntil(message: "the selected page's actual sheet opens") { window.attachedSheet === sheet }
+        stays("a sheet") {
+            window.endSheet(sheet)
+            sheet.orderOut(nil)
+            waitUntil(message: "the sheet closes") { window.attachedSheet == nil }
+        }
+        sheet.close()
     }
-    sheet.close()
 
     // A retained unrelated window's sheet is not a presentation of either
     // selected page and must not pin their foreground switching.

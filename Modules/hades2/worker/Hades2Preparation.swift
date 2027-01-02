@@ -1,7 +1,8 @@
 import Foundation
 
 /// Hades II debug-signature preparation and restoration (#1500).
-/// Any build can be prepared. Each backup records which build it came from.
+/// Only the supported build can connect, so only that one is prepared. Any can
+/// be restored: each backup records which build it came from.
 struct Hades2Preparation {
     typealias Object = [String: Any]
 
@@ -30,6 +31,9 @@ struct Hades2Preparation {
         try requireStopped(presence)
         let install = source.resolve()
         let build = try scan.inspect(install)
+        guard build.uuid == supportedUUID else {
+            throw WorkerFailure("incompatible", "hades2.error.unsupportedBuild", arguments: [WorkerConfiguration.displayName])
+        }
         return try signature(install).prepare(evidence: { original in
             var fields = compatibilityRecord(build)
             fields["original_signature_baseline"] = try signatureBaseline(bundle: install.bundle, original: original)

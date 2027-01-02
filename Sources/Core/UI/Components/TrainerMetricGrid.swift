@@ -2,16 +2,12 @@ import SwiftUI
 
 /// The bounded dashboard uses eager, stable children so collapsing additional
 /// rows cannot recycle native editors or their view-local drafts.
+/// Its width alone decides the columns, the same in every game.
 package struct TrainerMetricGrid: Layout {
-    private let columns: Int
-    private let minimumCardWidth: CGFloat
+    static let columns = 4
     static let spacing: CGFloat = 12
 
-    /// Columns follow from the width alone, never from a card's contents.
-    package init(columns: Int = 4, minimumCardWidth: CGFloat = 0) {
-        self.columns = columns
-        self.minimumCardWidth = minimumCardWidth
-    }
+    package init() {}
 
     package struct Cache {
         fileprivate var proposedWidth: CGFloat?
@@ -32,23 +28,26 @@ package struct TrainerMetricGrid: Layout {
         let size: CGSize
     }
 
-    fileprivate func columns(in width: CGFloat?) -> Int {
+    fileprivate static func columns(in width: CGFloat?) -> Int {
         guard let width else { return columns }
         var count = columns
-        while count > 1, CGFloat(count) * minimumCardWidth + CGFloat(count - 1) * Self.spacing > width { count -= 1 }
+        while count > 1, CGFloat(count) * TrainerMetricCardSize.minimumWidth + CGFloat(count - 1) * spacing > width { count -= 1 }
         return count
     }
 
     private func metrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
         let constrainedWidth = proposedWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
-        let columns = columns(in: constrainedWidth)
+        let columns = Self.columns(in: constrainedWidth)
         // Placement can reuse an ideal measurement at its resolved width.
         if let measured = cache.measured, measured.columns == columns, measured.count == subviews.count,
            constrainedWidth == cache.proposedWidth || constrainedWidth == measured.size.width {
             return measured
         }
-        let width = constrainedWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1.sizeThatFits(.unspecified).width) }
-            * CGFloat(columns) + CGFloat(columns - 1) * Self.spacing
+        // An unconstrained proposal chooses all four columns. Its ideal
+        // width must also fit those columns when placement uses that width.
+        let width = constrainedWidth ?? subviews.reduce(TrainerMetricCardSize.minimumWidth) {
+            max($0, $1.sizeThatFits(.unspecified).width)
+        } * CGFloat(columns) + CGFloat(columns - 1) * Self.spacing
         let columnWidth = max(0, (width - CGFloat(columns - 1) * Self.spacing) / CGFloat(columns))
         var rowHeights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
         for index in subviews.indices {
@@ -97,30 +96,26 @@ extension VerticalAlignment {
 /// fits there. All cards stay mounted in one grid, so neither collapsing nor
 /// resizing replaces an editor or loses its draft.
 package struct TrainerMetricCards<Metric: Identifiable, Card: View>: View {
-    @Environment(\.trainerWorkbenchCompact) private var compact
     private let metrics: [Metric]
-    private let columns: Int
     private let isExpanded: Bool
     private let card: (Metric) -> Card
     @State private var cardsInRow: Int?
 
-    package init(_ metrics: [Metric], columns: Int = 4, isExpanded: Bool, @ViewBuilder card: @escaping (Metric) -> Card) {
+    package init(_ metrics: [Metric], isExpanded: Bool, @ViewBuilder card: @escaping (Metric) -> Card) {
         self.metrics = metrics
-        self.columns = columns
         self.isExpanded = isExpanded
         self.card = card
     }
 
     package var body: some View {
-        let grid = TrainerMetricGrid(columns: columns, minimumCardWidth: compact ? TrainerMetricCardSize.compactMinimum : 0)
-        let visible = cardsInRow ?? columns
+        let visible = cardsInRow ?? TrainerMetricGrid.columns
         TrainerDisclosure(isExpanded: isExpanded, collapsedEdge: .trainerFirstRowBottom) { disclosed in
-            grid {
+            TrainerMetricGrid() {
                 ForEach(Array(metrics.enumerated()), id: \.element.id) { index, metric in
                     card(metric).modifier(disclosed.when(index >= visible))
                 }
             }
-            .onGeometryChange(for: Int.self) { grid.columns(in: $0.size.width) } action: { cardsInRow = $0 }
+            .onGeometryChange(for: Int.self) { TrainerMetricGrid.columns(in: $0.size.width) } action: { cardsInRow = $0 }
         }
     }
 }

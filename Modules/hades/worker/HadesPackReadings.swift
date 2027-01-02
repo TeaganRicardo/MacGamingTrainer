@@ -705,7 +705,10 @@ enum HadesPackReadings {
         report["gameVersion"] = receipt["version"] as? String
         report["runtimeRevision"] = receipt["runtimeRevision"] as? String
         var issues: [Fields] = []
-        if let warnings = receipt["releaseMetadataWarnings"] as? [String], !warnings.isEmpty {
+        if let build = receipt["unsupportedBuild"] as? String {
+            issues.append(["id": WorkbenchState.CurrentIssue.unsupportedGameID,
+                           "text": ["key": "hades.error.unsupportedBuild", "arguments": [build]] as Fields])
+        } else if let warnings = receipt["releaseMetadataWarnings"] as? [String], !warnings.isEmpty {
             issues.append(["id": "release-metadata", "text": ["key": "hades.status.releaseMetadataAdvisory",
                 "arguments": [warnings.joined(separator: ", ")]] as Fields])
         }

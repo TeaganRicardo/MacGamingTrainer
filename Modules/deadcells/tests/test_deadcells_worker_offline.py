@@ -18,6 +18,7 @@ from fixtures.offline_contract import LEGACY_DEFAULTS as DEFAULTS, migrate_setti
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from package_app import package_app_resources  # noqa: E402
+from portable_worker_fixture import unsupported_game  # noqa: E402
 from deadcells_offline_contract import build_offline_fixture, check_isolated_contract  # noqa: E402
 
 
@@ -203,4 +204,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert replayed == poll
     assert not rejected["ok"] and rejected["error"]["code"] == "invalid_value"
     assert pack_settings(edit) == pack_settings(final) == migrate_settings({**desired, "gameSpeed": 1.5})
+    if sys.platform == "darwin":
+        unsupported_game(root / "worker", root / "module.json", root / "other-build-home",
+                         "Dead Cells/Dead Cells.app/Contents/MacOS/deadcells", command="pack_status")
     print("Swift Dead Cells offline worker: isolated save/profile contract and detached replay")

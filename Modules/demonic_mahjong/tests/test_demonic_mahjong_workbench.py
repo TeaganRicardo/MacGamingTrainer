@@ -14,7 +14,7 @@ sys.path[:0] = [str(MODULE / "tests"), str(ROOT / "tests"), str(ROOT / "Tools")]
 from build_support_fixture import compile_build_tool  # noqa: E402
 from check_launch_receipt import check as check_launch_receipt  # noqa: E402
 from fixture_worker_build import build_fixture_worker  # noqa: E402
-from portable_worker_fixture import worker_exchange  # noqa: E402
+from portable_worker_fixture import unsupported_game, worker_exchange  # noqa: E402
 
 
 PERCENT_CONTROLS = (
@@ -246,6 +246,10 @@ def main() -> None:
         binary, pack_manifest = stage_emitted_pack(root, worker)
         check_launch_receipt(binary, pack_manifest)
         check_worker_numeric_roundtrip(root, binary, pack_manifest)
+        if sys.platform == "darwin":
+            page = unsupported_game(binary, pack_manifest, root / "other-build-home",
+                                    "DemonicMahjong/Demonic Mahjong.app/Contents/MacOS/Demonic Mahjong")
+            assert all("issue" in page["controls"][id] for id in ("prepare", "restore")), page["controls"]
     print("demonic_mahjong_workbench_numeric_ok")
 
 

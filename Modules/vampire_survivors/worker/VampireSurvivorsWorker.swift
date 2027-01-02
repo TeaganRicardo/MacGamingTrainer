@@ -95,6 +95,10 @@ final class VampireSurvivorsWorker: WorkerAdapter {
             issues["launch"] = .init("vampireSurvivors.status.notInstalled")
         }
         observed.sessionIssues = issues.isEmpty ? nil : issues
+        let unsupported = target.unsupportedBuild(state)
+        observed.currentIssues = unsupported.map {
+            [.unsupportedGame("vampireSurvivors.status.incompatible", installed: $0)]
+        }
 
         VampireSurvivorsProjection.project(&observed, status: native, writable: session.mutationReady, catalog: catalog)
         session.desiredSettings.project(&observed, status: native)
@@ -103,7 +107,7 @@ final class VampireSurvivorsWorker: WorkerAdapter {
             observed.waiting = true
         }
 
-        let availability = state == .absent ? target.maintenanceAvailability() : (prepare: false, restore: false)
+        let availability = state == .absent && unsupported == nil ? target.maintenanceAvailability() : (prepare: false, restore: false)
         for (id, enabled) in [("prepare", availability.prepare), ("restore", availability.restore)] {
             observed.controls[id] = .init(issue: enabled ? nil : .init("vampireSurvivors.status.maintenanceUnavailable"))
         }

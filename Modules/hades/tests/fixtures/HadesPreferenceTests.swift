@@ -800,7 +800,7 @@ final class HadesPreferenceTests: XCTestCase {
         let bonus: Set<String> = ["criticalBonus", "dodgeBonus"]
         let workbench = try declaredWorkbench()
         let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let metrics, _, _) = group { return metrics }; return []
+            if case .metrics(let metrics, _) = group { return metrics }; return []
         }
         var fields: [String: TrainerPercentField] = [:]
         var specs: [String: GamePackWorkbench.Percent] = [:]

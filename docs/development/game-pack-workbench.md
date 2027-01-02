@@ -17,14 +17,16 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 
 | Group `kind` | Fields |
 | --- | --- |
-| `metrics` | `metrics`; `columns` 1–5 (default 4); a `collapsed: true` group continues the preceding metrics grid and uses its `columns`; each collapsible grid shows one row until expanded |
+| `metrics` | `metrics`; a `collapsed: true` group continues the preceding metrics grid; each collapsible grid shows one row until expanded |
 | `rows` | `rows` |
 | `acquisition` | One action `row`: last input is searched choice; up to two preceding settings; retains inputs |
 | `editor` | Choice editor `editor` |
 | `resourceEditor` | Resource `editor` |
 | `management` | Core management, exactly once |
 
-For Values, keep the primary metrics in a noncollapsed group followed immediately by the extra metrics in a `collapsed: true` group. This two-group wire form remains compatible with released Core 0.7.2 and earlier, where collapse hides the entire extra group. New Core joins consecutive collapsed groups with the grid before them, then chooses the visible first row by width. A standalone collapsed group shows a first row only on the new Core; do not replace the compatible Values pair with it. Separate noncollapsed grids or other group kinds remain separate.
+Core alone decides the columns, the same in every game. Released packs may contain `columns`; Core ignores it and the builder refuses it in current sources.
+
+For Values, keep the four primary metrics in a noncollapsed group followed immediately by the extra metrics in a `collapsed: true` group. This two-group wire form remains compatible with released Core 0.7.2 and earlier, where collapse hides the entire extra group. New Core joins consecutive collapsed groups with the grid before them, then chooses the visible first row by width. A standalone collapsed group shows a first row only on the new Core; do not replace the compatible Values pair with it. Separate noncollapsed grids or other group kinds remain separate.
 
 ### Shared terminology
 
@@ -163,7 +165,7 @@ Observation and successful control/session/`load_profile` replies carry the comp
 | `status`, `detail` | Connection card text/reason |
 | `waiting`, `scene`, `settings` | Lifecycle below |
 | `lists` | Shared choices by name |
-| `currentIssues` | Persistent issues `[{id,text,title?}]` |
+| `currentIssues` | Persistent issues `[{id,text,title?}]`. Id `unsupportedGame` (`CurrentIssue.unsupportedGame`): the installed or running game is not the supported build, also while it is closed. Its first argument is that build; Core shows its own text with both builds and a link to the modules |
 | `notice` | `{text,tone}` for this action; `success`, `information`, `warning` (only warning shown on failure) |
 | `shortcutFeedback` | Shortcut outcome |
 | `connectionMode`, `sessionIssues` | With `session.observedReadiness` only |

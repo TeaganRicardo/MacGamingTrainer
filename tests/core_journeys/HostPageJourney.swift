@@ -185,13 +185,12 @@ private func verifyMetricReflow() {
     final class Values: ObservableObject {
         @Published var pointSize: CGFloat = 14
         @Published var width: CGFloat = 400
-        @Published var columns = 2
         @Published var count = 3
     }
     struct Panel: View {
         @ObservedObject var values: Values
         var body: some View {
-            TrainerMetricGrid(columns: values.columns) {
+            TrainerMetricGrid() {
                 ForEach(0..<values.count, id: \.self) { index in
                     TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "cell.\(index)",
                                      font: .systemFont(ofSize: index == 0 ? values.pointSize : 14))
@@ -230,18 +229,17 @@ private func verifyMetricReflow() {
             && rect(third).minY == grown.maxY + 12
     }
     values.width = 624
-    values.columns = 3
     values.count = 4
-    waitWindow(host, message: "new column and partial final row used the updated width") {
+    waitWindow(host, message: "a wider grid adds a column and keeps a partial final row") {
         guard let fourth = field(3, in: host) else { return false }
         return rect(first).width == 200 && rect(third).minX == rect(first).minX + 424
             && rect(fourth).minY == rect(first).maxY + 12
     }
-    values.columns = 2
+    values.width = 400
     values.pointSize = 14
     values.count = 3
     waitWindow(host, message: "shrunken fields released the old row height") {
-        rect(first).height == initial.height && rect(first).width == 306 && rect(third).minY == initial.maxY + 12
+        rect(first).height == initial.height && rect(first).width == 194 && rect(third).minY == initial.maxY + 12
     }
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
@@ -251,9 +249,7 @@ private func verifyMetricReflow() {
 @MainActor
 private func verifyCollapsedMetrics() {
     final class Values: ObservableObject {
-        @Published var columns = 4
         @Published var width: CGFloat = 760
-        @Published var compact = false
         @Published var expanded = false
         @Published var tallerCard: Int?
         @Published var drafts: [Int: String] = [:]
@@ -274,7 +270,7 @@ private func verifyCollapsedMetrics() {
         @ObservedObject var values: Values
         @State private var focus: Int?
         var body: some View {
-            TrainerMetricCards((0..<11).map(Card.init), columns: values.columns, isExpanded: values.expanded) { card in
+            TrainerMetricCards((0..<11).map(Card.init), isExpanded: values.expanded) { card in
                 let id = card.id
                 TrainerStatMetricCard(
                     title: "Value", icon: .gauge,
@@ -288,14 +284,13 @@ private func verifyCollapsedMetrics() {
                 .background { Bounds(id: "bounds.\(id)").allowsHitTesting(false) }
             }
             .background { Bounds(id: "section").allowsHitTesting(false) }
-            .environment(\.trainerWorkbenchCompact, values.compact)
             .frame(width: values.width)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
     let values = Values(), strings = TrainerLocalizationStore(defaults: InMemoryDefaults())
     let host = NSHostingView(rootView: Panel(values: values).environmentObject(strings))
-    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 800, height: 700), styleMask: [.titled],
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1200, height: 700), styleMask: [.titled],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
@@ -331,11 +326,7 @@ private func verifyCollapsedMetrics() {
 
     // The width decides the columns, and with them how many cards one row has.
     let narrow = TrainerTheme.standard.contentMinWidth
-    for (columns, compact, width, shown) in [(4, false, 760, 4), (5, false, 760, 5), (5, true, 740, 4), (4, true, 740, 4),
-                                             (4, true, narrow, 3), (5, true, narrow, 3), (2, true, narrow, 2), (4, false, 760, 4)]
-        as [(Int, Bool, CGFloat, Int)] {
-        values.columns = columns
-        values.compact = compact
+    for (width, shown) in [(760, 4), (740, 4), (narrow, 3), (400, 2), (1160, 4), (760, 4)] as [(CGFloat, Int)] {
         values.width = width
         waitWindow(host, message: "collapsed to one row of \(shown) cards at \(Int(width)) points") {
             shows(rows: 1, columns: shown, height: 80)
@@ -353,7 +344,6 @@ private func verifyCollapsedMetrics() {
     }
     editor.selectAll(nil)
     editor.insertText("007", replacementRange: editor.selectedRange())
-    values.compact = true
     values.width = narrow
     waitWindow(host, message: "the card that no longer fits keeps its draft") {
         shows(rows: 1, columns: 3, height: 80) && fields[3].currentEditor() == nil && values.drafts[3] == "007"
@@ -368,7 +358,6 @@ private func verifyCollapsedMetrics() {
         FixtureSheetGesture.click(in: window, at: point)
         waitWindow(host, message: "lock \(card) received its click") { values.lockHits.contains(card) }
     }
-    values.compact = false
     values.width = 760
     waitWindow(host, message: "an expanded section keeps every card at another width") {
         shows(rows: 3, columns: 4, height: 3 * 80 + 2 * 12)
@@ -2560,7 +2549,6 @@ private func verifyLocalizedMetricLayout() {
     final class Values: ObservableObject {
         @Published var width = TrainerTheme.standard.contentRegularWidth
         @Published var compact = false
-        @Published var columns = 4
         let cards = 6
         @Published var title = "Speed"
         @Published var reading = "100"
@@ -2574,7 +2562,7 @@ private func verifyLocalizedMetricLayout() {
         @State private var draft = "100"
 
         var body: some View {
-            TrainerMetricGrid(columns: values.columns, minimumCardWidth: values.compact ? TrainerMetricCardSize.compactMinimum : 0) {
+            TrainerMetricGrid() {
                 ForEach(0..<values.cards, id: \.self) { index in
                     TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
@@ -2664,8 +2652,7 @@ private func verifyLocalizedMetricLayout() {
     check(field(0, in: host)!.bounds.width >= regular, "a compact page squeezed a reading")
     values.compact = false
     values.width = TrainerTheme.standard.contentRegularWidth
-    values.columns = 5
-    expectColumns(5)
+    expectColumns(4)
     check(active === field(2, in: host) && active.currentEditor() === editor && editor.string == "0137"
           && values.commits == 0, "metric reflow replaced the editor, lost the draft or submitted it")
     editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))

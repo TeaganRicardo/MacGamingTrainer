@@ -331,6 +331,8 @@ protocol DeadCellsLiveRoute: AnyObject {
     /// Observe lifecycle hints scoped to this route's installed game lease.
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     func metricPreEntry(_ opportunity: DeadCellsMetricOpportunity) -> MetricPreEntry?
+    /// The installed game when it is not the supported build, as last checked or checked again.
+    func unsupportedBuild(rechecking: Bool) -> String?
     func close()
 }
 
@@ -339,6 +341,7 @@ extension DeadCellsLiveRoute {
         throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
     }
     func metricPreEntry(_ opportunity: DeadCellsMetricOpportunity) -> MetricPreEntry? { nil }
+    func unsupportedBuild(rechecking: Bool) -> String? { nil }
     func recoverOutcome(requestID: String) throws -> Bool { false }
     func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect] { [] }
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? { nil }

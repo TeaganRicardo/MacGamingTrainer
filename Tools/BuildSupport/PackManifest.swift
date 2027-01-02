@@ -75,13 +75,19 @@ enum BuildPackManifest {
         for multiplier in workbench.rows.compactMap(\.multiplier) {
             try sharedTitle(multiplier.resetTitle, "host.control.reset", multiplier.id + ".resetTitle")
         }
-        for case .metrics(let metrics, _, _) in workbench.sections.flatMap(\.groups) {
+        for case .metrics(let metrics, _) in workbench.sections.flatMap(\.groups) {
             for metric in metrics {
                 try sharedTitle(metric.resetTitle, "host.control.reset", metric.id + ".resetTitle")
                 try sharedTitle(metric.relative?.resetTitle, "host.control.reset", metric.id + ".relative.resetTitle")
             }
         }
         // Released archives keep these fields, so only the current sources refuse them.
+        if let path = declaration.capabilities.workbench,
+           let page = try MGTMetadataJSON.decode(readResource(path)) as? [String: Any],
+           let sections = page["sections"] as? [[String: Any]],
+           sections.flatMap({ $0["groups"] as? [[String: Any]] ?? [] }).contains(where: { $0["columns"] != nil }) {
+            throw BuildToolError("\(id): remove columns from metrics groups. Core gives every game the same cards.")
+        }
         guard let shortcuts = workbench.shortcuts else { return }
         guard shortcuts.slots == nil, shortcuts.storageVersion == nil, shortcuts.actionPrefix == nil else {
             throw BuildToolError("\(id): remove shortcuts.slots, storageVersion and actionPrefix. Core orders shortcuts by the page.")

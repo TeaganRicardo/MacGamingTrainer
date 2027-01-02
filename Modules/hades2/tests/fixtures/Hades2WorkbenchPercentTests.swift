@@ -14,7 +14,7 @@ extension FixtureContracts {
             try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_WORKBENCH"]))))
         let values = try XCTUnwrap(declaration.sections.first { $0.id == "values" })
         let metrics = values.groups.flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }; return []
+            if case .metrics(let cards, _) = group { return cards }; return []
         }
         var stats: [String: TrainerPercentField] = [:]
         var factors: [String: TrainerPercentField] = [:]

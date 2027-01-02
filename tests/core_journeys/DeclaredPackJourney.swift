@@ -235,7 +235,7 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
 
         var body: some View {
             let titles = values.titles
-            TrainerMetricGrid(columns: 4) {
+            TrainerMetricGrid() {
                 TrainerVitalMetricCard(
                     title: titles[0], icon: .heart, tint: .red,
                     current: .constant(values.digits), maximum: .constant(values.digits),
@@ -602,6 +602,48 @@ private func selectSecondaryMetricReset(in host: NSView, title: String, resetLab
     wait("enabled action in the native secondary metric reset menu") { selected }
 }
 
+/// Every pack reports another game build the same way. Core names both builds and offers the modules.
+@MainActor
+private func verifyUnsupportedGame(_ source: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    let plan = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(#"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"},"connect":{"command":"status"},"observedReadiness":true},
+         "sections":[{"id":"values","title":"host.section.values","icon":"chart","groups":[{"kind":"management"}]}]}
+        """#.utf8))
+    let supported = GamePackManifest.SupportedBuild(architecture: "arm64", uuid: "", originalExecutableSHA256: "",
+                                                    steamBuildID: "200", buildVersion: "1.2.0")
+    let named = "1.2.0 · Steam 200"
+    guard var report = source.state else { fail("No report to add the game build to") }
+    report.controls = [:]
+    report.connectionMode = .offlineOnly
+    func issue(_ model: TrainerPackModel, _ installed: String?) throws -> TrainerCurrentIssue? {
+        report.currentIssues = installed.map { [.unsupportedGame("referencePack.status.offline", installed: $0)] }
+        report.sessionIssues = installed.map { _ in ["connect": .init("referencePack.status.offline")] }
+        model.applyBackendPayload([WorkbenchState.payloadKey: try JSONSerialization.jsonObject(with: JSONEncoder().encode(report))])
+        return model.hostCurrentIssues.first { $0.id == WorkbenchState.CurrentIssue.unsupportedGameID }
+    }
+    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, supportedBuild: supported)
+    let translated = GamePackManifest.SupportedBuild(architecture: "x86_64", uuid: "", originalExecutableSHA256: "")
+    guard model.approvalDelay == nil, TrainerPackModel(workbench: plan, commands: source.commands, services: source.services,
+                                                       supportedBuild: translated).approvalDelay != nil else {
+        fail("Only a translated game can wait for the player's approval")
+    }
+    for (installed, text) in [
+        ("1.3.0 · Steam 300", TrainerTextToken(key: "host.gameBuild.other", arguments: ["1.3.0 · Steam 300", named])),
+        (named, .init(key: "host.gameBuild.changed", arguments: [named])), ("", .init(key: "host.gameBuild.changed", arguments: [named])),
+    ] {
+        let shown = try issue(model, installed)
+        guard shown?.text == text, shown?.title?.key == "host.gameBuild.title", shown?.offersModules == true, shown?.replacedKey == "referencePack.status.offline",
+              model.sessionIssue(.connect) == text, localization.string(text).contains(named) else {
+            fail("An unsupported game read \(String(describing: shown)) and \(String(describing: model.sessionIssue(.connect)))")
+        }
+    }
+    // A pack that names no build keeps its own words.
+    let unnamed = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services)
+    guard try issue(unnamed, "1.3.0")?.text.key == "referencePack.status.offline", try issue(model, nil) == nil else {
+        fail("Core invented a supported game build, or kept a settled issue")
+    }
+}
+
 @MainActor
 private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
     let row = try JSONDecoder().decode(GamePackWorkbench.Row.self, from: Data(#"""
@@ -934,6 +976,21 @@ struct DeclaredPackJourney {
         sendKey(53)
         wait("Escape restores the speed badge") { badge("decreaseGameSpeed")?.text == decreaseBefore }
         guard model.shortcutText("decreaseGameSpeed") == decreaseBefore else { fail("Escape assigned a shortcut") }
+
+        // Both events arrive before the queued assignment can run.
+        let beforePending = model.shortcuts.store.chords
+        record("decreaseGameSpeed")
+        sendKey(105)
+        guard recording.capturingActionID == "decreaseGameSpeed" else { fail("the chord did not queue its assignment") }
+        sendKey(53)
+        guard recording.capturingActionID == nil else { fail("Escape did not retire the pending assignment") }
+        var pendingDrained = false
+        DispatchQueue.main.async { pendingDrained = true }
+        wait("Escape cancels a chord that has not yet been assigned") {
+            pendingDrained && badge("decreaseGameSpeed")?.text == decreaseBefore
+        }
+        guard model.shortcuts.store.chords == beforePending else { fail("a queued chord survived Escape") }
+
         record("decreaseGameSpeed")
         sendKey(105)
         wait("the decrease-speed badge records its exact chord") { badge("decreaseGameSpeed")?.text == "F13" && model.shortcutText("decreaseGameSpeed") == "F13" }
@@ -988,7 +1045,7 @@ struct DeclaredPackJourney {
         }
         let unobserved = observation(payload)
         let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }; return []
+            if case .metrics(let cards, _) = group { return cards }; return []
         }.first { $0.id == "health" }!
         // The established declaration accepts positive local grant metadata
         // only for editable metrics, not arbitrary controls or fake owners.
@@ -1382,6 +1439,7 @@ struct DeclaredPackJourney {
 
         try verifyEditorLines(model, localization)
         try verifyMetricHelp(model, localization)
+        try verifyUnsupportedGame(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)
         record("enabled")

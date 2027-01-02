@@ -173,6 +173,6 @@ final class TrainerPackContext: TrainerGameContext {
                                            admission: pack.commands, recoversLostOutcomes: pack.identity.recoversLostOutcomes),
             startsBackendOnDemand: true, packVersionLease: pack.versionLease, version: pack.version,
             makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0,
-                                          shortcutDraft: shortcutDraft) })
+                                          supportedBuild: pack.location.manifest.supportedBuild, shortcutDraft: shortcutDraft) })
     }
 }
