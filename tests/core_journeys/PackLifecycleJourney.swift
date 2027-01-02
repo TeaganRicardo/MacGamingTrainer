@@ -1703,8 +1703,21 @@ private func changes(_ app: Journey, game: String) throws {
     try FileManager.default.removeItem(at: refusal)
     available.model.refresh()
     app.wait("the withdrawn refusal") { available.session.hasNothingPending && available.model.hostActionsEnabled }
+    // macOS may hold a connection until the player allows it. The App says so while it waits.
+    var asked = false
+    let center = available.model.services.feedback
+    func watchNotice() {
+        withObservationTracking { asked = asked || center.notice?.text.key == "host.connect.approval" } onChange: {
+            Task { @MainActor in watchNotice() }
+        }
+    }
+    guard available.model.approvalDelay == nil else { fail("a native game waits for no approval") }
+    available.model.approvalDelay = 0
+    watchNotice()
     guard colors(available.performConnectionAction, until: "a manual connect", { available.model.connected }) == [.busy],
           indicator.state == .connected else { fail("a manual connect was not shown") }
+    guard asked, center.notice?.text.key != "host.connect.approval" else { fail("the wait for an approval was not shown, or stayed") }
+    available.model.approvalDelay = nil
     guard otherRedraws == 0, menuRedraws == 0, TrainerGameStatusIndicator(context: unaffected).state == otherState else {
         fail("one game's work redrew the other game \(otherRedraws) times and the App menu \(menuRedraws) times")
     }

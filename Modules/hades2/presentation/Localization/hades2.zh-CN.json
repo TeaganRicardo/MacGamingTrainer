@@ -286,6 +286,8 @@
     "hades2.lock.pendingSeconds": "已保存目标：{0} 秒。等待游戏确认生效。",
     "hades2.lock.pendingValue": "已保存目标：{0}。等待游戏确认生效。",
     "hades2.lock.resource": "资源 {0}",
+    "hades2.manage.prepareHelp": "备份游戏原始可执行文件，然后重新签名以便修改器连接。存档不会被修改。游戏更新后可能需要重新准备。",
+    "hades2.manage.restoreHelp": "恢复游戏原始可执行文件；保留现有存档和备份。",
     "hades2.manage.signatureExplanation": "准备或恢复游戏可执行文件的签名前，请先断开连接并退出 Hades II。",
     "hades2.metric.biomeTime": "时间之誓",
     "hades2.metric.cost": "需求 {0}",

@@ -90,7 +90,8 @@
         "icon": "signature",
         "action": {
           "command": "prepare"
-        }
+        },
+        "confirm": "hades2.manage.prepareHelp"
       },
       {
         "id": "restoreSigning",
@@ -98,7 +99,8 @@
         "icon": "undo",
         "action": {
           "command": "restore"
-        }
+        },
+        "confirm": "hades2.manage.restoreHelp"
       }
     ]
   },

@@ -350,6 +350,9 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// The game build that the pack supports, as players can compare it.
     private let supportedGame: String
+    /// macOS can ask the player before Apple's debugger reaches a translated game.
+    /// A connection that takes longer than this may be waiting for that answer.
+    @ObservationIgnored var approvalDelay: TimeInterval?
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
          supportedBuild: GamePackManifest.SupportedBuild? = nil,
@@ -357,6 +360,7 @@ final class TrainerPackModel: TrainerHostModel {
         self.workbench = workbench
         supportedGame = TrainerTargetExecutable.build(version: supportedBuild?.buildVersion ?? supportedBuild?.bundleVersion,
                                                       steamBuild: supportedBuild?.steamBuildID)
+        approvalDelay = supportedBuild?.architecture == "x86_64" ? 3 : nil
         declaredRows = workbench.rows
         speedRow = declaredRows.first { $0.kind == .speed }
         metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [Metric] in
@@ -600,7 +604,7 @@ final class TrainerPackModel: TrainerHostModel {
     private func sendConnection(_ action: Action, role: WorkbenchState.SessionRole, operation: String,
                                 failed: ((BackendFailure) -> Void)? = nil, completion: ((_ sent: Bool, _ success: Bool) -> Void)? = nil) {
         let wasConnected = connected
-        var sent = false
+        var sent = false, finished = false
         send(action, operation: operation, activity: .connection, announceSuccess: false, canDispatch: { [weak self] in
             guard let self, !self.following.ending, self.connected == wasConnected,
                   role != .launch || !self.services.targetObservation.isRunning else { return false }
@@ -609,7 +613,20 @@ final class TrainerPackModel: TrainerHostModel {
                       !self.workbench.session.observedReadiness || self.connectionMode == .attachable else { return false }
             }
             return self.sessionAction(role) == action && self.sessionIssue(role) == nil
-        }, started: { sent = true }, failed: failed, completion: { completion?(sent, $0) })
+        }, started: { [weak self] in
+            sent = true
+            guard role == .connect, let delay = self?.approvalDelay else { return }
+            // As a warning it stays until the player comes back from the game.
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if !finished { self?.services.feedback.present("host.connect.approval", tone: .warning) }
+            }
+        }, failed: failed, completion: { [weak self] in
+            finished = true
+            if let feedback = self?.services.feedback, let notice = feedback.notice, notice.text.key == "host.connect.approval" {
+                feedback.dismiss(notice.id)
+            }
+            completion?(sent, $0)
+        })
     }
 
     func disconnectFromHost() {

@@ -269,7 +269,7 @@ final class DeadCellsLiveSession {
 
     /// The only bootstrap answers that prove the game was let go without a mailbox.
     private static let refusals = [
-        "incompatible": "deadcells.live.unsupportedBuild", "attach_denied": "deadcells.live.ioError",
+        "incompatible": "deadcells.live.unsupportedBuild", "attach_denied": "deadcells.live.attachDenied",
         "debugger_start": "deadcells.live.ioError", "debugger_lost": "deadcells.live.ioError",
         "not_connected": "deadcells.live.ioError", "runtime_not_ready": "deadcells.live.waitingForRun",
     ]
