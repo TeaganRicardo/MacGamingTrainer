@@ -86,6 +86,7 @@ private struct TrainerMetricAccessoryView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .help(detail)
                 }
             }
         }
