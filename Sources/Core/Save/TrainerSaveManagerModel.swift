@@ -64,8 +64,13 @@ final class TrainerSaveManagerModel {
     @ObservationIgnored private var lifecycleObserver: UUID?
     @ObservationIgnored private var inventoryWindow: UUID?
 
-    init(session: TrainerBackendSession) {
+    private let backupNeedsClosedGame: Bool
+    /// Why a backup cannot be created now.
+    private(set) var backupIssue: String?
+
+    init(session: TrainerBackendSession, backupNeedsClosedGame: Bool = false) {
         self.session = session
+        self.backupNeedsClosedGame = backupNeedsClosedGame
         requests.observeBackendGeneration(session.lifecycleID)
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self else { return }
@@ -135,6 +140,11 @@ final class TrainerSaveManagerModel {
         guard unconfirmedWrites.contains(where: { $0.id == id }) else { return }
         unconfirmedWrites.removeAll { $0.id == id }
         acknowledgementCallbacks.removeValue(forKey: id)?()
+    }
+
+    func observeTarget(running: Bool) {
+        let issue = backupNeedsClosedGame && running ? "host.save.error.targetRunning" : nil
+        if issue != backupIssue { backupIssue = issue }
     }
 
     func backup(name: String? = nil) {

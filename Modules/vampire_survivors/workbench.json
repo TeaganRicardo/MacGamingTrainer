@@ -977,7 +977,8 @@
                 "action": {"command": "clear_character_eggs"},
                 "inputIDs": ["eggCharacter"],
                 "subject": "eggCharacter",
-                "destructive": true
+                "destructive": true,
+                "confirmation": {"title": "vampireSurvivors.button.clearEggs", "message": "vampireSurvivors.confirm.clearEggs"}
               }
             ],
             "layout": {"header": ["eggCharacter"], "rows": [["eggAddCount", "addGoldenEggs", "clearCharacterEggs"]]}

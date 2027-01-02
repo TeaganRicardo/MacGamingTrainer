@@ -135,8 +135,13 @@
 "host.profile.exportOriginal" = "导出原件";
 "host.profile.saveCopy" = "保存副本";
 "host.profile.copyHelp" = "在上方输入新的配置名称，将其保存为独立副本。";
+"host.profile.deleteTitle" = "删除此配置？";
+"host.profile.replaceTitle" = "用当前状态替换此配置？";
+"host.profile.replace" = "替换";
 "host.profile.deleteNewer" = "删除此较新格式的配置？";
 "host.profile.exportFailed" = "无法导出配置原件。";
+"host.profile.revisionUnavailable" = "请更新此模块后再安全地保存当前状态（包括替换配置）或删除配置。载入、导出原件和保存副本不受此限制。";
+"host.profile.revisionChanged" = "此配置在你确认后已发生变化。请刷新列表后重新确认。";
 "host.profile.damagedCopy" = "已将损坏的配置原件保留在：{0}。";
 "host.save.recoveryCopiesWarning" = "检测到上次恢复中断后保留的恢复副本。请先检查这些文件，再决定是否继续恢复。";
 "host.save.leftover.setAsideRestore" = "一次排队中的恢复无法使用，已被搁置，不会执行。如仍需要，请重新恢复备份。";
@@ -208,7 +213,7 @@
 "host.save.error.recoveryUnresolved" = "上一次存档编辑的恢复状态尚未确认。应用修改前，请检查恢复状态或选择其他存档槽。";
 "host.save.error.workspaceLimit" = "过多存档编辑器窗口包含未应用的修改或未处理的恢复记录。请先关闭现有存档编辑器窗口后再打开新窗口。";
 "host.save.error.busy" = "存档当前正在使用，请稍后重试。";
-"host.save.error.targetRunning" = "游戏正在运行。请退出游戏后再写入此存档。";
+"host.save.error.targetRunning" = "游戏正在运行。请退出游戏后重试。";
 "host.save.error.notFound" = "找不到该存档备份。";
 "host.save.error.unsupported" = "当前游戏不支持存档管理。";
 "host.save.error.stagedUnavailable" = "请退出游戏后再恢复此备份。";

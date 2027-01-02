@@ -34,11 +34,13 @@ struct ReferenceProfiles {
         let rows: [[String: Any]]
         var shortcuts: [String: Any]? = nil
         var profileBytes: String? = nil
+        var profileRevisionProtection: Bool? = nil
 
         var fields: [String: Any] {
             if let profileBytes { return ["profileBytes": profileBytes] }
             var fields: [String: Any] = ["profiles": rows]
             fields["shortcuts"] = shortcuts
+            fields["profileRevisionProtection"] = profileRevisionProtection
             return fields
         }
 
@@ -51,7 +53,8 @@ struct ReferenceProfiles {
                 return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
                     newerSchemaVersion: row["newerSchemaVersion"] as? String,
                     newerPayloadVersion: row["newerPayloadVersion"] as? String,
-                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
+                    revision: row["revision"] as? String)
             }
         }
     }
@@ -96,7 +99,8 @@ struct ReferenceProfiles {
         )
         switch mapped {
         case .list:
-            return Result(rows: result["profiles"] as? [[String: Any]] ?? [])
+            return Result(rows: result["profiles"] as? [[String: Any]] ?? [],
+                          profileRevisionProtection: result["profileRevisionProtection"] as? Bool)
         case .manageNewer:
             return Result(rows: result["profiles"] as? [[String: Any]] ?? [],
                           profileBytes: result["profileBytes"] as? String)

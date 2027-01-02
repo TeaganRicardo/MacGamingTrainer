@@ -370,6 +370,7 @@ final class GamePackManifestTests: XCTestCase {
         )
         XCTAssertEqual(descriptor.requiredModuleProtocolVersion, 1)
         XCTAssertTrue(descriptor.supportsSaveManagement)
+        XCTAssertFalse(descriptor.backupNeedsClosedGame)
 
         let table = try validated.makeCommandAdmissionTable()
         XCTAssertEqual(table.rule(for: "set_gold")?.requiresTrustedTarget, true)

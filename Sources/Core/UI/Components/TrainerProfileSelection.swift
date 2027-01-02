@@ -6,18 +6,20 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
     package let updatedAt: String
     package let newerSchemaVersion: String?
     package let newerPayloadVersion: String?
+    package let revision: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, updatedAt, newerSchemaVersion, newerPayloadVersion
+        case id, name, updatedAt, newerSchemaVersion, newerPayloadVersion, revision
     }
 
     package init(id: String, name: String, updatedAt: String,
-                 newerSchemaVersion: String? = nil, newerPayloadVersion: String? = nil) {
+                 newerSchemaVersion: String? = nil, newerPayloadVersion: String? = nil, revision: String? = nil) {
         self.id = id
         self.name = name
         self.updatedAt = updatedAt
         self.newerSchemaVersion = newerSchemaVersion
         self.newerPayloadVersion = newerPayloadVersion
+        self.revision = revision
     }
 
     package init(from decoder: Decoder) throws {
@@ -33,11 +35,13 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
         self.updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
         newerSchemaVersion = try container.decodeIfPresent(String.self, forKey: .newerSchemaVersion)
         newerPayloadVersion = try container.decodeIfPresent(String.self, forKey: .newerPayloadVersion)
+        revision = try container.decodeIfPresent(String.self, forKey: .revision)
     }
 
     package init(wire: BackendProfileEntry) {
         self.init(id: wire.id.isEmpty ? wire.name : wire.id, name: wire.name, updatedAt: wire.updatedAt,
-                  newerSchemaVersion: wire.newerSchemaVersion, newerPayloadVersion: wire.newerPayloadVersion)
+                  newerSchemaVersion: wire.newerSchemaVersion, newerPayloadVersion: wire.newerPayloadVersion,
+                  revision: wire.revision)
     }
 
     // Old inventories may use the name itself as the ID. Neither a picker tag
@@ -47,19 +51,35 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
     package static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id.utf8.elementsEqual(rhs.id.utf8) && lhs.name.utf8.elementsEqual(rhs.name.utf8)
             && lhs.updatedAt == rhs.updatedAt && lhs.newerSchemaVersion == rhs.newerSchemaVersion
-            && lhs.newerPayloadVersion == rhs.newerPayloadVersion
+            && lhs.newerPayloadVersion == rhs.newerPayloadVersion && lhs.revision == rhs.revision
     }
 
-    package var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
+    /// The name, and when it was saved on the player's own clock. Workers report UTC.
+    package func title(in language: TrainerPresentationLanguage, timeZone: TimeZone = .current) -> String {
+        guard !updatedAt.isEmpty else { return name }
+        guard let saved = try? Date(updatedAt, strategy: .iso8601) else { return "\(name) · \(updatedAt)" }
+        var style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: language.rawValue))
+        style.timeZone = timeZone
+        return "\(name) · \(saved.formatted(style))"
+    }
     var isNewer: Bool { newerSchemaVersion != nil || newerPayloadVersion != nil }
+    var conditionalRevision: String? { revision.flatMap { BackendProfileRevision.isRevision($0) ? $0 : nil } }
+}
+
+/// Explicitly advertised even when the inventory is empty. Missing on older Workers.
+package struct TrainerProfileInventory {
+    let entries: [TrainerProfileEntry]
+    let revisionProtection: Bool
 }
 
 package enum TrainerNewerProfileAction: String {
     case export, copy, delete
 
-    package func parameters(id: String, name: String?) -> [String: Any] {
+    package func parameters(id: String, name: String?, expectedRevision: String? = nil) -> [String: Any] {
         var values: [String: Any] = ["action": rawValue, "profileId": id]
         if let name { values["name"] = name }
+        if let expectedRevision { values["expectedProfileRevision"] = expectedRevision }
+        if self != .export { values["profileRevisionProtection"] = true }
         return values
     }
 }
@@ -102,6 +122,15 @@ struct TrainerProfileSelection {
     mutating func invalidateSave() {
         pendingSave = nil
         savedNameToSelect = nil
+    }
+
+    /// The profile that the typed name would overwrite. The Worker itself refuses to replace a newer one.
+    static func replacedEntry(named name: String, in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
+        entries.first { !$0.isNewer && $0.name.utf8.elementsEqual(name.utf8) }
+    }
+
+    func replacedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
+        Self.replacedEntry(named: trimmedName, in: entries)
     }
 
     func selectedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {

@@ -524,6 +524,15 @@ enum RetentionJourney {
         check(hasText(host, localization.localized("host.save.hotBackup")),
               "Live Backup pill badge missing on hot snapshot")
 
+        // A game whose files are only copied while it is closed says so before the click.
+        let closedOnly = TrainerSaveManagerModel(session: session, backupNeedsClosedGame: true)
+        check(closedOnly.backupIssue == nil, "a backup was refused before the game was seen")
+        closedOnly.observeTarget(running: true)
+        check(closedOnly.backupIssue == "host.save.error.targetRunning", "a backup was offered that the Worker refuses")
+        closedOnly.observeTarget(running: false)
+        model.observeTarget(running: true)
+        check(closedOnly.backupIssue == nil && model.backupIssue == nil, "a possible backup was refused")
+
         let cancelledRestore = openRestore()
         let oldRestore = namedNativeControl(cancelledRestore, role: "AXButton", name: localization.localized("host.restore"))!
         let oldPreserve = namedNativeControl(cancelledRestore, role: "AXCheckBox", name: localization.localized("host.save.preserveCurrent"))!

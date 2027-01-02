@@ -555,6 +555,17 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try owner.live(f.key).data(), f.value(7))
     }
 
+    func testABackupThatNeedsTheClosedGameSaysSo() throws {
+        let f = try Fixture(home, "closed-backup")
+        let spec = SaveManagement(roots: f.service.spec.roots, hotBackup: false, restorePolicy: "stoppedOnly", stagedRestore: false)
+        var running = true
+        let owner = try CoreSaveService(gameID: f.service.gameID, spec: spec, dataDirectory: f.service.dataDirectory,
+                                        home: f.home, running: { running })
+        expect("save_target_running", "host.save.error.targetRunning") { _ = try owner.backup() }
+        running = false
+        XCTAssertFalse(try owner.backup().id.isEmpty)
+    }
+
     func testBusyHotRestoreDoesNotOverwriteAnotherWorkersAcceptedQueue() throws {
         final class Busy: SaveProvider {
             var check: (() throws -> Void)?

@@ -12,6 +12,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     /// Earlier versions of Core cannot read `shortcuts` without `slots`.
     public static let pageOrderShortcutsCapability = "page_order_shortcuts_v1"
     public static let sharedControlTitlesCapability = "shared_control_titles_v1"
+    /// Earlier versions of Core cannot read an editor action's `confirmation`.
+    public static let editorConfirmationCapability = "editor_confirmation_v1"
 
     /// Capabilities of the validated declaration.
     public var requiredCoreCapabilities: [String] {
@@ -20,6 +22,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         if rows.contains(where: { $0.inputs.contains(where: \.retainsOwnerChoice) }) { names.append(Self.ownerRetainedChoiceCapability) }
         if let shortcuts, shortcuts.slots == nil { names.append(Self.pageOrderShortcutsCapability) }
         if usesSharedControlText { names.append(Self.sharedControlTitlesCapability) }
+        if editors.contains(where: { $0.actions.contains { $0.confirmation != nil } }) { names.append(Self.editorConfirmationCapability) }
         return names
     }
 
@@ -706,7 +709,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             searchTerms = action.searchTerms
             speedPercent = nil
             multiplier = nil
-            confirmation = nil
+            confirmation = action.confirmation
             pairedAction = nil
             options = nil
             subjectInput = action.subject
@@ -760,12 +763,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let inputIDs: [String]
             public let subject: String
             public let destructive: Bool
+            public let confirmation: Confirmation?
             public let confirmAdjustment: String?
             public let changes: [String]
             public let repeatable: Bool
             public let searchTerms: [String]
             private enum CodingKeys: String, CodingKey, CaseIterable {
-                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable, searchTerms
+                case id, button, help, action, inputIDs, subject, destructive, confirmation, confirmAdjustment, changes, repeatable, searchTerms
             }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -776,6 +780,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 inputIDs = try f.decode([String].self, forKey: .inputIDs)
                 subject = try f.decode(String.self, forKey: .subject)
                 destructive = try f.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
+                confirmation = try f.decodeStrictOptional(Confirmation.self, forKey: .confirmation)
                 confirmAdjustment = try f.decodeStrictOptional(String.self, forKey: .confirmAdjustment)
                 changes = try f.decodeStrictOptional([String].self, forKey: .changes) ?? []
                 repeatable = try f.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
@@ -1514,7 +1519,8 @@ extension GamePackWorkbench {
             }
             if let confirmation = row.confirmation {
                 try text(confirmation.title); try text(confirmation.message)
-                try require(row.inputs.isEmpty && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
+                try require((row.inputs.isEmpty || sharedInputs) && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
+                try require(row.confirmAdjustment == nil, "\(row.id) asks either for a confirmation or for a second press.")
             }
             if let speed = row.speedPercent {
                 try percent(speed, for: row.id)

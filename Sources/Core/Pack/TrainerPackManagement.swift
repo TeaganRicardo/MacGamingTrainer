@@ -6,6 +6,7 @@ import SwiftUI
 final class TrainerPackManagement {
     var profilesPresented = false
     fileprivate(set) var profiles: [TrainerProfileEntry] = []
+    fileprivate(set) var profileRevisionProtection: Bool?
     /// Why a loaded profile left the shortcuts alone, or where a damaged one was kept.
     fileprivate(set) var profileWarning: TrainerTextToken?
 
@@ -30,6 +31,7 @@ extension TrainerPackModel {
     private struct ProfileReply: Decodable {
         let profiles: [TrainerProfileEntry]?
         let profileRecoveryPath: String?
+        let profileRevisionProtection: Bool?
     }
 
     /// Profiles are files, so their list and shortcuts hold for any game process. Checks do not.
@@ -51,6 +53,9 @@ extension TrainerPackModel {
         guard let command else { return }
         if let answer = reply.decodeManagementResult(ProfileReply.self) {
             if let profiles = answer.profiles { management.profiles = profiles }
+            if command == .listProfiles, reply.success, answer.profiles != nil {
+                management.profileRevisionProtection = answer.profileRevisionProtection == true
+            }
             if let path = answer.profileRecoveryPath {
                 management.profileWarning = TrainerTextToken(key: "host.profile.damagedCopy", arguments: [path])
             }
@@ -125,17 +130,29 @@ extension TrainerPackModel {
     func openProfiles() {
         guard issue(.listProfiles) == nil else { return }
         management.profileWarning = nil
+        management.profileRevisionProtection = nil
         management.profilesPresented = true
         listProfiles()
     }
 
-    func listProfiles() { manage(.listProfiles, operation: "host.profile.title", announceSuccess: false) }
+    func listProfiles() { readProfiles { _ in } }
+
+    /// Nothing when this read failed: the list from before does not say what is stored now.
+    private func readProfiles(_ completion: @escaping (TrainerProfileInventory?) -> Void) {
+        var current: TrainerProfileInventory?
+        manage(.listProfiles, params: ["profileRevisionProtection": true], operation: "host.profile.title", announceSuccess: false, reply: { reply in
+            if reply.success, let answer = reply.decodeManagementResult(ProfileReply.self), let entries = answer.profiles {
+                current = TrainerProfileInventory(entries: entries, revisionProtection: answer.profileRevisionProtection == true)
+            }
+        }, completion: { completion($0 ? current : nil) })
+    }
 
     /// The Worker saves its own settings; the shortcuts are Core's.
-    func saveProfile(_ name: String, completion: @escaping (Bool) -> Void) {
+    func saveProfile(_ name: String, expectedRevision: String? = nil, completion: @escaping (Bool) -> Void) {
         management.profileWarning = nil
-        manage(.saveProfile, params: ["name": name, "shortcuts": shortcuts.store.payload()],
-               operation: "host.profile.save", completion: completion)
+        var params: [String: Any] = ["name": name, "shortcuts": shortcuts.store.payload()]
+        if let expectedRevision { params["expectedProfileRevision"] = expectedRevision }
+        manage(.saveProfile, params: params, operation: "host.profile.save", completion: completion)
     }
 
     func loadProfile(_ name: String) {
@@ -145,13 +162,17 @@ extension TrainerPackModel {
              receiptExpectation: .profile(name))
     }
 
-    func deleteProfile(_ name: String) { manage(.deleteProfile, params: ["name": name], operation: "host.delete") }
+    func deleteProfile(_ name: String, expectedRevision: String? = nil) {
+        var params: [String: Any] = ["name": name]
+        if let expectedRevision { params["expectedProfileRevision"] = expectedRevision }
+        manage(.deleteProfile, params: params, operation: "host.delete")
+    }
 
     private func manageNewerProfile(_ action: TrainerNewerProfileAction, id: String, name: String?,
-                                    completion: @escaping (String?, Bool) -> Void) {
+                                    expectedRevision: String?, completion: @escaping (String?, Bool) -> Void) {
         let command = BackendManagementCommand.manageNewerProfile.rawValue
         guard let rule = commands.rule(for: command) else { completion(nil, false); return }
-        services.session.manageNewerProfile(action, id: id, name: name, command: command,
+        services.session.manageNewerProfile(action, id: id, name: name, expectedRevision: expectedRevision, command: command,
                                             connected: connected, timeout: rule.timeoutSeconds, completion: completion)
     }
 
@@ -161,7 +182,9 @@ extension TrainerPackModel {
     }
 
     var profileActions: TrainerProfileManagerActions {
-        TrainerProfileManagerActions(refresh: listProfiles, save: saveProfile, load: loadProfile, delete: deleteProfile,
+        TrainerProfileManagerActions(refresh: listProfiles, read: readProfiles,
+                                     save: { self.saveProfile($0, expectedRevision: $1, completion: $2) },
+                                     load: loadProfile, delete: { self.deleteProfile($0, expectedRevision: $1) },
                                      manageNewer: manageNewerProfile, dismiss: { self.management.profilesPresented = false })
     }
 
@@ -240,6 +263,7 @@ struct TrainerPackProfiles: View {
         TrainerProfileManagerView(
             labels: .init(localization: localization, explanation: localization.string(help)),
             entries: model.management.profiles, busy: model.isBusy, enabled: model.transportActionsEnabled,
+            revisionProtection: model.management.profileRevisionProtection,
             issues: model.profileIssues.mapValues { localization.string($0) },
             warning: model.management.profileWarning.map { localization.string($0) } ?? "",
             error: model.requestError.map { localization.string($0) } ?? "",

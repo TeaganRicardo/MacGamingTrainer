@@ -1228,7 +1228,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = running_target
     manifest.write_text(json.dumps(declaration))
     rejected, = worker_exchange(worker, manifest, home, [dict(command="core.save.backup", id="busy")])
-    assert rejected["error"]["code"] == "save_busy", rejected
+    assert rejected["error"]["code"] == "save_target_running", rejected
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     binary = directory / "DaveHost"

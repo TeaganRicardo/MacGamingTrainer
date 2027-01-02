@@ -102,7 +102,7 @@ final class ReferenceWorker: WorkerAdapter {
                                               observation: observation)
                 return try TypedWorkerReply(body: body, target: .observation).encode(id: id, identity: identity)
             }
-            let body = BackendProfileInventory(profiles: profiles)
+            let body = BackendProfileInventory(profiles: profiles, profileRevisionProtection: result.profileRevisionProtection)
             return try TypedWorkerReply(body: body, target: .independent).encode(id: id, identity: identity)
         }
     }
