@@ -2024,6 +2024,44 @@ private func verifyHostTemplateResolution() {
     check(names.string(message) == "new：5 个文件", "module replacement or language change retained old copy")
 }
 
+/// Backup summaries have distinct, readable lines even when their display labels
+/// repeat, and the omission marker is a separate localized line.
+@MainActor
+private func verifyBackupSummaryPresentation() {
+    let first = "Slot 0: 12,345,678,901,234 · Complete summary"
+    let second = "Slot 0: 98,765"
+    let third = "Slot 1: 42"
+    let details = [first, second, third, "+2"]
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: TrainerSaveBackupDetails(details: details)
+        .environmentObject(localization).frame(width: 160)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 220, height: 240),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func expect(_ marker: String) {
+        let expected = ["1. " + first, "2. " + second, "3. " + third, marker]
+        check(TrainerSaveBackupDetails.displayLines(details, localization: localization) == expected,
+              "backup summary lost its distinct entries or omission count")
+        waitWindow(host, message: "all four backup summary lines remain visible and accessible") {
+            let frames = expected.compactMap { namedNativeControl(host, role: "AXStaticText", name: $0)?.frame }
+            guard frames.count == 4, frames[0].height > frames[1].height else { return false }
+            return zip(frames, frames.dropFirst()).allSatisfy {
+                abs($0.0.midY - $0.1.midY) >= ($0.0.height + $0.1.height) / 2 - 1
+            }
+        }
+    }
+    expect("2 additional summaries omitted")
+    check(TrainerSaveBackupDetails.displayLines([first, "+1"], localization: localization)
+          == [first, "1 additional summary omitted"], "singular omission changed a complete value")
+    localization.language = .zhCN
+    expect("另有 2 条摘要未显示")
+}
+
 @MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
@@ -2039,6 +2077,7 @@ func verifyRetainedHostPages() {
     verifyRetainedSearch()
     verifyRetainedSectionAfterReflow()
     verifyHostTemplateResolution()
+    verifyBackupSummaryPresentation()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
