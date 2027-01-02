@@ -256,6 +256,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
 }
 
 package struct TrainerCounterMetricCard<Field: Hashable>: View {
+    @Environment(\.trainerTheme) private var theme
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
@@ -265,6 +266,9 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let focusValue: Field
     let accessory: TrainerMetricAccessory
     let detail: String?
+    /// Capacity is a presentation annotation; its appearance must not replace the editor.
+    let capacity: Int?
+    let available: Bool
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
 
@@ -278,6 +282,8 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         focusValue: Field,
         accessory: TrainerMetricAccessory,
         detail: String? = nil,
+        capacity: Int? = nil,
+        available: Bool = true,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
         editable: Bool
     ) {
@@ -290,6 +296,8 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         self.focusValue = focusValue
         self.accessory = accessory
         self.detail = detail
+        self.capacity = capacity
+        self.available = available
         self.onCommit = onCommit
         self.editable = editable
     }
@@ -298,7 +306,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         TrainerMetricCard(title: title, icon: icon, tint: tint, labelHelp: labelHelp) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
-            HStack(spacing: 4) {
+            HStack(spacing: capacity == nil ? 4 : TrainerTheme.inlinePairSpacing) {
                 TrainerTextField(
                 title: "—",
                 text: $text,
@@ -309,15 +317,18 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 alignment: .center,
                 font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
             )
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(minWidth: capacity == nil ? nil : max(theme.compactFieldWidth, 72),
+                   maxWidth: capacity == nil ? .infinity : max(theme.resourceFieldWidth, 128), alignment: .center)
+            .layoutPriority(capacity == nil ? 0 : 1)
                 .disabled(!editable)
-                if let detail {
-                    Text(detail).font(.caption2).foregroundStyle(.secondary)
+                if let annotation = capacity.map({ "/ \($0)" }) ?? detail {
+                    Text(annotation).font(capacity == nil ? .caption2 : .caption).foregroundStyle(.secondary)
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75).truncationMode(.tail)
-                        .help(detail)
+                        .help(capacity == nil ? annotation : (labelHelp ?? title))
                 }
             }
         }
+        .opacity(capacity == nil || available || editable || accessory.isInteractiveLock ? 1 : theme.unavailableOpacity)
     }
 }
 
