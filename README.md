@@ -1,29 +1,77 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, **Lies of P**, **Demonic Mahjong**, and **Vampire Survivors** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Global shortcuts act on the game you are playing; its page comes up by itself.
+[中文说明](docs/README.zh-CN.md)
+
+Mac Gaming Trainer is a Mac app with live cheats, a save editor and save backups for single-player games. You download the App once, then add a module for each game you want.
+
+You need a Mac with Apple silicon, macOS 26 or later, and the game's Mac version from Steam.
 
 ## Download
 
-For the independent product, download the Core App and the packs you want from [GitHub Releases](https://github.com/TeaganRicardo/MacGamingTrainer/releases). The App contains no game Workers.
+**1. The App:** [download Mac Gaming Trainer 0.7.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/latest)
 
-| Product | Current release |
-| --- | --- |
-| Core App | [Latest Core (v0.7.2, build 15)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/latest) |
-| Hades II | [pack-hades2-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades2-v1.0.2) |
-| Hades | [pack-hades-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades-v1.0.2) |
-| Dead Cells | [pack-deadcells-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-deadcells-v1.0.2) |
-| DAVE THE DIVER | [pack-dave_the_diver-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-dave_the_diver-v1.0.2) |
-| Lies of P | [pack-lies_of_p-v1.1.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-lies_of_p-v1.1.2) |
-| Demonic Mahjong | [pack-demonic_mahjong-v1.0.1](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-demonic_mahjong-v1.0.1) |
-| Vampire Survivors | [pack-vampire_survivors-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-vampire_survivors-v1.0.0) |
+**2. A module for each game you play:**
 
-Core remains the repository's latest release. Game Packs are released independently. The versions above require Core 0.7.2 or later, Apple silicon and macOS 26.0 or later.
+| Game | Module | Game version it supports |
+| --- | --- | --- |
+| Hades II | [Version 1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades2-v1.0.2) | 143476 (Steam build 25481925) |
+| Hades | [Version 1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades-v1.0.2) | Steam build 10929685 |
+| Dead Cells | [Version 1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-deadcells-v1.0.2) | Steam build 23762174 |
+| DAVE THE DIVER | [Version 1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-dave_the_diver-v1.0.2) | v1.0.6.790.mac (Steam build 27054572) |
+| Lies of P | [Version 1.1.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-lies_of_p-v1.1.2) | 1.14.0 (Steam build 25227444) |
+| Demonic Mahjong | [Version 1.0.1](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-demonic_mahjong-v1.0.1) | 0.2.75 (Steam build 26865333) |
+| Vampire Survivors | [Version 1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-vampire_survivors-v1.0.0) | 1.17.129 (Steam build 27500607) |
 
-1. Download each ZIP and its matching `.sha256` file from the same Release. In the download directory, run `shasum -a 256 -c NAME.zip.sha256` and check that it reports OK.
-2. Open the ZIPs in Finder. Start the extracted Core App, then drop each extracted `.pack` folder onto its window. Do not drop the ZIP itself.
-3. To update Core, quit it and replace only the App. To update a game, drop its new extracted pack onto Core. The Modules sheet reports when its own game or operation must finish before replacement; other games stay available. Settings, presets and backups live outside the packs. For the 0.6.1 migration, keep a copy of your previous data and App before replacing it.
+Each link opens a page. Under Assets, take the file that ends in `.zip`. You do not need the `.sha256` file.
 
-The App and packs are ad-hoc signed, not Developer ID notarized. macOS may ask for approval or refuse a browser-downloaded executable. Verify the checksums and record any actual security prompt; locally copied CI artifacts do not prove a clean downloaded first start.
+A module can only connect to the game version in the table. To see yours, right-click the game in Steam, choose Properties, then Updates, and look for the Build ID. Save backups need no connection, so you can still make them with another version. The save editor may not open that version's saves.
+
+## Install
+
+1. Open the App's ZIP and move **Mac Gaming Trainer** to your Applications folder.
+2. Open it. macOS stops it the first time: see [If macOS blocks the App](#if-macos-blocks-the-app).
+3. Open a module's ZIP. Drop the folder that comes out, such as `hades2.pack`, on the App window. Do not drop the ZIP itself.
+4. Choose the game in the sidebar, start the game and connect.
+
+Some games need one more step:
+
+- **Hades II, DAVE THE DIVER, Lies of P, Demonic Mahjong and Vampire Survivors:** if the App asks you to prepare the game, quit the game and choose **Prepare Debug Signature** under Game Management. This re-signs the game's program file so that the App can connect, and keeps a backup of the original. You may have to do it again after a game update.
+- **Hades and Dead Cells:** these are Intel games, so your Mac needs Rosetta. macOS offers to install it when you first open such a game.
+
+## If macOS blocks the App
+
+The App is not registered with Apple, so macOS cannot check it and stops it the first time. Continue only if you downloaded it from this repository's [Releases page](https://github.com/TeaganRicardo/MacGamingTrainer/releases).
+
+1. Open the App once and close the warning. Do not move the App to the Trash.
+2. Within an hour, open System Settings, choose Privacy & Security and scroll down to Security.
+3. Choose Open, then Open Anyway, and enter your password.
+
+Apple explains this in [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+
+Each module has its own small program, and macOS may stop that one too. Its name ends in `-worker`. Allow it the same way, then quit and reopen the App. We have not yet confirmed this step on a clean Mac. If it does not work for you, please [open an issue](https://github.com/TeaganRicardo/MacGamingTrainer/issues).
+
+## Update
+
+- **The App:** quit it, then replace it in Applications with the new one.
+- **A module:** drop the new folder on the App window. If the game is still using the old one, the App says what it is waiting for.
+
+Your settings, profiles and backups are kept. If a module needs a newer App, update the App first.
+
+## Check a download (optional)
+
+Each ZIP has a `.sha256` file beside it. Put both in the same folder, then run this in Terminal from that folder, with the ZIP's real name:
+
+```bash
+shasum -a 256 -c NAME.zip.sha256
+```
+
+It prints `OK` when the file is complete and unchanged.
+
+## For developers
+
+Everything below is about building and maintaining the App and its modules. A module is called a pack here, and the App without modules is called Core.
+
+Packs and Core are released independently, and Core stays the repository's latest release. The App and packs are ad-hoc signed, not Developer ID notarized, and locally copied CI artifacts do not prove a clean downloaded first start. For the 0.6.1 migration, keep a copy of your previous data and App before replacing it.
 
 Core and packs ship Swift/native Workers only, with no Python runtime or LLDB client. Python remains in test and maintenance tooling. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
