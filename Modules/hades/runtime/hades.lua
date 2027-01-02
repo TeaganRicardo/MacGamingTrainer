@@ -16,6 +16,7 @@ local defaults = {
   moneyMultiplier = 2, resourceMultiplier = 2,
   criticalBonus = 0, enemyProjectileSpeedMultiplier = 1, enemyHealthMultiplier = 1,
   attackHitboxMultiplier = 1, specialHitboxMultiplier = 1, castDurationMultiplier = 1,
+  chargeSpeedMultiplier = 1, castHitboxMultiplier = 1, dashSpeedMultiplier = 1,
 }
 -- A metric's configured coefficient is distinct from its native override
 -- gate. Releasing the gate withdraws only the trainer contribution.
@@ -25,6 +26,7 @@ for _, name in ipairs({
   "dashBonus", "dodgeBonus", "criticalBonus", "dashIntervalMultiplier",
   "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier",
   "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+  "chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier",
 }) do
   local gate = name .. "Locked"
   metricGates[name], defaults[gate] = gate, false
@@ -88,6 +90,18 @@ local function activeRunRoom()
   if type(CurrentDeathAreaRoom) == "table" or hero() == nil then return nil end
   local room = CurrentRun.CurrentRoom
   if type(room) == "table" then return room end
+end
+-- The Pact's Tight Deadline carries one balance between regions. It has a
+-- reading only while the native countdown belongs to the current run room.
+local function tightDeadline()
+  if activeRunRoom() and CurrentRun.ActiveBiomeTimer == true and finite(CurrentRun.BiomeTime) then
+    return CurrentRun.BiomeTime
+  end
+end
+-- The lock holds a positive balance only. An expired countdown stays expired
+-- until time is restored, so its native penalty never looks prevented.
+local function deadlineHeld()
+  return runtime.features.freezeTightDeadline and (tightDeadline() or 0) > 0
 end
 -- In the House and the Courtyard these toggles wait for the next run.
 local runOnlyFeatures = {
@@ -316,11 +330,12 @@ local function mountForceImmunity(unit, enabled)
   end
   if not enabled then runtime.forceImmunity = nil end
 end
-local function setCombatProperties(unit, mounted, dodge, crit, dashInterval)
+local function setCombatProperties(unit, mounted, dodge, crit, dashInterval, dashSpeed)
   -- A fresh map can reuse both CurrentRun.Hero and its numeric ObjectId.
   -- Never subtract modifiers owned by the previous map from the new Thing.
   if mounted.combatMap ~= MapState then
     mounted.combatMap, mounted.dodge, mounted.crit, mounted.dashInterval = MapState, 0, 0, 1
+    mounted.dashSpeed = 1
   end
   if mounted.dodge ~= dodge then
     nativeChange(unit, { LifeProperty = "DodgeChance", DataValue = false,
@@ -337,11 +352,36 @@ local function setCombatProperties(unit, mounted, dodge, crit, dashInterval)
       ChangeValue = dashInterval / mounted.dashInterval, ChangeType = "Multiply" })
     mounted.dashInterval = dashInterval
   end
+  -- RushWeapon blinks a fixed distance in BlinkDuration, as in RapidRushTrait.
+  -- A shorter blink is a faster Dash over the same distance.
+  if mounted.dashSpeed ~= dashSpeed then
+    nativeChange(unit, { WeaponNames = { "RushWeapon" }, WeaponProperty = "BlinkDuration",
+      ChangeValue = mounted.dashSpeed / dashSpeed, ChangeType = "Multiply" })
+    mounted.dashSpeed = dashSpeed
+  end
 end
 -- Do not substitute travel Range, an effect's tick Fuse, or a visual scale
 -- for the native damage radius or total lifetime. Each named target is scoped;
 -- automatically traversing links would multiply some charge stages twice.
+-- A weaponProperty is a duration, so a speed factor divides it.
 local projectileTuning = {
+  -- Only moves that fire on release are charged; a wind-up is Attack Speed.
+  chargeSpeedMultiplier = {
+    weaponProperty = "ChargeTime",
+    routes = {
+      { owner = "BowWeapon", weapon = "BowWeapon" },
+      { owner = "BowWeapon", weapon = "BowWeaponDash", excludes = "BowDashFanTrait" },
+      { owner = "BowWeapon", weapon = "BowSplitShot", traits = { "BowSecondaryFocusedFireTrait" } },
+      { owner = "ShieldWeapon", weapon = "ShieldWeaponRush" },
+      { owner = "ShieldWeapon", weapon = "ShieldThrow", traits = { "ShieldThrowElectiveCharge" } },
+      { owner = "ShieldWeapon", weapon = "ShieldThrowDash", traits = { "ShieldThrowElectiveCharge" } },
+      { owner = "SpearWeapon", weapon = "SpearWeaponSpin", excludes = "SpearAutoAttack" },
+      { owner = "SpearWeapon", weapon = "SpearWeaponThrow",
+        traits = { "SpearThrowElectiveCharge", "SpearTeleportTrait" } },
+      { owner = "FistWeapon", weapon = "FistWeaponSpecial",
+        traits = { "FistChargeSpecialTrait", "FistSpecialFireballTrait" } },
+    },
+  },
   attackHitboxMultiplier = {
     property = "DamageRadius",
     routes = {
@@ -363,6 +403,33 @@ local projectileTuning = {
       { owner = "ShieldWeapon", weapon = "ChaosShieldThrow", traits = { "ShieldThrowExplode" } },
       { owner = "ShieldWeapon", weapon = "ShieldThrowDash", traits = { "ShieldThrowExplode" } },
       { owner = "FistWeapon", weapon = "FistWeaponLandAreaAttack", traits = { "FistSpecialLandTrait" } },
+    },
+  },
+  -- Crush Shot's cone follows its travel Range, so it is not listed.
+  castHitboxMultiplier = {
+    property = "DamageRadius",
+    routes = {
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "AresProjectile",
+        traits = { "AresRangedTrait", "ShieldLoadAmmo_AresRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "DionysusLobProjectile",
+        traits = { "DionysusRangedTrait", "ShieldLoadAmmo_DionysusRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "DionysusField",
+        traits = { "DionysusRangedTrait", "ShieldLoadAmmo_DionysusRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "PoseidonProjectile",
+        traits = { "PoseidonRangedTrait", "ShieldLoadAmmo_PoseidonRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "AthenaDeflectingProjectile",
+        traits = { "AthenaRangedTrait" }, excludes = "ReboundingAthenaCastTrait" },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "AthenaDeflectingBeowulfProjectile",
+        traits = { "ShieldLoadAmmo_AthenaRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "AphroditeBeowulfProjectile",
+        traits = { "ShieldLoadAmmo_AphroditeRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "ArtemisProjectile",
+        traits = { "ShieldLoadAmmo_ArtemisRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", projectile = "DemeterProjectile",
+        traits = { "ShieldLoadAmmo_DemeterRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "ZeusShieldLoadAmmoStrike",
+        traits = { "ShieldLoadAmmo_ZeusRangedTrait" } },
+      { owner = "RangedWeapon", weapon = "RangedWeapon", traits = { "ShieldLoadAmmoTrait" } },
     },
   },
   castDurationMultiplier = {
@@ -399,20 +466,23 @@ local function mountProjectileTuning(unit, mounted, desired)
   if mounted.projectileMap ~= MapState then
     mounted.projectileMap, mounted.projectiles = MapState, {}
   end
-  if next(mounted.projectiles) == nil and (not desired or (metricValue("attackHitboxMultiplier") == 1
-        and metricValue("specialHitboxMultiplier") == 1 and metricValue("castDurationMultiplier") == 1)) then return end
+  local needed = next(mounted.projectiles) ~= nil
+  for feature in pairs(projectileTuning) do needed = needed or (desired and metricValue(feature) ~= 1) end
+  if not needed then return end
   for feature, control in pairs(projectileTuning) do
     local requested = desired and metricValue(feature) or 1
     for _, route in ipairs(control.routes) do
       local mountedFactor = mounted.projectiles[route] or 1
       local factor = requested ~= 1 and supportsProjectileRoute(unit, route) and requested or 1
       if factor ~= mountedFactor then
-        nativeChange(unit, {
-          WeaponName = route.weapon,
-          ProjectileName = route.projectile or route.weapon,
-          ProjectileProperty = control.property,
-          ExcludeLinked = true, ChangeType = "Multiply", ChangeValue = factor / mountedFactor,
-        })
+        local change = { WeaponName = route.weapon, ExcludeLinked = true, ChangeType = "Multiply" }
+        if control.weaponProperty then
+          change.WeaponProperty, change.ChangeValue = control.weaponProperty, mountedFactor / factor
+        else
+          change.ProjectileName = route.projectile or route.weapon
+          change.ProjectileProperty, change.ChangeValue = control.property, factor / mountedFactor
+        end
+        nativeChange(unit, change)
         mounted.projectiles[route] = factor ~= 1 and factor or nil
       end
     end
@@ -422,7 +492,7 @@ local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
     mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0,
-      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1, projectileMap = MapState, projectiles = {},
+      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1, dashSpeed = 1, projectileMap = MapState, projectiles = {},
       ammoMap = MapState, gunMaxAmmo = nil }
     runtime.mounted = mounted
   end
@@ -474,7 +544,8 @@ local function mount(unit, rebuilt)
   local canDash = playable(unit) and unit.Weapons and unit.Weapons.RushWeapon
   local readyForCombat = playable(unit)
   setCombatProperties(unit, mounted, readyForCombat and metricValue("dodgeBonus") or 0,
-    readyForCombat and metricValue("criticalBonus") or 0, canDash and metricValue("dashIntervalMultiplier") or 1)
+    readyForCombat and metricValue("criticalBonus") or 0, canDash and metricValue("dashIntervalMultiplier") or 1,
+    canDash and metricValue("dashSpeedMultiplier") or 1)
   mountProjectileTuning(unit, mounted, desired)
   if finite(runtime.moneyLock) and finite(CurrentRun.Money) then
     CurrentRun.Money = runtime.moneyLock
@@ -489,7 +560,7 @@ end
 suspendProperties = function(unit)
   local mounted = runtime.mounted
   if not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then return end
-  setCombatProperties(unit, mounted, 0, 0, 1)
+  setCombatProperties(unit, mounted, 0, 0, 1, 1)
   mountProjectileTuning(unit, mounted)
   mountInfiniteAmmo(unit, mounted, false)
   if mounted.move ~= 1 then
@@ -691,10 +762,23 @@ local function installHooks()
   -- and native additions of time on region changes do not.
   hook("IsBiomeTimerPaused", function(original)
     return function(...)
-      if runtime.features.freezeTightDeadline and activeRunRoom() and CurrentRun.ActiveBiomeTimer then
-        return true
-      end
+      if deadlineHeld() then return true end
       return original(...)
+    end
+  end)
+  -- DoSpearCharge times the two later Spin Attack stages in Lua, not through
+  -- the weapon's ChargeTime. Scale them with the first one.
+  hook("NotifyOnWeaponCharge", function(original)
+    return function(args, ...)
+      local unit, factor = hero(), metricValue("chargeSpeedMultiplier")
+      if factor ~= 1 and unit and type(args) == "table" and args.WeaponName == "SpearWeaponSpin"
+          and args.Id == unit.ObjectId and finite(args.Timeout) then
+        local scaled = {}
+        for key, value in pairs(args) do scaled[key] = value end
+        scaled.Timeout = args.Timeout / factor
+        return original(scaled, ...)
+      end
+      return original(args, ...)
     end
   end)
   hook("Save", function(original)
@@ -767,7 +851,7 @@ local function installHooks()
         runtime.movementOwners[unit] = nil
         local mounted = runtime.mounted
         if mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId then
-          setCombatProperties(unit, mounted, 0, 0, 1)
+          setCombatProperties(unit, mounted, 0, 0, 1, 1)
           mountProjectileTuning(unit, mounted)
           mountInfiniteAmmo(unit, mounted, false)
         end
@@ -1350,7 +1434,7 @@ function runtime.status()
     elseif name == "enemyProjectileSpeedMultiplier" or name == "enemyHealthMultiplier" then
       owned = owned and runtime.hooks.SetupEnemyObject ~= nil and runtime.hooks.SetupEnemyObject == SetupEnemyObject
     elseif name == "freezeTightDeadline" then
-      owned = owned and CurrentRun.ActiveBiomeTimer == true and runtime.hooks.IsBiomeTimerPaused ~= nil
+      owned = owned and (tightDeadline() or 0) > 0 and runtime.hooks.IsBiomeTimerPaused ~= nil
         and runtime.hooks.IsBiomeTimerPaused == IsBiomeTimerPaused
     end
     activeFeatures[name] = requested and owned
@@ -1397,11 +1481,13 @@ function runtime.status()
   local movement = ready and runtime.movementOwners[unit]
   local scriptedMovement = movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition)
   for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash",
-    dodgeBonus = "dodge", criticalBonus = "crit", dashIntervalMultiplier = "dashInterval" }) do
+    dodgeBonus = "dodge", criticalBonus = "crit", dashIntervalMultiplier = "dashInterval",
+    dashSpeedMultiplier = "dashSpeed" }) do
     local applied = sameMounted and mounted.combatMap == MapState
       and mounted[property] == metricValue(feature)
     if feature == "moveSpeedMultiplier" and scriptedMovement then applied = false end
-    if feature == "dashIntervalMultiplier" and not (alive and unit.Weapons and unit.Weapons.RushWeapon) then applied = false end
+    if (property == "dashInterval" or property == "dashSpeed")
+        and not (alive and unit.Weapons and unit.Weapons.RushWeapon) then applied = false end
     metricStatus(feature, applied)
   end
   for feature, control in pairs(projectileTuning) do
@@ -1488,6 +1574,7 @@ function runtime.status()
     invincible = invincible,
     health = heroNumber(ready and unit.Health), maxHealth = heroNumber(ready and unit.MaxHealth),
     money = heroNumber(ready and CurrentRun.Money), rerolls = heroNumber(ready and CurrentRun.NumRerolls),
+    biomeTime = alive and tightDeadline() or nil,
     godGauge = heroNumber(ready and unit.SuperMeter), maxGodGauge = heroNumber(ready and unit.SuperMeterLimit),
     healthLocked = healthLockValid(runtime.healthLock), healthLock = runtime.healthLock,
     moneyLocked = runtime.moneyLock ~= nil, moneyLock = runtime.moneyLock,
@@ -1754,6 +1841,10 @@ function runtime.set_value(field, value)
     CurrentRun.NumRerolls = value
     if runtime.rerollsLock ~= nil then runtime.rerollsLock = value end
     UpdateRerollUI(value)
+  elseif field == "biomeTime" then
+    assert(tightDeadline() and value <= 999999
+      and (value > 0 or not runtime.features.freezeTightDeadline), "hades.error.invalidValue")
+    CurrentRun.BiomeTime = value
   else error("hades.error.invalidValue") end
   return runtime.status()
 end

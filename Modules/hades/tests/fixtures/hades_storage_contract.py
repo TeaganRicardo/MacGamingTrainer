@@ -92,7 +92,8 @@ def profiles(home, host, worker, manifest):
         assert result["features"]["criticalBonus"] == (8 if version >= 9 else 0)
         assert result["features"]["enemyProjectileSpeedMultiplier"] == (0.75 if version >= 9 else 1)
         assert result["features"]["enemyHealthMultiplier"] == (1.25 if version >= 9 else 1)
-        for feature in ("attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"):
+        for feature in ("attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+                        "chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"):
             assert result["features"][feature] == 1
 
     loaded, saved, off, *refused = exchange(
@@ -113,7 +114,7 @@ def profiles(home, host, worker, manifest):
     copied, = exchange(home, host, worker, manifest, request("load", "load_profile", name="副本"))
     assert copied["result"]["shortcuts"] == {"infiniteMoney": chord}
     current = json.loads(prefs.read_bytes())
-    assert current["schemaVersion"] == 11
+    assert current["schemaVersion"] == 12
     assert current["features"]["dashBonusLocked"] and current["features"]["damageMultiplierLocked"]
     assert not current["features"]["incomingDamageMultiplierLocked"]
     assert current["features"]["infiniteMoney"] is True and "moneyNoDecrease" not in current["features"]

@@ -16,7 +16,8 @@ TOGGLES = (
 MULTIPLIERS = (
     "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
     "dashIntervalMultiplier", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier", "attackHitboxMultiplier",
-    "specialHitboxMultiplier", "castDurationMultiplier",
+    "specialHitboxMultiplier", "castDurationMultiplier", "chargeSpeedMultiplier", "castHitboxMultiplier",
+    "dashSpeedMultiplier",
 )
 METRIC_GATES = tuple(name + "Locked" for name in (*MULTIPLIERS, "dashBonus", "dodgeBonus", "criticalBonus"))
 

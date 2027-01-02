@@ -2,8 +2,11 @@ module	surface	id	meaning	unit	basis	minPercent	maxPercent	stepPercent
 hades	workbench	attackHitboxMultiplier	relativeScale	factor	attackHitbox	10	10000	-
 hades	workbench	attackSpeedMultiplier	relativeScale	factor	inverseAttackPeriod	10	10000	-
 hades	workbench	castDurationMultiplier	relativeScale	factor	castEffectDuration	10	10000	-
+hades	workbench	castHitboxMultiplier	relativeScale	factor	castDamageRadius	10	10000	-
+hades	workbench	chargeSpeedMultiplier	relativeScale	factor	inverseChargeTime	10	10000	-
 hades	workbench	damageMultiplier	relativeScale	factor	outgoingDamage	10	10000	-
 hades	workbench	dashIntervalMultiplier	relativeScale	factor	dashRecoveryInterval	10	10000	-
+hades	workbench	dashSpeedMultiplier	relativeScale	factor	inverseDashTime	10	10000	-
 hades	workbench	enemyHealthMultiplier	relativeScale	factor	enemyHealth	10	10000	-
 hades	workbench	enemyProjectileSpeedMultiplier	relativeScale	factor	enemyProjectileSpeed	10	10000	-
 hades	workbench	gameSpeed	relativeScale	factor	normal game time	0	1000	-

@@ -39,14 +39,15 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.require(workbench.sections.map(\.id) == ["values", "common", "boons", "resources", "rooms", "management"],
                         "Hades section order changed")
         journey.require(order("values") == [
-            "health", "money", "rerolls", "godGauge", "damageMultiplier", "criticalBonus", "attackSpeedMultiplier",
-            "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier", "moveSpeedMultiplier",
-            "dashBonus", "dashIntervalMultiplier", "dodgeBonus", "enemyProjectileSpeedMultiplier",
-            "incomingDamageMultiplier", "enemyHealthMultiplier"
+            "health", "money", "godGauge", "rerolls", "damageMultiplier", "criticalBonus", "attackSpeedMultiplier",
+            "chargeSpeedMultiplier", "attackHitboxMultiplier", "specialHitboxMultiplier", "castHitboxMultiplier",
+            "castDurationMultiplier", "moveSpeedMultiplier", "dashSpeedMultiplier", "dashBonus",
+            "dashIntervalMultiplier", "dodgeBonus", "enemyProjectileSpeedMultiplier", "incomingDamageMultiplier",
+            "enemyHealthMultiplier", "biomeTime"
         ], "Hades numeric cards or their order changed")
         journey.require(order("common") == [
             "invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
-            "fullGodGauge", "infiniteAmmo", "autoFishing", "freezeTightDeadline", "gameSpeed"
+            "fullGodGauge", "infiniteAmmo", "autoFishing", "gameSpeed"
         ], "Hades Common Controls order changed")
         journey.require(order("boons") == ["boonRarityEnabled", "openSellTraits", "exactAcquisition", "currentEffects"],
                         "Hades boon task order changed")

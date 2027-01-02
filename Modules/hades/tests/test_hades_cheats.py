@@ -19,7 +19,7 @@ def definition(identifier, kind, command, value=None, shortcut=False):
 
 published = [definition(name, "toggle", "set_feature", "value", True) for name in (
     "invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteAmmo",
-    "forceEnableRerolls", "autoFishing", "freezeTightDeadline", "boonRarityEnabled", "moneyMultiplierEnabled",
+    "forceEnableRerolls", "autoFishing", "boonRarityEnabled", "moneyMultiplierEnabled",
     "resourceMultiplierEnabled",
 )]
 published += [definition(name, "toggle", "set_boon_rarity", name) for name in ("forceLegendary", "forceDuo")]
@@ -27,10 +27,11 @@ published += [definition(name, "value", "set_feature", "value") for name in (
     "gameSpeed", "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
     "dashBonus", "dodgeBonus", "dashIntervalMultiplier", "criticalBonus", "enemyProjectileSpeedMultiplier",
     "enemyHealthMultiplier", "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+    "chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier",
     "moneyMultiplier", "resourceMultiplier",
 )]
-published += [definition(name, "value", "set_value", "value") for name in ("health", "maxHealth", "money", "rerolls", "godGauge")]
-published += [definition(gate[:-2], "lock", "set_feature", "value") for gate in METRIC_GATES]
+published += [definition(name, "value", "set_value", "value") for name in ("health", "maxHealth", "money", "rerolls", "godGauge", "biomeTime")]
+published += [definition(gate[:-2], "lock", "set_feature", "value") for gate in (*METRIC_GATES, "biomeTimeLocked")]
 published += [definition(name, "lock", command, "locked") for name, command in (
     ("healthLock", "lock_vital"), ("moneyLock", "lock_resource"), ("rerollsLock", "lock_rerolls"),
 )]
@@ -80,7 +81,9 @@ for section in workbench["sections"]:
                 register(lock["id"], "lock", lock["action"])
                 if lock["action"]["command"] == "set_feature":
                     assert lock["id"] == metric["id"] + "Lock"
-                    assert lock["action"]["params"] == {"feature": metric["id"] + "Locked"}
+                    # Saved settings keep the key the countdown lock had as a switch.
+                    gate = "freezeTightDeadline" if metric["id"] == "biomeTime" else metric["id"] + "Locked"
+                    assert lock["action"]["params"] == {"feature": gate}
 register("disableAll", "one_shot", workbench["session"]["disableAll"], True)
 
 # All pinned legacy definitions still route to their original commands. The
@@ -104,6 +107,7 @@ assert {row["action"]["command"] for row in actual.values()} <= commands
 speed = next(row for section in workbench["sections"] for group in section["groups"]
              for row in group.get("rows", []) if row["id"] == "gameSpeed")
 assert speed["help"] == "hades.gameSpeed.hint"
+assert "freezeTightDeadline" in layout["retired"] and "freezeTightDeadline" not in actual
 assert layout["aliases"] == {old: new for new, old in ALIASES.items()}
 print("hades_cheats_ok")
 print("test_hades_cheats_ok")

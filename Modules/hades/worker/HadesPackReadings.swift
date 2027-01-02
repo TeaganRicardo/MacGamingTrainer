@@ -416,7 +416,7 @@ enum HadesPackReadings {
             return target.merging(["metricOwner": metricOwner]) { _, value in value }
         }
         let unavailable: Fields = ["key": connected ? "hades.error.heroNotReady" : "hades.error.notConnected"]
-        for id in ["health", "maxHealth", "money", "rerolls", "godGauge"] {
+        for id in ["health", "maxHealth", "money", "rerolls", "godGauge", "biomeTime"] {
             guard ownsHero else {
                 result[id] = ["issue": unavailable]
                 continue
@@ -438,8 +438,19 @@ enum HadesPackReadings {
             }
             if id == "godGauge", HadesPreferences.receiptBool(receipt["metricGaugeReady"]) == false {
                 state["issue"] = ["key": "hades.error.runtimeNotReady"]
+            } else if id == "biomeTime", state["value"] == nil {
+                state["issue"] = ["key": "hades.biomeTime.inactive"]
             }
             result[id] = state
+        }
+        // Only a running countdown can be frozen. A saved freeze can always be released.
+        if result["biomeTimeLock"]?["value"] as? Bool == false {
+            let deadline = result["biomeTime"] ?? [:]
+            if let issue = deadline["issue"] {
+                result["biomeTimeLock"]?["issue"] = issue
+            } else if (BackendFiles.number(deadline["value"]) ?? 0) <= 0 {
+                result["biomeTimeLock"]?["issue"] = ["key": "hades.biomeTime.expired"]
+            }
         }
 
         for (id, conflict) in [("healthLock", nil), ("moneyLock", "infiniteMoney"), ("rerollsLock", "infiniteRerolls")] as [(String, String?)] {
@@ -644,7 +655,7 @@ enum HadesPackReadings {
                 controls[id] = ["preEntry": wire]
             }
         case .eligibleOwner:
-            for id in ["health", "maxHealth", "money", "rerolls", "godGauge", "healthLock", "moneyLock", "rerollsLock"] {
+            for id in ["health", "maxHealth", "money", "rerolls", "godGauge", "biomeTime", "healthLock", "moneyLock", "rerollsLock"] {
                 guard let row = controls[id], row["issue"] == nil, row["binding"] != nil else { continue }
                 controls[id]?["preEntry"] = wire
             }

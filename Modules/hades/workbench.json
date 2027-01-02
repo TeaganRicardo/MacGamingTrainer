@@ -150,6 +150,26 @@
               "tint": "currency"
             },
             {
+              "id": "godGauge",
+              "title": "hades.godGauge",
+              "icon": "gauge",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000000000
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "godGauge"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "fullGodGauge",
+              "tint": "charge"
+            },
+            {
               "id": "rerolls",
               "title": "hades.rerolls",
               "icon": "dice",
@@ -174,26 +194,6 @@
                 }
               },
               "tint": "chance"
-            },
-            {
-              "id": "godGauge",
-              "title": "hades.godGauge",
-              "icon": "gauge",
-              "edit": {
-                "count": {
-                  "minimum": 0,
-                  "maximum": 1000000000
-                },
-                "action": {
-                  "command": "set_value",
-                  "params": {
-                    "field": "godGauge"
-                  },
-                  "valueParam": "value"
-                }
-              },
-              "feature": "fullGodGauge",
-              "tint": "charge"
             }
           ]
         },
@@ -302,6 +302,41 @@
               "tint": "tempo"
             },
             {
+              "id": "chargeSpeedMultiplier",
+              "title": "hades.chargeSpeedMultiplier",
+              "icon": "bolt",
+              "help": "hades.chargeSpeedMultiplier.help",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "chargeSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "chargeSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "chargeSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "tempo"
+            },
+            {
               "id": "attackHitboxMultiplier",
               "title": "hades.attackHitboxMultiplier",
               "icon": "sector",
@@ -372,6 +407,41 @@
               "tint": "reach"
             },
             {
+              "id": "castHitboxMultiplier",
+              "title": "hades.castHitboxMultiplier",
+              "icon": "wideField",
+              "help": "hades.castHitboxMultiplier.help",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "castHitboxMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "castHitboxMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "castHitboxMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "area"
+            },
+            {
               "id": "castDurationMultiplier",
               "title": "hades.castDurationMultiplier",
               "icon": "hourglass",
@@ -434,6 +504,41 @@
                   "command": "set_feature",
                   "params": {
                     "feature": "moveSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "mobility"
+            },
+            {
+              "id": "dashSpeedMultiplier",
+              "title": "hades.dashSpeedMultiplier",
+              "icon": "dash",
+              "help": "hades.dashSpeedMultiplier.help",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "dashSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashSpeedMultiplierLocked"
                   },
                   "valueParam": "value"
                 }
@@ -638,6 +743,38 @@
                 }
               },
               "tint": "resistance"
+            },
+            {
+              "id": "biomeTime",
+              "title": "hades.biomeTime",
+              "icon": "timer",
+              "help": "hades.biomeTime.help",
+              "style": "clock",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999,
+                  "whole": true
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "biomeTime"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "biomeTimeLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "freezeTightDeadline"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "duration"
             }
           ],
           "collapsed": true
@@ -768,21 +905,6 @@
                 "command": "set_feature",
                 "params": {
                   "feature": "autoFishing"
-                },
-                "valueParam": "value"
-              }
-            },
-            {
-              "kind": "toggle",
-              "id": "freezeTightDeadline",
-              "title": "hades.freezeTightDeadline",
-              "icon": "timerOff",
-              "help": "hades.freezeTightDeadlineHelp",
-              "shortcut": true,
-              "action": {
-                "command": "set_feature",
-                "params": {
-                  "feature": "freezeTightDeadline"
                 },
                 "valueParam": "value"
               }
@@ -1572,7 +1694,8 @@
     "retired": [
       "heal",
       "acquireChaosPair",
-      "acquireExactBoon"
+      "acquireExactBoon",
+      "freezeTightDeadline"
     ]
   }
 }
