@@ -501,12 +501,14 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     let warning = localization.localized("host.hotkeys.profileLayoutInvalid")
     var calls: [String] = []
     var exportReply: ((String?, Bool) -> Void)?
+    /// What is stored, which the shown list can lag behind. Nothing when it cannot be read.
+    var stored: [TrainerProfileEntry]? = []
     func sheet(_ entries: [TrainerProfileEntry] = [], dismiss: @escaping () -> Void = {}) -> some View {
         TrainerProfileManagerView(
             labels: TrainerProfileManagerLabels(localization: localization, explanation: "Instructions"),
             entries: entries, busy: false, enabled: true, warning: warning,
             actions: TrainerProfileManagerActions(
-                refresh: {}, save: { name, done in calls.append("save " + name); done(true) },
+                refresh: {}, read: { done in DispatchQueue.main.async { done(stored) } }, save: { name, done in calls.append("save " + name); done(true) },
                 load: { calls.append("load " + $0) }, delete: { calls.append("delete " + $0) },
                 manageNewer: { action, id, _, done in
                     calls.append(action.rawValue + " " + id)
@@ -532,6 +534,7 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
         return control
     }
     func show(_ entry: TrainerProfileEntry, additional: [TrainerProfileEntry] = []) {
+        stored = [entry] + additional
         host.rootView = sheet([entry] + additional)
         waitWindow(host, message: "profile row \(entry.name)") {
             nativeAccessibilityControls(host).contains {
@@ -629,6 +632,28 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     _ = button("host.cancel", in: question(.init(id: composed, name: composed, updatedAt: "5"))).press()
     waitUntil(message: "cancel deleting a profile") { window.attachedSheet == nil }
     check(calls.count == 2, "a profile was replaced or deleted without the player's answer")
+
+    // The shown list does not prove that a name is free, and an answer is only about the profile it was given for.
+    let listed = [TrainerProfileEntry(id: composed, name: composed, updatedAt: "5"), .init(id: decomposed, name: decomposed, updatedAt: "6")]
+    let unseen = TrainerProfileEntry(id: "unseen", name: "Unseen", updatedAt: "7")
+    editName("Unseen")
+    stored = nil
+    _ = button("host.profile.save").press()
+    drainMainQueue()
+    check(calls.count == 2 && window.attachedSheet == nil, "a profile was saved although the stored ones could not be read")
+    stored = listed + [unseen]
+    var asked = question(unseen, pressing: "host.profile.save")
+    stored = listed + [.init(id: "unseen", name: "Unseen", updatedAt: "8")]
+    _ = button("host.profile.replace", in: asked).press()
+    waitUntil(message: "ask again about a profile that changed") { window.attachedSheet.map { $0 !== asked } ?? false }
+    asked = window.attachedSheet!
+    check(calls.count == 2, "an answer replaced a profile that had changed since")
+    host.rootView = sheet(listed + [.init(id: "unseen", name: "Unseen", updatedAt: "9")])
+    waitUntil(message: "retire the question about a changed profile") { window.attachedSheet == nil }
+    check(calls.count == 2, "a retired question replaced a profile")
+    stored = listed
+    host.rootView = sheet(listed)
+    editName(decomposed)
     _ = button("host.profile.replace", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
     waitWindow(host, message: "exact saved profile selection") {
         hasAXText(decomposed + " · 6", in: host)

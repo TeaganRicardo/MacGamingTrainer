@@ -112,8 +112,12 @@ struct TrainerProfileSelection {
     }
 
     /// The profile that the typed name would overwrite. The Worker itself refuses to replace a newer one.
+    static func replacedEntry(named name: String, in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
+        entries.first { !$0.isNewer && $0.name.utf8.elementsEqual(name.utf8) }
+    }
+
     func replacedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
-        entries.first { !$0.isNewer && $0.name.utf8.elementsEqual(trimmedName.utf8) }
+        Self.replacedEntry(named: trimmedName, in: entries)
     }
 
     func selectedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {

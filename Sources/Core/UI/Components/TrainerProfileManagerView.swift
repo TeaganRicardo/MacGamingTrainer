@@ -55,7 +55,10 @@ package struct TrainerProfileManagerLabels {
 
 package struct TrainerProfileManagerActions {
     package typealias ManageNewerProfile = (TrainerNewerProfileAction, String, String?, @escaping (String?, Bool) -> Void) -> Void
+    /// The profiles as they are stored now, or nothing when they could not be read.
+    package typealias ReadProfiles = (@escaping ([TrainerProfileEntry]?) -> Void) -> Void
     let refresh: () -> Void
+    let read: ReadProfiles
     let save: (String, @escaping (Bool) -> Void) -> Void
     let load: (String) -> Void
     let delete: (String) -> Void
@@ -64,6 +67,7 @@ package struct TrainerProfileManagerActions {
 
     package init(
         refresh: @escaping () -> Void,
+        read: @escaping ReadProfiles,
         save: @escaping (String, @escaping (Bool) -> Void) -> Void,
         load: @escaping (String) -> Void,
         delete: @escaping (String) -> Void,
@@ -71,6 +75,7 @@ package struct TrainerProfileManagerActions {
         dismiss: @escaping () -> Void
     ) {
         self.refresh = refresh
+        self.read = read
         self.save = save
         self.load = load
         self.delete = delete
@@ -155,8 +160,7 @@ package struct TrainerProfileManagerView: View {
                     enabled: can(.saveProfile) && !selection.trimmedName.isEmpty,
                     widthRole: .sheet) {
                     guard lifetime.accepts(presentationID), can(.saveProfile) else { return }
-                    if let replaced = selection.replacedEntry(in: entries) { question = Question(entry: replaced, draft: draft) }
-                    else { save(draft) }
+                    save(draft)
                 }
                 .id(draft)
                 .help(issues[.saveProfile] ?? labels.explanation)
@@ -255,6 +259,10 @@ package struct TrainerProfileManagerView: View {
             if question?.draft == nil { question = nil }
             exportError = false
         }
+        // A question to replace a profile is about the one that was shown.
+        .onChange(of: selection.replacedEntry(in: entries)) { _, current in
+            if let question, question.draft != nil, question.entry != current { self.question = nil }
+        }
         .onChange(of: canDelete) { if !canDelete, question?.draft == nil { question = nil } }
         .onChange(of: can(.saveProfile)) { if !can(.saveProfile), question?.draft != nil { question = nil } }
         // SwiftUI can dismiss the dialog before invoking a button. Each
@@ -267,8 +275,8 @@ package struct TrainerProfileManagerView: View {
                 guard lifetime.accepts(presentationID), question?.id == asked.id else { return }
                 question = nil
                 if let draft = asked.draft {
-                    guard can(.saveProfile), selection.replacedEntry(in: entries) == asked.entry else { return }
-                    save(draft)
+                    guard can(.saveProfile) else { return }
+                    save(draft, replacing: asked.entry)
                 } else {
                     guard canDelete, selectedEntry == asked.entry else { return }
                     if asked.entry.isNewer { actions.manageNewer?(.delete, asked.entry.id, nil) { _, _ in } }
@@ -286,9 +294,20 @@ package struct TrainerProfileManagerView: View {
         .onDisappear { invalidate() }
     }
 
-    private func save(_ draft: UUID) {
+    /// The shown list can be old. Only one read now says whether the name is taken, so a profile is
+    /// replaced only when it is still the one that the player agreed to replace.
+    private func save(_ draft: UUID, replacing approved: TrainerProfileEntry? = nil) {
         guard let request = selection.beginSave(for: draft) else { return }
-        actions.save(request.name) { selection.completeSave(request, succeeded: $0) }
+        actions.read { current in
+            guard selection.pendingSave == request else { return }
+            guard let current else { return selection.completeSave(request, succeeded: false) }
+            if let replaced = TrainerProfileSelection.replacedEntry(named: request.name, in: current), replaced != approved {
+                selection.completeSave(request, succeeded: false)
+                if selection.draftID == draft { question = Question(entry: replaced, draft: draft) }
+            } else {
+                actions.save(request.name) { selection.completeSave(request, succeeded: $0) }
+            }
+        }
     }
 
     private func profileTitle(_ entry: TrainerProfileEntry) -> String {

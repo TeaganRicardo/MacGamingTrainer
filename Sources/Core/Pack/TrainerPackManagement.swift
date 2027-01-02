@@ -129,7 +129,15 @@ extension TrainerPackModel {
         listProfiles()
     }
 
-    func listProfiles() { manage(.listProfiles, operation: "host.profile.title", announceSuccess: false) }
+    func listProfiles() { readProfiles { _ in } }
+
+    /// Nothing when this read failed: the list from before does not say what is stored now.
+    private func readProfiles(_ completion: @escaping ([TrainerProfileEntry]?) -> Void) {
+        var current: [TrainerProfileEntry]?
+        manage(.listProfiles, operation: "host.profile.title", announceSuccess: false, reply: { reply in
+            if reply.success { current = reply.decodeManagementResult(ProfileReply.self)?.profiles }
+        }, completion: { completion($0 ? current : nil) })
+    }
 
     /// The Worker saves its own settings; the shortcuts are Core's.
     func saveProfile(_ name: String, completion: @escaping (Bool) -> Void) {
@@ -161,7 +169,7 @@ extension TrainerPackModel {
     }
 
     var profileActions: TrainerProfileManagerActions {
-        TrainerProfileManagerActions(refresh: listProfiles, save: saveProfile, load: loadProfile, delete: deleteProfile,
+        TrainerProfileManagerActions(refresh: listProfiles, read: readProfiles, save: saveProfile, load: loadProfile, delete: deleteProfile,
                                      manageNewer: manageNewerProfile, dismiss: { self.management.profilesPresented = false })
     }
 
