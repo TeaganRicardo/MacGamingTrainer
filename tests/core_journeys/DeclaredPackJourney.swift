@@ -193,6 +193,8 @@ private final class MetricGateValues: ObservableObject {
     @Published var language = TrainerPresentationLanguage.en
     @Published var long = false
     @Published var multiplier = "375"
+    @Published var currentDraft: String?
+    @Published var maximumDraft: String?
     @Published var vitalLocked = false
     @Published var maximumEditable = false
     @Published var multiplierLocked = true
@@ -238,9 +240,12 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             TrainerMetricGrid() {
                 TrainerVitalMetricCard(
                     title: titles[0], icon: .heart, tint: .red,
-                    current: .constant(values.digits), maximum: .constant(values.digits),
-                    focus: $focused, currentField: "vital.cur", maximumField: "vital.max",
-                    editable: true, maximumEditable: values.maximumEditable,
+                    current: Binding(get: { values.currentDraft ?? values.digits }, set: { values.currentDraft = $0 }),
+                    maximum: Binding(get: { values.maximumDraft ?? values.digits }, set: { values.maximumDraft = $0 }),
+                    focus: $focused, currentField: "vital.cur",
+                    onCurrentCommit: { values.commits += 1; return $0.text },
+                    onMaximumCommit: { values.commits += 1; return $0.text },
+                    maximumField: "vital.max", editable: true, maximumEditable: values.maximumEditable,
                     accessory: .lock(locked: values.vitalLocked, enabled: true,
                                      accessibilityIdentifier: lockIDs[0], action: { values.vitalLocked.toggle() })
                 )
@@ -346,6 +351,13 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                       height: CGFloat(height) * rect.height / CGFloat(bitmap.pixelsHigh))
     }
 
+    func vitalName(_ title: String, maximum: Bool = false) -> String {
+        switch values.language {
+        case .en: title + (maximum ? ", Maximum Value" : ", Current Value")
+        case .zhCN: title + (maximum ? "，上限" : "，当前值")
+        }
+    }
+
     struct Sample {
         let cards: [NSRect]
         let text: [NSRect]
@@ -401,10 +413,12 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             fail("Read-only field or full card width was lost")
         }
         let controls = nativeAccessibilityControls(page)
-        for field in sample.fields {
+        for (index, field) in sample.fields.enumerated() {
             let id = field.accessibilityIdentifier()
-            guard controls.filter({ $0.role == "AXTextField" && $0.identifier == id }).count == 1 else {
-                fail("Expected one native editor for \(id)")
+            let expected = index == 0 ? vitalName(values.titles[0]) : values.titles[index]
+            let matches = controls.filter { $0.role == "AXTextField" && $0.identifier == id }
+            guard matches.count == 1, matches[0].label == expected else {
+                fail("Expected named native editor \(expected) for \(id); got \(matches.map { $0.label ?? "nil" })")
             }
         }
         guard !controls.contains(where: { $0.role == "AXCheckBox" || $0.role == "AXSwitch" }) else {
@@ -475,16 +489,51 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
     }
     values.maximumEditable = true
     values.long = false
+    func hasVitalNames() -> Bool {
+        let title = values.titles[0]
+        let controls = nativeAccessibilityControls(page)
+        return [false, true].allSatisfy { maximum in
+            let suffix = maximum ? ".maximum" : ".current"
+            return controls.contains {
+                $0.role == "AXTextField" && $0.identifier == title + suffix && $0.enabled
+                    && $0.label == vitalName(title, maximum: maximum)
+            }
+        }
+    }
     for language in TrainerPresentationLanguage.allCases {
         localization.language = language
         values.language = language
-        let title = values.titles[0]
-        wait("current and maximum are independently editable in \(language)") {
-            let controls = nativeAccessibilityControls(page)
-            return [".current", ".maximum"].allSatisfy { suffix in
-                controls.contains { $0.role == "AXTextField" && $0.identifier == title + suffix && $0.enabled }
-            }
+        wait("current and maximum have distinct accessible names in \(language)") { hasVitalNames() }
+    }
+    // Renaming only the AX label, including a live language change, must
+    // leave each native field, its editor, the draft and caret in place.
+    for maximum in [false, true] {
+        let from: TrainerPresentationLanguage = maximum ? .zhCN : .en
+        let to: TrainerPresentationLanguage = maximum ? .en : .zhCN
+        let suffix = maximum ? ".maximum" : ".current"
+        localization.language = from
+        values.language = from
+        wait("vital labels before editing \(suffix)") { hasVitalNames() }
+        guard let mounted = field(values.titles[0] + suffix), window.makeFirstResponder(mounted),
+              let editor = mounted.currentEditor() as? NSTextView else { fail("Cannot focus named vital field") }
+        editor.insertText("007", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        func draft() -> String? { maximum ? values.maximumDraft : values.currentDraft }
+        wait("vital accessibility draft \(suffix)") { draft() == "007" }
+        let caret = NSRange(location: 2, length: 0)
+        editor.setSelectedRange(caret)
+        localization.language = to
+        values.language = to
+        wait("vital labels after language change \(suffix)") { hasVitalNames() }
+        guard field(values.titles[0] + suffix) === mounted, mounted.currentEditor() === editor,
+              window.firstResponder === editor, editor.string == "007", editor.selectedRange() == caret,
+              draft() == "007", values.commits == 0 else { fail("Naming a vital field replaced or submitted its draft") }
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("cancel the named vital draft \(suffix)") {
+            mounted.currentEditor() == nil && mounted.stringValue == values.digits && draft() == values.digits
         }
+        guard values.commits == 0 else { fail("Naming a vital field submitted its draft on Escape") }
+        values.currentDraft = nil
+        values.maximumDraft = nil
     }
     values.long = true
     wait("a long value and a long maximum share one card") {
