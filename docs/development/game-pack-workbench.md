@@ -240,7 +240,7 @@ An edit sends item params, constants, both bindings and value; parameter names m
 
 ### Shortcut outcomes
 
-Live toggle feedback is positive only if value and observed active match the request in the same accepted receipt, not merely a positive `shortcutFeedback` (`completed`,`enabled`,`disabled`,`deferred`,`unconfirmed`). Default confirmed live feedback is `completed`. Detached toggle is deferred except explicitly acknowledged saved OFF (`disabled`); connected ownerless saved intent remains deferred, not proof of live OFF. One-shot/Disable All supply their own effect evidence. Held speed key advances only on confirmed requested coefficient or configured readback.
+Live toggle feedback is positive only if value and observed active match the request in the same accepted receipt, not merely a positive `shortcutFeedback` (`completed`,`enabled`,`disabled`,`deferred`,`unconfirmed`). Core gives a confirmed live toggle `enabled` or `disabled` from the value it requested; a pack reports a live Disable All as `disabled` (Core also recognizes an older Pack’s explicit `completed` tag on an accepted live receipt). Detached toggle is deferred except explicitly acknowledged saved OFF (`disabled`); connected ownerless saved intent remains deferred, not proof of live OFF. One-shot/Disable All supply their own effect evidence. Held speed key advances only on confirmed requested coefficient or configured readback.
 
 ## Connect and stay current
 

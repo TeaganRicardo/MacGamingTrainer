@@ -345,7 +345,7 @@ final class TrainerPackModel: TrainerHostModel {
     @ObservationIgnored let inlineShortcutCapture = TrainerShortcutCaptureController()
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored private(set) lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] in
-        self?.shortcutRegistrationFailure = $0
+        if self?.shortcutRegistrationFailure != $0 { self?.shortcutRegistrationFailure = $0 }
     }) { [weak self] in self?.performShortcut($0) }
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
@@ -466,14 +466,20 @@ final class TrainerPackModel: TrainerHostModel {
         guard workbench.session.observedReadiness else { return true }
         return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
     }
+    var hasPendingPagePresentation: Bool {
+        shortcutSettingsPresented || management.profilesPresented || management.diagnosticsPresented
+            || management.confirming != nil || actionQuestion != nil
+    }
+
     var hostCurrentIssues: [TrainerCurrentIssue] {
-        if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] }
+        let keys = shortcutRegistrationFailure.map { [TrainerCurrentIssue(id: "host.shortcuts", text: $0.currentIssue)] } ?? []
+        if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] + keys }
         return (reportedIssues ?? []).compactMap {
             // Core already owns this admission blocker.
             if admission.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
             if hasUnresolvedOutcome && $0.text.key == "host.status.outcomeUnresolved" { return nil }
             return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
-        }
+        } + keys
     }
 
     private var reportedConnectRefusal: WorkbenchState.Text? {
@@ -739,7 +745,7 @@ final class TrainerPackModel: TrainerHostModel {
         localDisableAllAttempts = local == nil ? 0 : 1
         localDisableAllAttemptedWorker = local == nil ? nil : services.session.lifecycleID
         send(action, operation: "host.disableAll", announceSuccess: local == nil,
-             reply: reply, failed: failed, completion: { [weak self] success in
+             receiptExpectation: .disableAll, reply: reply, failed: failed, completion: { [weak self] success in
                  guard let self else { completion?(success); return }
                  if success { self.pendingLocalDisableAll = false }
                  else if !self.finishPendingLocalDisableAll(), !self.status.busy {
@@ -1042,7 +1048,7 @@ final class TrainerPackModel: TrainerHostModel {
             // success (a compatible older Pack may report another action).
             if outcome != .unconfirmed || notice.tone == .warning { return }
             switch expectation {
-            case .action, .observation: return
+            case .action, .observation, .disableAll: return
             case .value, .resource, .toggle, .speed, .profile: break
             }
         }
@@ -1052,7 +1058,7 @@ final class TrainerPackModel: TrainerHostModel {
             switch expectation {
             case .speed: guard outcome == .deferred || outcome == .unconfirmed else { return }
             case .value, .resource, .toggle: guard outcome == .unconfirmed else { return }
-            case .action, .observation, .profile: return
+            case .action, .observation, .profile, .disableAll: return
             }
         }
         if case .profile = expectation, outcome == .completed || outcome == .deferred {

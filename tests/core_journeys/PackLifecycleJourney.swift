@@ -1325,11 +1325,31 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the draft") { editor.review.count == 1 && editor.canApply && !editor.queryLoading }
     let workspace = editor.workspaceID, preview = editor.review
 
-    let page = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: false)
+    let page = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
+                        styleMask: .titled, backing: .buffered, defer: false)
     page.isReleasedWhenClosed = false
-    page.contentView = NSView()
-    page.orderFront(nil)
-    edit(in: page)
+    page.contentView = NSHostingView(rootView: TrainerGamePages(application: app.application)
+        .trainerTheme(.standard).environmentObject(app.localization))
+    page.orderBack(nil)
+    func speedField(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityIdentifier() == "trainer.speed.gameSpeed.field" { return field }
+        return view.subviews.lazy.compactMap(speedField).first
+    }
+    func editWorkbench() {
+        app.wait("the selected Workbench's native editor") {
+            guard let host = page.contentView else { return false }
+            host.layoutSubtreeIfNeeded()
+            guard let viewport = first.navigation.viewport?.workbenchViewport, viewport.window === page,
+                  !viewport.isHiddenOrHasHiddenAncestor else { return false }
+            return speedField(viewport)?.isEnabled == true
+        }
+        guard let viewport = first.navigation.viewport?.workbenchViewport, let field = speedField(viewport),
+              field.enclosingScrollView === viewport, page.makeFirstResponder(field),
+              (page.firstResponder as? NSTextView)?.isFieldEditor == true else {
+            fail("The selected Workbench field is not being edited")
+        }
+    }
+    editWorkbench()
     app.toggleEnabled()
     app.wait("the connection") { first.model.connected }
     func held(by hold: TrainerGameHold) -> Bool { app.status() == .updating(version: "2.0.0", hold: hold) }
@@ -1362,6 +1382,9 @@ private func changes(_ app: Journey, game: String) throws {
     // Nothing else is published when the player closes a quiet window.
     app.settle()
     window.close()
+    // The earlier manual page switch may have retired its native edit.
+    // Witness the actual selected Workbench rather than a spare window.
+    editWorkbench()
     app.wait("the edited page") { held(by: .editing) }
     app.setGold(14)
     app.wait("the running request") { held(by: .busy) }
@@ -1386,6 +1409,7 @@ private func changes(_ app: Journey, game: String) throws {
     lostEditor.close()
     lostWindow.close()
     page.makeFirstResponder(nil)
+    page.contentView = nil; page.close()
     app.wait("the closed editor still holds the update") { held(by: .saveUnconfirmed) }
     app.settle(0.5)
     let saveWriteTrace = try String(contentsOf: data.appendingPathComponent("fixture-commands"), encoding: .utf8)
@@ -1417,7 +1441,6 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the idle Worker before the write") { !first.backendStatus.busy }
     first.saveManager.backup()
     first.session.restart()
-    page.makeFirstResponder(nil)
     app.wait("the unconfirmed write") { held(by: .saveUnconfirmed) && first.session.isRunning && !first.backendStatus.busy }
     // Outlast the last look for the end of the edit, so that only the player's click lets the update go on.
     app.settle(1.1)

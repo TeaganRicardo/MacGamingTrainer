@@ -54,7 +54,6 @@ private struct TrainerPackPresentations: ViewModifier {
                 model.shortcuts.entries.first { $0.action.rawValue == actionID }.map { localization.string($0.title) } ?? actionID
             }, tone: .warning)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in shortcutCapture.cancel() }
         .onChange(of: sheets.shortcutSettingsPresented) { _, visible in if visible { shortcutCapture.cancel() } }
         .onDisappear { shortcutCapture.cancel() }
         .sheet(isPresented: $sheets.shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }

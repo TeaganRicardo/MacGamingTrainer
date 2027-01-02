@@ -96,7 +96,8 @@ struct WorkbenchState: Codable, Equatable {
             guard let active = control["active"], (try? BackendValue(active)) == .bool(expected) else {
                 return .unconfirmed
             }
-            return declared ?? .completed
+            // The player hears which way the switch went, whatever the tag.
+            return expected ? .enabled : .disabled
         }
     }
 
@@ -104,7 +105,7 @@ struct WorkbenchState: Codable, Equatable {
     /// The requested effect travels with its own receipt. A report's settings
     /// or transport success alone cannot attest an applied value or action.
     enum ReceiptExpectation {
-        case action, observation
+        case action, observation, disableAll
         case profile(String)
         case toggle(String, expected: Bool)
         case value(String, expected: BackendValue, relative: Bool = false)
@@ -129,6 +130,14 @@ struct WorkbenchState: Codable, Equatable {
             let controls = report["controls"] as? [String: [String: Any]]
             switch self {
             case .observation: return .completed
+            case .disableAll:
+                // Released Packs may tag a verified live reset as completed.
+                // Only an accepted native receipt gets the OFF sound.
+                if declared == .deferred { return .deferred }
+                guard declared == .completed || declared == .disabled else { return .unconfirmed }
+                if independent || connected == .bool(false) { return .deferred }
+                guard !awaitingRuntime, connected == .bool(true) else { return .unconfirmed }
+                return .disabled
             case .profile(let name):
                 // A profile load commits desired settings, not every native
                 // effect. Accept the actual profile/settings acknowledgement

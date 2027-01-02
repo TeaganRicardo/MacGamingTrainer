@@ -860,7 +860,10 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         didSet { sidebarOrder.update(contexts) }
     }
     private let sidebarOrder: TrainerSidebarOrder
-    @ObservationIgnored private var restoringSidebarOrder = false
+    @ObservationIgnored private var openingInitialGames = false
+    // A foreground game can own shortcuts even when another page is held.
+    // Only returning to the App gives that authority back to its selection.
+    @ObservationIgnored private var playingGameID: String?
     var sidebarGames: [TrainerGameContext] { sidebarOrder.games }
     var hasCustomSidebarOrder: Bool { sidebarOrder.isCustom }
 
@@ -872,7 +875,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
             contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
             if let selectedGameID, !mountedGameIDs.contains(selectedGameID) { mountedGameIDs.insert(selectedGameID) }
             context(id: selectedGameID)?.startBackendIfNeeded()
-            if !terminationRequested { GlobalHotkeys.selectGame(selectedGameID) }
+            updateShortcutOwner()
         }
     }
     /// Games whose page has been selected since launch. A page is built on its
@@ -883,7 +886,8 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         willSet { objectWillChange.send() }
     }
     private let localization: TrainerLocalizationStore
-    @ObservationIgnored private var subscriptions: [String: AnyCancellable] = [:]
+    @ObservationIgnored private var subscriptions: [String: [AnyCancellable]] = [:]
+    @ObservationIgnored private var applicationActivation: AnyCancellable?
     package private(set) var terminationRequested = false {
         willSet { objectWillChange.send() }
     }
@@ -915,13 +919,60 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         order.games.first?.startBackendIfNeeded()
         GlobalHotkeys.selectGame(selectedGameID)
         contexts.forEach(observe)
+        // In the App, the keys belong to the page it shows.
+        applicationActivation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
+            guard let self, !self.terminationRequested else { return }
+            self.playingGameID = nil
+            self.updateShortcutOwner()
+        }
     }
 
     private func observe(_ context: TrainerGameContext) {
-        subscriptions[context.id] = context.lifecycleChanges.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.lifecycleChanges.send()
-            self?.attemptTermination()
+        subscriptions[context.id] = [
+            context.lifecycleChanges.receive(on: DispatchQueue.main).sink { [weak self] _ in
+                self?.lifecycleChanges.send()
+                self?.attemptTermination()
+            },
+            context.targetMonitor.$activationGeneration.dropFirst().sink { [weak self, weak context] _ in
+                if let context { self?.gameCameToFront(context) }
+            },
+        ]
+    }
+
+    /// Shortcuts act on the game being played, and its page comes with it. An
+    /// open sheet, edit or shortcut recording keeps its own page; the keys
+    /// follow the game all the same, so they never reach another one.
+    private func gameCameToFront(_ game: TrainerGameContext) {
+        guard !terminationRequested, !openingInitialGames, context(id: game.id) === game else { return }
+        playingGameID = game.id
+        if selectedGameID != game.id, !selectedPageIsHeld { selectedGameID = game.id }
+        updateShortcutOwner()
+    }
+
+    private func updateShortcutOwner() {
+        guard !terminationRequested else { return }
+        // A removed foreground owner must not rebind the keys to a
+        // different game simply because the library chose another page.
+        GlobalHotkeys.selectGame(context(id: playingGameID ?? selectedGameID)?.id)
+    }
+
+    private var selectedPageIsHeld: Bool {
+        guard let selected = context(id: selectedGameID) else { return false }
+        // The model's own intent precedes SwiftUI's native sheet attachment.
+        if selected.hostModel.hasPendingPagePresentation || GlobalHotkeys.isCapturingShortcut { return true }
+        guard let window = selected.navigation.viewport?.workbenchWindow else { return false }
+        return window.attachedSheet != nil || NSApplication.shared.modalWindow === window || editsSelectedPage
+    }
+
+    /// A native field or attached sheet must belong to the selected retained
+    /// workbench, not another tool window or a closed window in NSApp.windows.
+    private var editsSelectedPage: Bool {
+        var owner = context(id: selectedGameID)?.navigation.viewport?.workbenchWindow
+        while let window = owner {
+            if (window.firstResponder as? NSTextView)?.isFieldEditor == true { return true }
+            owner = window.attachedSheet
         }
+        return false
     }
 
     /// A game that is shutting down takes no new work.
@@ -931,24 +982,26 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
 
     @discardableResult
     func moveGame(_ game: TrainerGameContext, relativeTo target: TrainerGameContext, after: Bool) -> Bool {
-        guard !restoringSidebarOrder, changeRefusal == nil else { return false }
+        guard !openingInitialGames, changeRefusal == nil else { return false }
         return sidebarOrder.move(game, relativeTo: target, after: after)
     }
 
     func resetSidebarOrder() {
-        guard !restoringSidebarOrder, changeRefusal == nil else { return }
+        guard !openingInitialGames, changeRefusal == nil else { return }
         sidebarOrder.reset(to: contexts)
     }
 
-    /// Packs open in their normal order. With a saved order, wait for the
-    /// initial set before selecting, so a transient first game never mounts
-    /// or starts a Worker merely by opening first.
+    /// Packs open in their normal order. Wait for the initial set before
+    /// selecting, so a transient first game never mounts or starts a Worker
+    /// merely by opening first. A game that already runs is shown first.
     func openGamesAtLaunch(_ open: () -> Void) {
-        guard hasCustomSidebarOrder, contexts.isEmpty, selectedGameID == nil else { open(); return }
-        restoringSidebarOrder = true
+        guard contexts.isEmpty, selectedGameID == nil else { open(); return }
+        openingInitialGames = true
         open()
-        restoringSidebarOrder = false
-        if selectedGameID == nil, !terminationRequested, let first = sidebarGames.first {
+        openingInitialGames = false
+        let games = sidebarGames
+        if selectedGameID == nil, !terminationRequested,
+           let first = games.first(where: { $0.targetMonitor.isRunning }) ?? games.first {
             selectedGameID = first.id
         }
     }
@@ -956,7 +1009,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
     package func addGame(_ game: TrainerModuleVersion) -> TrainerGameChangeRefusal? {
         if let refusal = refusal(adding: game.id, prefix: game.presentationKeyPrefix) { return refusal }
         contexts.append(open(game))
-        if !restoringSidebarOrder { selectedGameID = selectedGameID ?? game.id }
+        if !openingInitialGames { selectedGameID = selectedGameID ?? game.id }
         return nil
     }
 
@@ -987,15 +1040,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         if game.saveManager.hasUnconfirmedWrites { return .saveUnconfirmed }
         if game.toolWindows.hasOpenWindows { return .toolWindow }
         if !game.canTerminate || game.services.launch.isPending { return .busy }
-        // The Host window and its sheets show the selected game's page. A tool
-        // window belongs to its own game, whichever page is selected. A closed
-        // window can stay in this list with its field still active.
-        let editing = id == selectedGameID && NSApplication.shared.windows.contains { window in
-            (window.isVisible || window.isMiniaturized || NSApplication.shared.isHidden)
-                && (window.firstResponder as? NSTextView)?.isFieldEditor == true
-                && !contexts.contains { $0.toolWindows.owns(window) }
-        }
-        return editing ? .editing : nil
+        return id == selectedGameID && editsSelectedPage ? .editing : nil
     }
 
     func targetIsRunning(_ id: String) -> Bool {
@@ -1020,7 +1065,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         // Before the new worker's greeting, so before any request can reach the game.
         if let lock = restartLocks.removeValue(forKey: game.id) { context.inherit(lock) }
         context.registerPresentation(localization)
-        if restoringSidebarOrder { context.pageVisibilityChanged(false) }
+        if openingInitialGames { context.pageVisibilityChanged(false) }
         observe(context)
         return context
     }
@@ -1079,7 +1124,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         contexts = games
         mountedGameIDs.remove(old.id)
         stoppingGameID = nil
-        guard !restoringSidebarOrder else { return }
+        guard !openingInitialGames else { return }
         // The next game in the sidebar takes a removed selection. Assigning an
         // unchanged one shows or hides the new version's page.
         selectedGameID = games.contains { $0.id == selectedGameID }

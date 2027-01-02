@@ -52,6 +52,8 @@ final class DeadCellsPackSession {
             let dormant = (state["controls"] as? [String: Fields])?[control]?["dormant"] != nil
             if (control == "gameSpeed" || control == "disableAll") && !ready {
                 state["shortcutFeedback"] = "deferred"
+            } else if control == "disableAll" {
+                state["shortcutFeedback"] = "disabled"
             } else if !DeadCellsPackWorkbench.settings.contains(where: { $0.id == control }) {
                 state["shortcutFeedback"] = "completed"
             } else if dormant {

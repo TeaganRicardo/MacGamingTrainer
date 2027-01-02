@@ -411,8 +411,10 @@ private struct DavePackHost {
             model.performShortcut("damage")
             waitForPack("independent protection") { model.active == ["oxygen", "damage"] && model.ready }
             precondition(step(8) == 33 && step(7) == 2)
-            model.performShortcut("disableAll")
-            waitForPack("all off") { model.active.isEmpty && model.connected && model.ready }
+            var allOffSound: TrainerHotkeyFeedback?
+            model.actual.performShortcut("disableAll", play: { allOffSound = $0 })
+            waitForPack("all off") { model.active.isEmpty && model.connected && model.ready && allOffSound != nil }
+            precondition(allOffSound == .disabled, "a confirmed live Disable All did not use the OFF sound")
             precondition(step(8) == 0 && step(7) == 4)
             model.toggle(oxygen)
             waitForPack("lock again") { model.active == ["oxygen"] && model.ready }
@@ -1076,7 +1078,7 @@ private struct DavePackHost {
         var sounds: [TrainerHotkeyFeedback] = []
         model.performShortcut("oxygen", play: { sounds.append($0) })
         waitForPack("native shortcut receipt") {
-            sounds == [.completed] && probe.active.contains("oxygen") && probe.ready && probe.context.session.hasNothingPending
+            sounds == [.enabled] && probe.active.contains("oxygen") && probe.ready && probe.context.session.hasNothingPending
         }
         let statusReads = try requestCount(log, "status", sink: logSink)
         RunLoop.current.run(until: Date().addingTimeInterval(1.8))
