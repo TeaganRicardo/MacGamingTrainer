@@ -971,6 +971,21 @@ struct DeclaredPackJourney {
         sendKey(53)
         wait("Escape restores the speed badge") { badge("decreaseGameSpeed")?.text == decreaseBefore }
         guard model.shortcutText("decreaseGameSpeed") == decreaseBefore else { fail("Escape assigned a shortcut") }
+
+        // Both events arrive before the queued assignment can run.
+        let beforePending = model.shortcuts.store.chords
+        record("decreaseGameSpeed")
+        sendKey(105)
+        guard recording.capturingActionID == "decreaseGameSpeed" else { fail("the chord did not queue its assignment") }
+        sendKey(53)
+        guard recording.capturingActionID == nil else { fail("Escape did not retire the pending assignment") }
+        var pendingDrained = false
+        DispatchQueue.main.async { pendingDrained = true }
+        wait("Escape cancels a chord that has not yet been assigned") {
+            pendingDrained && badge("decreaseGameSpeed")?.text == decreaseBefore
+        }
+        guard model.shortcuts.store.chords == beforePending else { fail("a queued chord survived Escape") }
+
         record("decreaseGameSpeed")
         sendKey(105)
         wait("the decrease-speed badge records its exact chord") { badge("decreaseGameSpeed")?.text == "F13" && model.shortcutText("decreaseGameSpeed") == "F13" }
