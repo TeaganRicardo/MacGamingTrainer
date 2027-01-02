@@ -261,7 +261,8 @@ private struct TrainerPackMetric: View {
             // A newly observed capacity is only a suffix, not a replacement editor.
             TrainerCounterMetricCard(
                 title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
-                accessory: cardAccessory, detail: lockedDetail, capacity: control?.capacity, onCommit: commit, editable: editable
+                accessory: cardAccessory, detail: lockedDetail, capacity: control?.capacity,
+                available: observed, onCommit: commit, editable: editable
             )
         }
     }
