@@ -87,13 +87,16 @@ package struct TrainerProfileManagerView: View {
 
     @State private var selection = TrainerProfileSelection()
     @State private var lifetime = TrainerSheetLifetime()
-    private struct Deletion {
+    private struct Question {
         let id = UUID()
         let entry: TrainerProfileEntry
+        /// The name being saved again. Nothing when the profile is to be deleted.
+        var draft: UUID?
     }
 
     @State private var rowID = UUID()
-    @State private var newerToDelete: Deletion?
+    /// Neither a deleted nor a replaced profile can be brought back.
+    @State private var question: Question?
     @State private var exportError = false
 
     let labels: TrainerProfileManagerLabels
@@ -151,11 +154,9 @@ package struct TrainerProfileManagerView: View {
                 TrainerPrimaryActionButton(title: labels.save,
                     enabled: can(.saveProfile) && !selection.trimmedName.isEmpty,
                     widthRole: .sheet) {
-                    guard lifetime.accepts(presentationID), can(.saveProfile),
-                          let request = selection.beginSave(for: draft) else { return }
-                    actions.save(request.name) { succeeded in
-                        selection.completeSave(request, succeeded: succeeded)
-                    }
+                    guard lifetime.accepts(presentationID), can(.saveProfile) else { return }
+                    if let replaced = selection.replacedEntry(in: entries) { question = Question(entry: replaced, draft: draft) }
+                    else { save(draft) }
                 }
                 .id(draft)
                 .help(issues[.saveProfile] ?? labels.explanation)
@@ -181,8 +182,7 @@ package struct TrainerProfileManagerView: View {
                         .help(loadHelp)
                         Button(role: .destructive) {
                             guard acceptsRow(), canDelete, let displayed else { return }
-                            if displayed.isNewer { newerToDelete = Deletion(entry: displayed) }
-                            else { actions.delete(displayed.name) }
+                            question = Question(entry: displayed)
                         } label: {
                             Label(localization.localized("host.delete"), trainerIcon: .trash)
                         }
@@ -252,40 +252,54 @@ package struct TrainerProfileManagerView: View {
         // next inventory reuses a profile ID, or a removed row reappears.
         .onChange(of: selectedEntry) {
             rowID = UUID()
-            newerToDelete = nil
+            if question?.draft == nil { question = nil }
             exportError = false
         }
-        .onChange(of: canManageNewer) { if !canManageNewer { newerToDelete = nil } }
+        .onChange(of: canDelete) { if !canDelete, question?.draft == nil { question = nil } }
+        .onChange(of: can(.saveProfile)) { if !can(.saveProfile), question?.draft != nil { question = nil } }
         // SwiftUI can dismiss the dialog before invoking a button. Each
         // button resolves only the specific question that created it.
-        .confirmationDialog(localization.localized("host.profile.deleteNewer"),
-                             isPresented: .constant(newerToDelete != nil),
-                             titleVisibility: .visible, presenting: newerToDelete) { question in
-            Button(localization.localized("host.delete"), role: .destructive) {
-                guard lifetime.accepts(presentationID), newerToDelete?.id == question.id else { return }
-                newerToDelete = nil
-                guard canManageNewer, selectedEntry == question.entry else { return }
-                actions.manageNewer?(.delete, question.entry.id, nil) { _, _ in }
+        .confirmationDialog(localization.localized(question?.draft != nil ? "host.profile.replaceTitle"
+                                                   : question?.entry.isNewer == true ? "host.profile.deleteNewer" : "host.profile.deleteTitle"),
+                             isPresented: .constant(question != nil),
+                             titleVisibility: .visible, presenting: question) { asked in
+            Button(localization.localized(asked.draft == nil ? "host.delete" : "host.profile.replace"), role: .destructive) {
+                guard lifetime.accepts(presentationID), question?.id == asked.id else { return }
+                question = nil
+                if let draft = asked.draft {
+                    guard can(.saveProfile), selection.replacedEntry(in: entries) == asked.entry else { return }
+                    save(draft)
+                } else {
+                    guard canDelete, selectedEntry == asked.entry else { return }
+                    if asked.entry.isNewer { actions.manageNewer?(.delete, asked.entry.id, nil) { _, _ in } }
+                    else { actions.delete(asked.entry.name) }
+                }
             }
             Button(localization.localized("host.cancel"), role: .cancel) {
-                if newerToDelete?.id == question.id { newerToDelete = nil }
+                if question?.id == asked.id { question = nil }
             }
-        } message: { question in
-            Text(question.entry.name)
+        } message: { asked in
+            Text(asked.entry.name)
         }
         .id(presentationID)
         .onAppear { lifetime.appear() }
         .onDisappear { invalidate() }
     }
 
+    private func save(_ draft: UUID) {
+        guard let request = selection.beginSave(for: draft) else { return }
+        actions.save(request.name) { selection.completeSave(request, succeeded: $0) }
+    }
+
     private func profileTitle(_ entry: TrainerProfileEntry) -> String {
+        let title = entry.title(in: localization.language)
         if let version = entry.newerSchemaVersion {
-            return entry.title + " · " + localization.localized("host.profile.newerFormat", arguments: [version])
+            return title + " · " + localization.localized("host.profile.newerFormat", arguments: [version])
         }
         if let version = entry.newerPayloadVersion {
-            return entry.title + " · " + localization.localized("host.profile.newerData", arguments: [version])
+            return title + " · " + localization.localized("host.profile.newerData", arguments: [version])
         }
-        return entry.title
+        return title
     }
 
     private func exportOriginal(_ encoded: String?, entry: TrainerProfileEntry, acceptsRow: @escaping () -> Bool) {
@@ -306,7 +320,7 @@ package struct TrainerProfileManagerView: View {
 
     private func invalidate() {
         lifetime.invalidate()
-        newerToDelete = nil
+        question = nil
         exportError = false
         selection.invalidateSave()
     }

@@ -1738,6 +1738,24 @@ done
             reseal(workbench, json.dumps(sample))
             verify_refused("metric receipt feedback needs percentage bounds")
 
+            # An editor action asks first. An older App would not.
+            sample = json.loads(original)
+            operation = {"id": "clearEggs", "button": "referencePack.gold", "action": {"command": "set_value"},
+                         "inputIDs": ["eggOwner"], "subject": "eggOwner", "destructive": True,
+                         "confirmation": {"title": "referencePack.gold", "message": "referencePack.health"}}
+            sample["sections"][1]["groups"].append({"kind": "editor", "editor": {
+                "id": "eggs", "title": "referencePack.gold", "icon": "chart", "actions": [operation],
+                "inputs": [{"kind": "choice", "id": "eggOwner", "title": "referencePack.gold", "param": "owner"}],
+                "layout": {"rows": [["eggOwner", "clearEggs"]]}}})
+            reseal(workbench, json.dumps(sample))
+            verify_refused("omits a capability")
+            capability("editor_confirmation_v1", True)
+            self.run_tool("verify-pack", pack)
+            operation["confirmation"]["message"] = "referencePack.missing"
+            reseal(workbench, json.dumps(sample))
+            verify_refused("referencePack.missing is not in both string tables")
+            capability("editor_confirmation_v1", False)
+
             # A published v1 Pack may still carry the retired declaration;
             # validate its historical shape without providing an editor.
             sample = json.loads(original)

@@ -100,6 +100,7 @@ Action rows accept one input, two choices, or a choice then number; send only wi
 | `subject` | Choice acted on, must be in `allowedSubjects` |
 | `changes` | Edited inputs; refuse if all unchanged |
 | `confirmAdjustment` | Button for second press after retained-choice adjustment |
+| `confirmation` | `{title,message}` asked before sending, for an edit the player cannot undo; not with `confirmAdjustment`. Requires `editor_confirmation_v1` |
 
 | Input extras | Meaning |
 | --- | --- |

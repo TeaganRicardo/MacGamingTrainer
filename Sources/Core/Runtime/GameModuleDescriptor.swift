@@ -9,6 +9,8 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
     package let expectedHostProtocolRange: BackendHostProtocolRange
     package let requiredModuleProtocolVersion: Int?
     let supportsSaveManagement: Bool
+    /// The Worker refuses a backup while the game runs.
+    let backupNeedsClosedGame: Bool
 
     package var expectedHostProtocolVersion: Int { expectedHostProtocolRange.maximum }
     package var expectedModuleProtocolVersion: Int { requiredModuleProtocolVersion ?? 0 }
@@ -32,7 +34,8 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolRange: BackendHostProtocolRange,
         expectedModuleProtocolVersion: Int?,
-        supportsSaveManagement: Bool
+        supportsSaveManagement: Bool,
+        backupNeedsClosedGame: Bool = false
     ) {
         self.id = id
         self.displayName = displayName
@@ -42,6 +45,7 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         self.expectedHostProtocolRange = expectedHostProtocolRange
         self.requiredModuleProtocolVersion = expectedModuleProtocolVersion
         self.supportsSaveManagement = supportsSaveManagement
+        self.backupNeedsClosedGame = backupNeedsClosedGame
     }
 
     package init(
@@ -52,7 +56,8 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolVersion: Int,
         expectedModuleProtocolVersion: Int?,
-        supportsSaveManagement: Bool
+        supportsSaveManagement: Bool,
+        backupNeedsClosedGame: Bool = false
     ) {
         self.init(
             id: id,
@@ -62,7 +67,8 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
             targetExecutablePathSuffix: targetExecutablePathSuffix,
             expectedHostProtocolRange: BackendHostProtocolRange(exact: expectedHostProtocolVersion),
             expectedModuleProtocolVersion: expectedModuleProtocolVersion,
-            supportsSaveManagement: supportsSaveManagement
+            supportsSaveManagement: supportsSaveManagement,
+            backupNeedsClosedGame: backupNeedsClosedGame
         )
     }
 }

@@ -30,7 +30,8 @@ extension GamePackManifest {
             targetExecutablePathSuffix: targetApplication.executablePathSuffix ?? "",
             expectedHostProtocolRange: intersection,
             expectedModuleProtocolVersion: moduleProtocolVersion,
-            supportsSaveManagement: saveManagement != nil
+            supportsSaveManagement: saveManagement != nil,
+            backupNeedsClosedGame: saveManagement?.hotBackup == false
         )
     }
 

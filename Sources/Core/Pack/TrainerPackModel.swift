@@ -325,6 +325,8 @@ final class TrainerPackModel: TrainerHostModel {
         let intent: ActionIntent
         let generation: UInt64
         let target: TrainerTargetObservation
+        /// An editor keeps what the player chose.
+        let keepingInputs: Bool
     }
     private let actionQuestions = TrainerPackFields<ActionQuestion>(same: { $0?.id == $1?.id })
     /// There is at most one. A row reads only whether it is its own.
@@ -2185,13 +2187,14 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// A displayed ordinary action cannot bypass its question.
-    func askAction(_ row: Row, intent: ActionIntent, generation: UInt64) {
+    func askAction(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool = false) {
         guard row.confirmation != nil, !following.ending, generation == controlGeneration(row.id),
               intent == actionIntent(row), unavailableReason(row) == nil else { return }
         services.refreshTargetPresence()
         guard !following.ending, generation == controlGeneration(row.id),
               intent == actionIntent(row), unavailableReason(row) == nil else { return }
-        actionQuestions.replace(with: [row.id: .init(row: row, intent: intent, generation: generation, target: services.targetObservation)])
+        actionQuestions.replace(with: [row.id: .init(row: row, intent: intent, generation: generation, target: services.targetObservation,
+                                                         keepingInputs: keepingInputs)])
     }
 
     /// Consume the exact live question before dispatch. A cancel from a
@@ -2202,7 +2205,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard approved, !following.ending else { return }
         services.refreshTargetPresence()
         guard asked.target == services.targetObservation else { return }
-        dispatchAction(asked.row, intent: asked.intent, generation: asked.generation, keepingInputs: false)
+        dispatchAction(asked.row, intent: asked.intent, generation: asked.generation, keepingInputs: asked.keepingInputs)
     }
 
     func cancelActionQuestion(_ id: UUID? = nil) {

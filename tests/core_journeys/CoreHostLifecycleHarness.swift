@@ -533,15 +533,15 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     }
     func show(_ entry: TrainerProfileEntry, additional: [TrainerProfileEntry] = []) {
         host.rootView = sheet([entry] + additional)
-        waitWindow(host, message: "profile row \(entry.title)") {
+        waitWindow(host, message: "profile row \(entry.name)") {
             nativeAccessibilityControls(host).contains {
-                $0.role == "AXPopUpButton" && $0.valueText?.hasPrefix(entry.title) == true
+                $0.role == "AXPopUpButton" && $0.valueText?.hasPrefix(entry.title(in: localization.language)) == true
             }
         }
         drainMainQueue()
     }
-    func question(_ entry: TrainerProfileEntry) -> NSWindow {
-        _ = button("host.delete").press()
+    func question(_ entry: TrainerProfileEntry, pressing key: String = "host.delete") -> NSWindow {
+        _ = button(key).press()
         waitUntil(message: "profile confirmation for \(entry.name)") {
             window.attachedSheet.map { hasAXText(entry.name, in: $0) } ?? false
         }
@@ -623,7 +623,13 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     drainMainQueue()
     check(calls.count == 2, "A newer-profile button deleted an ordinary profile without confirmation")
     editName(decomposed)
-    _ = button("host.profile.save").press()
+    // Saving over a profile asks first. So does deleting one.
+    _ = button("host.cancel", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
+    waitUntil(message: "cancel replacing a profile") { window.attachedSheet == nil }
+    _ = button("host.cancel", in: question(.init(id: composed, name: composed, updatedAt: "5"))).press()
+    waitUntil(message: "cancel deleting a profile") { window.attachedSheet == nil }
+    check(calls.count == 2, "a profile was replaced or deleted without the player's answer")
+    _ = button("host.profile.replace", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
     waitWindow(host, message: "exact saved profile selection") {
         hasAXText(decomposed + " · 6", in: host)
     }
@@ -631,6 +637,12 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     waitUntil(message: "load exact saved profile") { calls.count == 4 }
     check(calls[2].utf8.elementsEqual(("save " + decomposed).utf8)
           && calls[3].utf8.elementsEqual(("load " + decomposed).utf8), "Saved and loaded profile names diverged")
+    _ = button("host.delete", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"))).press()
+    waitUntil(message: "delete an ordinary profile once") { calls.count == 5 }
+    check(calls[4].utf8.elementsEqual(("delete " + decomposed).utf8), "The wrong profile was deleted")
+    let saved = TrainerProfileEntry(id: "slot", name: "Late", updatedAt: "2026-12-31T22:30:00+00:00")
+    let shown = saved.title(in: .en, timeZone: TimeZone(secondsFromGMT: 2 * 3600)!)
+    check(shown.contains("Jan 1, 2027") && shown.contains("12:30") && !shown.contains("T22"), "A profile shows the time as \(shown)")
 
     // The actual native modal has a local name draft and no implicit Save.
     let keyboardSheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),

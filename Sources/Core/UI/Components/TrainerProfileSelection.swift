@@ -50,7 +50,14 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
             && lhs.newerPayloadVersion == rhs.newerPayloadVersion
     }
 
-    package var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
+    /// The name, and when it was saved on the player's own clock. Workers report UTC.
+    package func title(in language: TrainerPresentationLanguage, timeZone: TimeZone = .current) -> String {
+        guard !updatedAt.isEmpty else { return name }
+        guard let saved = try? Date(updatedAt, strategy: .iso8601) else { return "\(name) · \(updatedAt)" }
+        var style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: language.rawValue))
+        style.timeZone = timeZone
+        return "\(name) · \(saved.formatted(style))"
+    }
     var isNewer: Bool { newerSchemaVersion != nil || newerPayloadVersion != nil }
 }
 
@@ -102,6 +109,11 @@ struct TrainerProfileSelection {
     mutating func invalidateSave() {
         pendingSave = nil
         savedNameToSelect = nil
+    }
+
+    /// The profile that the typed name would overwrite. The Worker itself refuses to replace a newer one.
+    func replacedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
+        entries.first { !$0.isNewer && $0.name.utf8.elementsEqual(trimmedName.utf8) }
     }
 
     func selectedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {

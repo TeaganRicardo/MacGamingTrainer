@@ -149,7 +149,7 @@ struct SaveCapture {
 extension CoreSaveService {
     func backup(name: String? = nil) throws -> SaveSnapshot {
         let hot = try running()
-        if hot && !spec.hotBackup { throw SaveFailure.busy("Live backup is disabled.") }
+        if hot && !spec.hotBackup { throw SaveFailure.targetRunning }
         for attempt in 0...3 {
             do {
                 return try createSnapshot(hot: hot, origin: "manual", name: name) { try self.resolve() }
