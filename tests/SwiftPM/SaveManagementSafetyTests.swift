@@ -37,6 +37,31 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.service.live(f.key).data(), f.value(9))
     }
 
+    func testBackupDescriptionKeepsCompleteBoundedSummaries() throws {
+        let timestamp = "2027-01-02T09:30:00Z"
+        let boundary = String(repeating: "e\u{301}", count: 32)
+        let tooManyScalars = boundary + "e\u{301}"
+        let longAmount = "Count: " + String(repeating: "9", count: 65)
+        let first = "Slot 0: 12,345"
+        let next = "Slot 0: 98,765"
+        let entries = [first, tooManyScalars, boundary, longAmount, next, "Slot 1: 42", "Broken\nline"]
+        let payload = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in entries })
+        let expected = [first, boundary, next, "+4"]
+        XCTAssertEqual(payload["defaultName"] as? String, "2027-01-02 09:30")
+        XCTAssertEqual(try SaveSnapshot.details(payload["nameDetails"]), expected)
+        let localized = try SaveSnapshot.localized(payload["localizedPresentation"])
+        for language in ["en", "zh-CN"] {
+            XCTAssertEqual((localized[language] as? SaveObject)?["details"] as? [String], expected)
+        }
+        // A too-long value alone is not a shorter, apparently precise value.
+        let omitted = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in [longAmount] })
+        XCTAssertEqual(try SaveSnapshot.details(omitted["nameDetails"]), ["+1"])
+        let complete = [first, boundary, next, "Slot 1: 42"]
+        let unchanged = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in complete })
+        XCTAssertEqual(try SaveSnapshot.details(unchanged["nameDetails"]), complete)
+        XCTAssertNil(saveDescription(createdAt: timestamp) { _ in [] })
+    }
+
     override func setUpWithError() throws {
         home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
