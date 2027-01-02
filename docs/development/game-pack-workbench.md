@@ -17,12 +17,14 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 
 | Group `kind` | Fields |
 | --- | --- |
-| `metrics` | `metrics`; `columns` 1–5 (default 4); `collapsed` shows one row until expanded, and continues a `metrics` group before it as one grid with that group's `columns` |
+| `metrics` | `metrics`; `columns` 1–5 (default 4); a `collapsed: true` group continues the preceding metrics grid and uses its `columns`; each collapsible grid shows one row until expanded |
 | `rows` | `rows` |
 | `acquisition` | One action `row`: last input is searched choice; up to two preceding settings; retains inputs |
 | `editor` | Choice editor `editor` |
 | `resourceEditor` | Resource `editor` |
 | `management` | Core management, exactly once |
+
+For Values, keep the primary metrics in a noncollapsed group followed immediately by the extra metrics in a `collapsed: true` group. This two-group wire form remains compatible with released Core 0.7.2 and earlier, where collapse hides the entire extra group. New Core joins consecutive collapsed groups with the grid before them, then chooses the visible first row by width. A standalone collapsed group shows a first row only on the new Core; do not replace the compatible Values pair with it. Separate noncollapsed grids or other group kinds remain separate.
 
 ### Shared terminology
 

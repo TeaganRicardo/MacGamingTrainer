@@ -1044,11 +1044,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             icon = try fields.decode(String.self, forKey: .icon)
             separated = try fields.decodeStrictOptional(Bool.self, forKey: .separated) ?? false
             groups = try fields.decode([Group].self, forKey: .groups).reduce(into: []) { groups, group in
-                // Packs declare a section's first cards and its `collapsed` ones
-                // as two groups. They are one list; the width decides which show.
-                // An invalid group stays apart, for `check` to refuse.
+                // Consecutive collapsed cards continue the grid before them.
+                // The width decides which cards show; the first group's column
+                // count governs the whole grid. Invalid groups stay for `check`.
                 if case .metrics(let more, collapsed: true, let moreColumns) = group, !more.isEmpty, (1...5).contains(moreColumns),
-                   case .metrics(let first, collapsed: false, let columns)? = groups.last, !first.isEmpty {
+                   case .metrics(let first, _, let columns)? = groups.last, !first.isEmpty, (1...5).contains(columns) {
                     groups[groups.count - 1] = .metrics(first + more, collapsed: true, columns: columns)
                 } else {
                     groups.append(group)
