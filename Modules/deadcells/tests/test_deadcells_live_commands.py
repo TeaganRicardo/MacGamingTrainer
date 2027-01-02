@@ -42,7 +42,7 @@ FIELDS = [
 ]
 
 EDITABLE = {
-    "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
+    "money": 1, "cells": 2, "debt": 3, "life": 4, "maxLife": 5, "healings": 6,
     "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
     "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
     "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
@@ -52,6 +52,8 @@ EDITABLE = {
     "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
     "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
     "extraJumps": 169, "revealHidden": 170,
+    "bossStemCells": 28, "forgeInvestedPlus": 29, "forgeInvestedPlusPlus": 30, "forgeInvestedS": 31,
+    "recyclingLevel": 32, "goldReservesLevel": 33, "activeBossCells": 49,
 }
 BY_OPERATION = {operation: field for field, operation in EDITABLE.items()}
 KINDS = dict(FIELDS)
@@ -138,7 +140,10 @@ class Overlay:
 
     counters = ("brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments")
     factors = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
-    scoped = frozenset(("life", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection") + counters)
+    profile_edits = ("bossStemCells", "forgeInvestedPlus", "forgeInvestedPlusPlus", "forgeInvestedS",
+                     "recyclingLevel", "goldReservesLevel", "activeBossCells")
+    scoped = frozenset(("life", "maxLife", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection")
+                       + counters + profile_edits)
 
     def __init__(self):
         self.run_id = 12
@@ -477,6 +482,16 @@ class Overlay:
                 self.outcome = "stale_scene"
                 return
             self.outcome, self.detail = "ok", "2"
+        elif operation == 174:
+            if target != self.scene:
+                self.outcome = "stale_scene"
+                return
+            if not 0 <= value <= self.total:
+                self.outcome = "blocked"
+                return
+            self.outcome = "ok"
+            if operation not in self.skip_effect:
+                self.remaining = self.total - value
         elif operation == 108:
             if target != self.scene:
                 self.outcome = "stale_scene"
@@ -599,7 +614,7 @@ def values(live):
     return {row["id"]: row["value"] for row in live["rows"]}
 
 
-def check_read_only_observations(binary, work):
+def check_progress_and_area_kills(binary, work):
     harness = Harness(binary, work)
     overlay = harness.overlay
 
@@ -622,7 +637,7 @@ def check_read_only_observations(binary, work):
             assert counts == [], counts
         else:
             row, = counts
-            assert row["value"] == value and row["editable"] is False, row
+            assert row["value"] == value and row["editable"] is True, row
 
     try:
         overlay.waiting_for_profile = True
@@ -636,8 +651,31 @@ def check_read_only_observations(binary, work):
             progress = [row for row in observe()["rows"] if row["category"] == "progression"]
             assert [row["id"] for row in progress] == list(expected), progress
             assert {row["id"]: row["value"] for row in progress} == expected, progress
-            assert all(row["editable"] is False for row in progress), progress
-        refuse("bossStemCells", 5)
+            assert all(row["editable"] is True for row in progress), progress
+
+        # Saved progress, the difficulty and maximum health reach their own operation under the exact owner.
+        for field, value, limit in (("bossStemCells", 5, 5), ("forgeInvestedPlus", 300, 99_999),
+                                    ("forgeInvestedPlusPlus", 0, 99_999), ("forgeInvestedS", 99_999, 99_999),
+                                    ("recyclingLevel", 1, 2), ("goldReservesLevel", 5, 5), ("activeBossCells", 4, 5),
+                                    ("maxLife", 4_000, 99_999_999)):
+            written = harness.ok("live_set", field=field, value=value, runId=12, metricOwner=71)
+            call = packet(written, EDITABLE[field], value)
+            assert call["recoverable"] and call["proofContext"], call
+            assert values(written["result"]["live"])[field] == value
+            refuse(field, limit + 1)
+            refuse(field, -1)
+            stale = harness.fail("live_set", "stale_run", field=field, value=value, runId=12, metricOwner=70)
+            assert not stale["calls"], stale
+        refuse("maxLife", 0)
+        # The forge never counts more cells than the tier costs.
+        overlay.post[29] = lambda state: state.fields.update(forgeInvestedPlus=150)
+        capped = harness.fail("live_set", "value_adjusted", field="forgeInvestedPlus", value=500)
+        assert capped["error"]["arguments"] == ["500", "150"], capped
+        overlay.post.clear()
+        # A difficulty that the game mode decides stays as it is.
+        overlay.skip_effect.add(49)
+        harness.fail("live_set", "action_unavailable", field="activeBossCells", value=1)
+        overlay.skip_effect.clear()
 
         # A resumed run starts mid-biome; an inner room does not reset its counter.
         kills(20)
@@ -646,6 +684,27 @@ def check_read_only_observations(binary, work):
         kills(20)
         overlay.remaining -= 1
         kills(21)
+        # The write names the area on show, never the one before.
+        scene = overlay.scene
+        area = dict(action="kills", runId=12, sceneId=scene)
+        raised = harness.ok("live_encounter", value=43, **area)
+        call = packet(raised, 174, 43, target=scene)
+        assert call["recoverable"] and values(raised["result"]["live"])["areaKills"] == 43
+        # More enemies die after the count was raised: the counter drops below zero.
+        overlay.remaining -= 2
+        kills(45)
+        packet(harness.ok("live_encounter", value=0, **area), 174, 0, target=scene)
+        for value in (44, -1, 1.5, True):
+            assert not harness.fail("live_encounter", "invalid_value", value=value, **area)["calls"]
+        assert not harness.fail("live_encounter", "invalid_value", **area)["calls"]
+        harness.fail("live_encounter", "stale_scene", action="kills", runId=12, sceneId=scene - 1, value=3)
+        overlay.force_outcome[174] = "stale_scene"
+        harness.fail("live_encounter", "stale_scene", value=3, **area)
+        overlay.force_outcome.clear()
+        overlay.skip_effect.add(174)
+        harness.fail("live_encounter", "outcome_unknown", value=3, **area)
+        overlay.skip_effect.clear()
+        kills(0)
         overlay.level = "Promenade"
         overlay.scene += 1
         overlay.remaining = overlay.total = 50
@@ -781,6 +840,9 @@ def check_lost_command_proofs(binary, work):
     reveal = capture("live_encounter", action="reveal", runId=run, sceneId=scene)
     assert proven("live_encounter", "ok", map_revealed=True, proof_context=reveal)
     assert not proven("live_encounter", "ok", map_revealed=False, proof_context=reveal)
+    area_kills = capture("live_encounter", action="kills", runId=run, sceneId=scene, value=30)
+    assert proven("live_encounter", "ok", remaining=13, proof_context=area_kills)
+    assert not proven("live_encounter", "ok", remaining=14, proof_context=area_kills)
     teleporters = capture("live_encounter", action="teleporters", runId=run, sceneId=scene)
     assert proven("live_encounter", "ok", "2", proof_context=teleporters)
     assert not proven("live_encounter", "ok", "-", proof_context=teleporters)
@@ -1103,8 +1165,9 @@ def check_pack_workbench(binary, work):
                 items += group["editor"]["inputs"] + group["editor"]["actions"]
             for item in items:
                 controls[item["id"]] = item
-                if "lock" in item:
-                    controls[item["lock"]["id"]] = item["lock"]
+                for extra in ("lock", "maximumEdit"):
+                    if extra in item:
+                        controls[item[extra]["id"]] = item[extra]
                 controls.update({entry["id"]: entry for entry in item.get("inputs", [])})
     h = Harness(binary, work)
     overlay = h.overlay
@@ -1161,7 +1224,7 @@ def check_pack_workbench(binary, work):
         late_restore = h.fail("pack_restore", "invalid_value", **state["settings"])
         assert not late_restore["calls"]
         assert late_restore["desired"] == state["settings"]
-        assert state["controls"]["health"]["value"] == 100 and state["controls"]["health"]["maximum"] == 120
+        assert state["controls"]["health"]["value"] == 100 and state["controls"]["maxHealth"]["value"] == 120
         assert state["controls"]["ammo"]["value"] == 7 and state["controls"]["ammo"]["capacity"] == 12
         assert "value" not in state["controls"]["ammoSecondary"]
         assert state["controls"]["equippedSlot"]["selected"] == "weapon1"
@@ -1196,6 +1259,27 @@ def check_pack_workbench(binary, work):
         for bad in ({"pid": 2, "runId": 12}, {"pid": 1234, "runId": 13}, {"pid": 1234}):
             reply = h.fail("pack_action", "stale_run", control="gold", value=7, **bad)
             assert not reply["calls"]
+        # Every saved value, the difficulty, the kills and the maximum write through their card.
+        before, remaining = dict(overlay.fields), overlay.remaining
+        assert state["controls"]["activeBossCells"]["ceiling"] == 4 and state["controls"]["bossStemCells"]["minimum"] == 2
+        assert state["controls"]["areaKills"]["ceiling"] == 43
+        for control, operation, value, target in (
+            ("maxHealth", 5, 400, 71), ("activeBossCells", 49, 1, 71), ("bossStemCells", 28, 3, 71),
+            ("forgeLevel", 29, 90, 71), ("forgeInvestedPlusPlus", 30, 40, 71), ("forgeInvestedS", 31, 0, 71),
+            ("recyclingLevel", 32, 0, 71), ("goldReservesLevel", 33, 5, 71), ("areaKills", 174, 40, 35),
+        ):
+            written = action(state, control, value=value)
+            packet(written, operation, value, target=target)
+            assert report(written)["controls"][control]["value"] == value, control
+        overlay.scene += 1
+        assert not h.fail("pack_action", "stale_run", control="areaKills", value=1,
+                          **{**state["controls"]["areaKills"]["binding"], "sceneId": 36})["calls"]
+        assert report(h.ok("pack_status"))["controls"]["areaKills"]["binding"]["sceneId"] == 36
+        assert not h.fail("pack_action", "stale_run", control="areaKills", value=1,
+                          **state["controls"]["areaKills"]["binding"])["calls"]
+        overlay.scene -= 1
+        overlay.fields, overlay.remaining = before, remaining
+        state = report(h.ok("pack_status"))
         written = action(state, "gold", value=87)
         packet(written, 1, 87)
         state = report(written)
@@ -1723,7 +1807,7 @@ def check_commands(binary, work):
     lifecycle = subprocess.run([binary, "--runtime-ready-lifecycle"], check=True, capture_output=True,
                                text=True, timeout=20)
     assert "deadcells_ready_lifecycle_scoping_ok" in lifecycle.stdout, lifecycle
-    check_read_only_observations(binary, work)
+    check_progress_and_area_kills(binary, work)
     check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)
     check_health_preference_restore(binary, work)
@@ -1768,7 +1852,9 @@ def check_commands(binary, work):
         "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo",
         "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed", "damageMultiplier",
         "cellsMultiplier", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance",
-        "ignoreDoorConditions", "extraJumps", "revealHidden",
+        "ignoreDoorConditions", "extraJumps", "revealHidden", "maxLife", "areaKills",
+        "bossStemCells", "forgeInvestedPlus", "forgeInvestedPlusPlus", "forgeInvestedS",
+        "recyclingLevel", "goldReservesLevel", "activeBossCells",
     }
     assert live["encounter"] == {"sceneId": 35, "levelId": "PrisonStart", "remainingEnemies": 23,
                                  "totalEnemies": 43, "mapRevealed": False, "shopRerollAvailable": True}

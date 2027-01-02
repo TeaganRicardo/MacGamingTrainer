@@ -89,7 +89,9 @@ EDITABLE = {
     "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed",
     "damageMultiplier", "cellsMultiplier", "equipmentDropChance",
     "extraFoodDropChance", "extraGemDropChance", "ignoreDoorConditions",
-    "extraJumps", "revealHidden",
+    "extraJumps", "revealHidden", "maxLife",
+    "bossStemCells", "forgeInvestedPlus", "forgeInvestedPlusPlus", "forgeInvestedS",
+    "recyclingLevel", "goldReservesLevel", "activeBossCells",
 }
 
 RUNES = ("LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey")
@@ -248,7 +250,7 @@ def expected_rows(omit=(), area_kills=None):
         rows.append({
             "id": "areaKills", "category": "world", "titleKey": "deadcells.field.areaKills",
             "nativeName": None, "kind": "integer", "minimum": 0, "maximum": 2147483647,
-            "value": area_kills, "editable": False,
+            "value": area_kills, "editable": True,
         })
     return rows
 

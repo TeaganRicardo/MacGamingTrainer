@@ -63,6 +63,7 @@ final class DeadCellsLiveController {
         static let discoverBlueprint: Int32 = 152
         static let activateTeleporters: Int32 = 160
         static let setMetricLock: Int32 = 173
+        static let setAreaKills: Int32 = 174
         static let setAmmo: [String: Int32] = ["weapon1": 171, "weapon2": 172]
     }
 
@@ -668,7 +669,8 @@ final class DeadCellsLiveController {
         let action = params["action"] as? String
         var keys: Set<String> = ["action", "runId", "sceneId"]
         if action == "exit" { keys.insert("id") }
-        guard let action, ["reveal", "teleporters", "exit"].contains(action), Set(params.keys) == keys else {
+        if action == "kills" { keys.insert("value") }
+        guard let action, ["reveal", "teleporters", "exit", "kills"].contains(action), Set(params.keys) == keys else {
             throw Self.invalid
         }
         let observation = try requireObservedRun(params["runId"])
@@ -685,18 +687,24 @@ final class DeadCellsLiveController {
             }
             identifier = candidate
         }
-        let operation: Int32
-        switch action {
-        case "reveal": operation = Op.revealMap
-        case "teleporters": operation = Op.activateTeleporters
-        default: operation = Op.takeExit
+        var kills = 0
+        if action == "kills" {
+            guard let total = observation.encounter.totalEnemies, let count = Self.int(params["value"]),
+                  count >= 0, count <= total else { throw Self.invalid }
+            kills = count
         }
-        guard let scene32 = Int32(exactly: scene) else { throw Self.invalid }
+        let operation: Int32
+        let witness: DeadCellsLiveObservation.ActionProof.Witness
+        switch action {
+        case "reveal": operation = Op.revealMap; witness = .revealMap
+        case "teleporters": operation = Op.activateTeleporters; witness = .teleporters
+        case "kills": operation = Op.setAreaKills; witness = .areaKills(count: kills)
+        default: operation = Op.takeExit; witness = .nativeOutcome
+        }
+        guard let scene32 = Int32(exactly: scene), let kills32 = Int32(exactly: kills) else { throw Self.invalid }
         let payload = identifier.map { Data($0.utf8) } ?? Data()
         let run = Int32(observation.runID)
-        let witness: DeadCellsLiveObservation.ActionProof.Witness = action == "teleporters" ? .teleporters
-            : action == "reveal" ? .revealMap : .nativeOutcome
-        let result = try attempt(.encounter, operation: operation, payload: payload, target: scene32,
+        let result = try attempt(.encounter, operation: operation, value: kills32, payload: payload, target: scene32,
                                  run: run, witness: witness)
         if action == "teleporters" && Int(result.detail) == nil { throw Self.invalid }
         return try readyReply(result.observation, pid: result.pid)

@@ -116,12 +116,13 @@ enum DeadCellsLiveFields {
         .boolean("world", "extraJumpsOverridden"),
     ]
 
-    /// Read-only area kill count derived from the receipt's enemy counters.
+    /// The area's kills: its enemy total minus its remaining counter. Written by its own
+    /// operation, which is bound to the scene.
     static let areaKills = DeadCellsLiveField.integer("world", "areaKills", 2_147_483_647)
 
     /// overlay_fields.py EDITABLE: the overlay operation each editable live field writes.
     static let editableOperations: [String: Int32] = [
-        "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
+        "money": 1, "cells": 2, "debt": 3, "life": 4, "maxLife": 5, "healings": 6,
         "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
         "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
         "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
@@ -131,13 +132,17 @@ enum DeadCellsLiveFields {
         "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
         "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
         "extraJumps": 169, "revealHidden": 170,
+        "bossStemCells": 28, "forgeInvestedPlus": 29, "forgeInvestedPlusPlus": 30, "forgeInvestedS": 31,
+        "recyclingLevel": 32, "goldReservesLevel": 33, "activeBossCells": 49,
     ]
     static let editableFields = Set(editableOperations.keys)
 
     // Native ordinary metric edits acquire the value owner reported by the
     // preceding ready receipt, never merely the current numeric run ID.
-    static let metricOwnerFields: Set<String> = Set(["life", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection"]
-                                                  + DeadCellsMetricLocks.runFields)
+    // The owner also covers the loaded profile, which holds the saved values.
+    static let profileEdits = Set(["activeBossCells"] + progression.map(\.id))
+    static let metricOwnerFields: Set<String> = Set(["life", "maxLife", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection"]
+                                                  + DeadCellsMetricLocks.runFields).union(profileEdits)
 
     static func metricOwner(_ token: String) -> Int32? {
         let parts = token.split(separator: ",", omittingEmptySubsequences: false)

@@ -245,7 +245,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertEqual(self.write("infiniteGold", False), (INFINITE_GOLD, 0))
         for field, value in (("money", -1), ("money", 100_000_000), ("gameTimeS", -0.01), ("gameTimeS", 604800.01),
                              ("gameTimeS", "nan"), ("gameTimeS", "inf"), ("stopGameTime", 1),
-                             ("invincible", 1), ("maxLife", 5)):
+                             ("invincible", 1), ("maxLife", 0), ("bossStemCells", 6)):
             with self.subTest(field=field, value=value):
                 self.assertIsNone(self.write(field, value))
 

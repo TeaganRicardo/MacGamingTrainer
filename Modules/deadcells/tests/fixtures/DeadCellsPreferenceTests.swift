@@ -75,7 +75,7 @@ final class DeadCellsPreferenceTests: XCTestCase {
         let grant = UUID()
         let waiting = try report(live: nil, desired: DeadCellsPreferences.defaults,
                                  preEntry: .init(token: grant, phase: .awaitingOwner))
-        let values = ["health", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse",
+        let values = ["health", "maxHealth", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse",
                       "scrollFragments", "levelTime", "extraJumps"]
         let locks = ["brutalityLock", "tacticsLock", "survivalLock", "curseLock", "scrollFragmentsLock"]
         for id in values + locks {
@@ -84,7 +84,8 @@ final class DeadCellsPreferenceTests: XCTestCase {
             XCTAssertNil(waiting.controls[id]?.value, id)
             XCTAssertNil(waiting.controls[id]?.issue, id)
         }
-        for id in ["ammo", "ammoSecondary", "malaise", "bossStemCells", "damageMultiplierLock"] {
+        for id in ["ammo", "ammoSecondary", "malaise", "areaKills", "activeBossCells", "bossStemCells", "forgeLevel",
+                   "forgeInvestedPlusPlus", "forgeInvestedS", "recyclingLevel", "goldReservesLevel", "damageMultiplierLock"] {
             XCTAssertNil(waiting.controls[id]?.preEntry, id)
         }
         let native = deadCellsFixtureState(pid: 1234, run: 12, values: ["curseCounter": .integer(0)],

@@ -178,13 +178,19 @@ class Session(OwnedDirectSession):
         owner = {"pid": self.peer.pid, "runId": live["runId"]}
         metric_owner = dict(owner, metricOwner=live["metricOwner"])
         assert isinstance(live["metricOwner"], int) and live["metricOwner"] > 0, live
-        scoped = {"gold", "cells", "health", "flasks", "curse", "levelTime", "malaise"}
-        for control, field in (("gold", "money"), ("cells", "cells"), ("health", "life"),
+        scoped = {"gold", "cells", "health", "maxHealth", "flasks", "curse", "levelTime", "malaise",
+                  "activeBossCells", "bossStemCells", "forgeLevel", "recyclingLevel", "goldReservesLevel"}
+        for control, field in (("gold", "money"), ("cells", "cells"), ("health", "life"), ("maxHealth", "maxLife"),
+                               ("activeBossCells", "activeBossCells"), ("bossStemCells", "bossStemCells"),
+                               ("forgeLevel", "forgeInvestedPlus"), ("recyclingLevel", "recyclingLevel"),
+                               ("goldReservesLevel", "goldReservesLevel"),
                                ("flasks", "healings"), ("curse", "curseCounter"), ("malaise", "heroInfection"),
                                ("levelTime", "gameTimeS"), ("freezeTimer", "stopGameTime"), ("gameSpeed", "gameSpeed")):
             expected_owner = metric_owner if control in scoped else owner
             assert controls[control]["value"] == values[field] and controls[control]["binding"] == expected_owner, (control, controls[control])
-        assert controls["health"]["maximum"] == values["maxLife"]
+        # The difficulty in use and the Boss Stem Cells owned bound each other.
+        assert controls["activeBossCells"]["ceiling"] == values["bossStemCells"]
+        assert controls["bossStemCells"]["minimum"] == values["activeBossCells"]
         ammo = live["ammunition"]["weapon1"]
         assert controls["ammo"]["value"] == ammo["current"] and controls["ammo"]["capacity"] == ammo["capacity"]
         assert controls["ammo"]["binding"] == dict(owner, slot="weapon1", token=ammo["token"])
@@ -256,7 +262,9 @@ def check_worker_live(live, pid, *, money=None, run=12, gameTimeS=321.25, stopGa
         "oneHitKills", "invisible", "rapidFire", "infiniteGold", "infiniteCells", "infiniteAmmo",
         "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed", "damageMultiplier",
         "cellsMultiplier", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance",
-        "ignoreDoorConditions", "extraJumps", "revealHidden",
+        "ignoreDoorConditions", "extraJumps", "revealHidden", "maxLife",
+        "bossStemCells", "forgeInvestedPlus", "forgeInvestedPlusPlus", "forgeInvestedS",
+        "recyclingLevel", "goldReservesLevel", "activeBossCells",
     }, rows
     assert values["cells"] == cells and values["life"] == 90 and values["maxLife"] == 100, values
     assert values["debt"] == 40 and values["curseCounter"] == curse and values["healings"] == healings
