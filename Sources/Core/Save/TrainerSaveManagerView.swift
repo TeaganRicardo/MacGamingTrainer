@@ -543,6 +543,45 @@ private struct TrainerSaveManagerRevealMark: View {
     }
 }
 
+/// Summary lines are independent display entries, not an account or slot identity.
+struct TrainerSaveBackupDetails: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let details: [String]
+
+    @MainActor
+    static func displayLines(_ details: [String], localization: TrainerLocalizationStore) -> [String] {
+        // Save descriptions may reserve their last line for the number of omitted summaries.
+        let omitted = details.last.flatMap { line -> Int? in
+            guard line.first == "+", let count = Int(line.dropFirst()), count > 0,
+                  line == "+\(count)" else { return nil }
+            return count
+        }
+        let summaries = omitted == nil ? details : Array(details.dropLast())
+        // Two entries can have the same slot name. A display-order number distinguishes
+        // those lines without implying that we know the underlying account.
+        var lines = summaries.count > 1 ? summaries.enumerated().map { "\($0.offset + 1). \($0.element)" } : summaries
+        if let omitted {
+            lines.append(localization.localized(omitted == 1 ? "host.save.summaryOmittedOne" : "host.save.summaryOmitted",
+                                                arguments: [String(omitted)]))
+        }
+        return lines
+    }
+
+    var body: some View {
+        let lines = Self.displayLines(details, localization: localization)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { entry in
+                Text(entry.element)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .help((lines + [localization.localized("host.save.summaryAvailability")]).joined(separator: "\n"))
+    }
+}
+
 /// What the backup is. Its controls follow their own state.
 private struct TrainerSaveManagerRow: View {
     let model: TrainerSaveManagerModel
@@ -586,10 +625,7 @@ private struct TrainerSaveManagerRow: View {
 
                     let localizedDetails = snapshot.displayDetails(for: localization.language.rawValue)
                     if !localizedDetails.isEmpty {
-                        Text(localizedDetails.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                        TrainerSaveBackupDetails(details: localizedDetails)
                     }
 
                     if !snapshot.valid {
