@@ -138,6 +138,7 @@
     "deadcells.live.installMissing": "找不到受支持的 Dead Cells Steam 安装。",
     "deadcells.live.unsupportedBuild": "当前 Dead Cells 版本暂不支持实时修改。",
     "deadcells.live.unsupportedPlatform": "Dead Cells 实时修改需要 macOS。",
+    "deadcells.live.attachDenied": "macOS 未允许连接。请重新连接，并在一分钟内批准它的请求。",
     "deadcells.live.ioError": "无法读取当前局。",
     "deadcells.live.malaiseUnavailable": "本局未启用疫病。",
     "deadcells.live.valueUnavailable": "当前局未提供这个数值。",

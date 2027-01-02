@@ -149,6 +149,7 @@ management = workbench["management"]
 assert {"profiles", "diagnostics", "saveEditor"} <= management.keys()
 assert management["diagnostics"]["passive"] == {"command": "diagnostics_passive"}
 assert {item["action"]["command"] for item in management["maintenance"]} == {"prepare", "restore"}
+assert all(item["confirm"] for item in management["maintenance"]), "the game's executable is replaced without a question"
 assert all(route in declared for route in ("list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"))
 rows = [row for section in workbench["sections"] for group in section["groups"] for row in group.get("rows", [])]
 rarity = next(row for row in rows if row["id"] == "boonRarityEnabled")

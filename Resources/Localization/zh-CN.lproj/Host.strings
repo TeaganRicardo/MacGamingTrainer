@@ -41,6 +41,7 @@
 "host.language.zhCN" = "简体中文";
 "host.language.en" = "English";
 "host.saveManagement" = "存档管理";
+"host.connect.approval" = "仍在连接。如果 macOS 询问是否允许调试，请在一分钟内批准。";
 "host.connectGame" = "连接游戏";
 "host.disconnectGame" = "断开游戏连接";
 "host.connected" = "已连接";

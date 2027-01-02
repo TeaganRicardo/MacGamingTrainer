@@ -622,6 +622,11 @@ private func verifyUnsupportedGame(_ source: TrainerPackModel, _ localization: T
         return model.hostCurrentIssues.first { $0.id == WorkbenchState.CurrentIssue.unsupportedGameID }
     }
     let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, supportedBuild: supported)
+    let translated = GamePackManifest.SupportedBuild(architecture: "x86_64", uuid: "", originalExecutableSHA256: "")
+    guard model.approvalDelay == nil, TrainerPackModel(workbench: plan, commands: source.commands, services: source.services,
+                                                       supportedBuild: translated).approvalDelay != nil else {
+        fail("Only a translated game can wait for the player's approval")
+    }
     for (installed, text) in [
         ("1.3.0 · Steam 300", TrainerTextToken(key: "host.gameBuild.other", arguments: ["1.3.0 · Steam 300", named])),
         (named, .init(key: "host.gameBuild.changed", arguments: [named])), ("", .init(key: "host.gameBuild.changed", arguments: [named])),

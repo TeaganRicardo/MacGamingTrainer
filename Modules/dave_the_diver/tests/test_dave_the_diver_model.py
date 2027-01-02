@@ -108,7 +108,8 @@ def check_plugin(worker, root):
     pack_manifest, pack_worker = seal_fixture_pack(module, declaration, worker, name="SetupPack")
     launchable, conflicting, newer = ("daveTheDiver.status.launchable", "daveTheDiver.status.conflict",
                                       "daveTheDiver.status.newerBackupRecord")
-    unsupported = "daveTheDiver.status.incompatible"
+    unsupported, first = "daveTheDiver.status.incompatible", "daveTheDiver.status.prepareFirst"
+    unprepared = "daveTheDiver.status.unprepared"
 
     def offers(prepare, restore, *issues, launch="launchOwned", entry=None):
         reply, = worker_exchange(pack_worker, pack_manifest, home, [dict(command="status", id="page")])
@@ -133,7 +134,17 @@ def check_plugin(worker, root):
                 assert grants == {}, grants
 
     # 1. Stock executable: prepare debug signature without touching Unity settings or installing a plug-in.
-    offers(None, launchable, entry=True)
+    offers(None, first, entry=True)
+    # Once it runs, the page says how to make it connect.
+    game = subprocess.Popen([str(executable)])
+    try:
+        reply, = worker_exchange(pack_worker, pack_manifest, home, [dict(command="status", id="running")])
+        page = reply["result"]["workbench"]
+        assert page["connectionMode"] == "offlineOnly" and page["detail"]["key"] == unprepared, page
+        assert [row["text"]["key"] for row in page["currentIssues"]] == [unprepared], page
+    finally:
+        game.terminate()
+        game.wait(timeout=5)
     # An ordinary launchable path is insufficient if the supported native
     # image's other installed files are no longer the verified build.
     dep.write_bytes(b"dep-changed")
