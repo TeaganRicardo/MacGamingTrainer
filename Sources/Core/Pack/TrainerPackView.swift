@@ -99,8 +99,8 @@ private struct TrainerPackSection: View {
         } content: {
             ForEach(section.groups.indices, id: \.self) { index in
                 switch section.groups[index] {
-                case .metrics(let metrics, let collapsed, let columns):
-                    TrainerMetricCards(metrics, columns: columns, isExpanded: !collapsed || expanded.wrappedValue) {
+                case .metrics(let metrics, let collapsed):
+                    TrainerMetricCards(metrics, isExpanded: !collapsed || expanded.wrappedValue) {
                         TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id)
                     }
                 case .rows(let rows):

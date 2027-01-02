@@ -831,7 +831,7 @@ extension WorkbenchState {
             guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw fail("duplicate or empty current issue ID") }
         }
         let preEntryIDs = Set(workbench.sections.flatMap(\.groups).flatMap { group -> [String] in
-            guard case .metrics(let metrics, _, _) = group else { return [] }
+            guard case .metrics(let metrics, _) = group else { return [] }
             return metrics.flatMap { metric in
                 [metric.edit == nil ? nil : metric.id, metric.maximumEdit?.id, metric.lock?.id].compactMap { $0 }
             }

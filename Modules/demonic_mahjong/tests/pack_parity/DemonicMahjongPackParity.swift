@@ -15,7 +15,7 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         func metric(_ id: String) -> GamePackWorkbench.Metric {
             for section in workbench.sections {
                 for group in section.groups {
-                    if case .metrics(let cards, _, _) = group,
+                    if case .metrics(let cards, _) = group,
                        let found = cards.first(where: { $0.id == id }) { return found }
                 }
             }

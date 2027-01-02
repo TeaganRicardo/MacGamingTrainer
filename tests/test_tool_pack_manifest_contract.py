@@ -1839,6 +1839,7 @@ done
                 "button": "referencePack.gold", "action": {"command": "status"},
                 "confirmation": {"title": "referencePack.health", "message": "referencePack.power.help"}}
             declared["sections"][1]["groups"][0]["rows"].append(confirm)
+            # Released packs carry a column count. Core accepts and ignores it.
             declared["sections"][0]["groups"][0]["columns"] = 5
             reseal(workbench, json.dumps(declared))
             self.run_tool("verify-pack", pack)
@@ -1888,12 +1889,6 @@ done
             metric(declared).update(style="clock")
             reseal(workbench, json.dumps(declared))
             self.run_tool("verify-pack", pack)
-            declared["sections"][0]["groups"][0]["columns"] = 0
-            reseal(workbench, json.dumps(declared))
-            verify_refused("needs one to five metric columns.")
-            declared["sections"][0]["groups"][0]["columns"] = 5.0
-            reseal(workbench, json.dumps(declared))
-            verify_refused("metric columns must be an integer token.")
 
             compact = json.loads(original)
             parent = own(compact, "enabled")

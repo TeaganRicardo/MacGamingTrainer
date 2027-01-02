@@ -444,7 +444,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     report()
 
     // The live request ID must advance even if pre-entry authority did not.
-    guard case .metrics(let cards, _, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }
+    guard case .metrics(let cards, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }
     let partial: [String: Any] = ["workbench": ["connected": false, "controls": ["current": [:]]]]
     func observePartial() -> BackendReply {
         var reply = BackendReply(requestID: UUID().uuidString, command: "status",
@@ -748,7 +748,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     model.choose(composed, for: input, in: pick, generation: model.inputGeneration(input, in: pick))
     guard model.actionIntent(pick).picks[input.id] == composed else { fail("the fresh menu could not pick a returned option") }
 
-    guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
+    guard case .metrics(let metrics, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     func limited(_ id: String, to fields: [String: Any], value: Double, edit: (UInt64) -> Void) -> Int {
         report(owner: "same")
         let generation = model.controlGeneration(id), before = edits().count

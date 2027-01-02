@@ -354,7 +354,7 @@ final class TrainerPackModel: TrainerHostModel {
         declaredRows = workbench.rows
         speedRow = declaredRows.first { $0.kind == .speed }
         metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [Metric] in
-            if case .metrics(let metrics, _, _) = group { return metrics }
+            if case .metrics(let metrics, _) = group { return metrics }
             return []
         }
         self.commands = commands
@@ -864,7 +864,7 @@ final class TrainerPackModel: TrainerHostModel {
             if let multiplier = row.multiplier { keep(multiplier.id, multiplier.action) }
         }
         for group in workbench.sections.flatMap(\.groups) {
-            guard case .metrics(let metrics, _, _) = group else { continue }
+            guard case .metrics(let metrics, _) = group else { continue }
             for metric in metrics where metric.style != .vital && metric.maximumEdit == nil {
                 if let edit = metric.edit { keep(metric.id, edit.action, offline: true) }
                 if let lock = metric.lock { keep(lock.id, lock.action, toggle: true, offline: true) }

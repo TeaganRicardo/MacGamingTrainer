@@ -16,7 +16,6 @@ func verifyMeasuredLayoutReflow() {
         @Published var label = "速度"
         @Published var fontSize: CGFloat = 12
         @Published var selected = false
-        @Published var card: CGFloat = 140
     }
     struct Panel: View {
         @ObservedObject var values: Values
@@ -52,7 +51,7 @@ func verifyMeasuredLayoutReflow() {
                         .frame(width: 140)
                     picker("wrap", selected: values.selected).fixedSize()
                 }
-                TrainerMetricGrid(columns: 3, minimumCardWidth: values.card) {
+                TrainerMetricGrid() {
                     ForEach(0..<3, id: \.self) { index in
                         TrainerTextField(title: "Value", text: .constant("1"), accessibilityIdentifier: "grid.\(index)")
                     }
@@ -121,14 +120,11 @@ func verifyMeasuredLayoutReflow() {
     }
     values.width = 620
     values.badge = 0
-    values.card = 240
-    waitWindow(host, message: "a wider minimum card alone reduces columns") { frame("grid.0").width == 304 }
     values.width = 320
     waitWindow(host, message: "width alone stacks the pairs and wraps the popup") {
         frame("right").minY >= frame("left").maxY && frame("wrap").minY >= frame("draft").maxY
     }
     values.width = 620
-    values.card = 140
     values.selected = false
     values.fontSize = 12
     values.label = "速度"

@@ -235,7 +235,7 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
 
         var body: some View {
             let titles = values.titles
-            TrainerMetricGrid(columns: 4) {
+            TrainerMetricGrid() {
                 TrainerVitalMetricCard(
                     title: titles[0], icon: .heart, tint: .red,
                     current: .constant(values.digits), maximum: .constant(values.digits),
@@ -988,7 +988,7 @@ struct DeclaredPackJourney {
         }
         let unobserved = observation(payload)
         let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }; return []
+            if case .metrics(let cards, _) = group { return cards }; return []
         }.first { $0.id == "health" }!
         // The established declaration accepts positive local grant metadata
         // only for editable metrics, not arbitrary controls or fake owners.
