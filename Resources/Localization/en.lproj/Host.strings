@@ -139,7 +139,7 @@
 "host.profile.replace" = "Replace";
 "host.profile.deleteNewer" = "Delete this newer-format profile?";
 "host.profile.exportFailed" = "Could not export the original profile.";
-"host.profile.revisionUnavailable" = "This module cannot verify safe profile replacement or deletion. Update the module before saving or deleting profiles.";
+"host.profile.revisionUnavailable" = "Update this module to save current settings (including replacements) or delete profiles safely. Loading, Export Original and Save a Copy are not affected.";
 "host.profile.revisionChanged" = "The profile changed since you reviewed it. Refresh the list and review it again.";
 "host.profile.damagedCopy" = "A copy of the damaged profile was kept at {0}.";
 "host.save.recoveryCopiesWarning" = "Recovery copies from an interrupted restore were found. Inspect these files before deciding whether to restore again.";
