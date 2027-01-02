@@ -90,6 +90,7 @@ struct HadesResidentProgram {
         case "lock_vital": keys = ["vital", "locked"]
         case "lock_rerolls": keys = ["locked"]
         case "add_trait": keys = ["trait", "rarity", "level"]; deferred = true
+        case "apply_aspect": keys = ["trait", "rarity"]; deferred = true
         case "add_chaos_pair": keys = ["blessing", "curse", "rarity", "encounters"]; deferred = true
         case "update_trait": keys = ["instanceId", "rarity", "level"]; deferred = true
         case "set_trait_uses": keys = ["instanceId", "uses"]; deferred = true

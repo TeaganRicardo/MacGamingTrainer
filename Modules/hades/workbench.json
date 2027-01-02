@@ -1117,6 +1117,21 @@
                 "confirmAdjustment": "hades.acquisition.confirmAdjusted"
               },
               {
+                "id": "applyAspect",
+                "button": "hades.forceEquipment",
+                "help": "hades.forceEquipmentHelp",
+                "action": {
+                  "command": "apply_aspect"
+                },
+                "inputIDs": [
+                  "exactSource",
+                  "exactTrait",
+                  "exactRarity"
+                ],
+                "subject": "exactTrait",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              },
+              {
                 "id": "acquireChaos",
                 "button": "host.control.acquire",
                 "action": {
@@ -1155,6 +1170,9 @@
                   "exactSource",
                   "exactTrait",
                   "acquireExact"
+                ],
+                [
+                  "applyAspect"
                 ]
               ],
               "settingsSubject": "exactTrait",

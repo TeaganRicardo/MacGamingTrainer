@@ -13,7 +13,7 @@ struct HadesCatalog {
     let resourceNames: [Data: [String: String]]
     private let common: Row
     private let descriptions: [String: Row]
-    private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
+    private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion", "aspect"]
 
     init(directory: URL) throws {
         func load<T>(_ name: String) throws -> T {
@@ -162,6 +162,7 @@ struct HadesPackTraitCatalog {
     private let entries: [String: Row]
     let acquisitionInputs: [String: Row]
     private let acquisitionSubjects: [String: [String]]
+    private let acquisitionActions: [String: [String: Row]]
     private let strings: [String: Names]
 
     struct Replacement {
@@ -172,7 +173,7 @@ struct HadesPackTraitCatalog {
     // The caller supplies its verified process ID; the catalogue itself
     // projects only game evidence and has no Backend storage dependency.
     func add(to report: inout Row, receipt: Row, observedPID: Int32? = nil, replacement: Replacement? = nil) {
-        report["lists"] = lists
+        report["lists"] = lists.merging([Self.aspectList: aspects(receipt)]) { _, held in held }
         var fields = report["controls"] as! [String: Row]
         fields.merge(controls(receipt, observedPID: observedPID, replacement: replacement)) { _, new in new }
         report["controls"] = fields
@@ -184,8 +185,22 @@ struct HadesPackTraitCatalog {
         return result
     }
 
+    /// The one list that depends on the run: an Aspect is marked while the
+    /// Hero holds something that the game never offers together with it.
+    static let aspectList = "exact:aspect"
+    private func aspects(_ receipt: Row) -> [Row] {
+        let held = Set((receipt["traits"] as? [Row] ?? []).compactMap { $0["name"] as? String })
+        return lists[Self.aspectList]!.map { row in
+            let unsuited = entries[row["id"] as! String]!["unsuitedTraits"] as! [String]
+            guard !held.isDisjoint(with: unsuited) else { return row }
+            return row.merging(["warnings": [Self.text("hades.warning.aspectUnsuited")]]) { _, new in new }
+        }
+    }
+
     private static func group(_ entry: Row) -> String {
         let kind = entry["kind"] as! String
+        // Several Aspects share one name, so their weapons head the sections.
+        if kind == "aspect" { return kind }
         let id = entry["id"] as! String
         if kind == "boon", entry["isDuo"] as? Bool == true { return "boon:duo" }
         let sources = entry["sources"] as? [String] ?? []
@@ -231,7 +246,7 @@ struct HadesPackTraitCatalog {
             return (language, try JSONDecoder().decode(Locale.self, from: bytes).entries)
         })
         self.strings = strings
-        let kindOrder = ["boon", "hammer", "temporary", "special", "keepsake", "companion"]
+        let kindOrder = ["boon", "hammer", "temporary", "special", "keepsake", "companion", "aspect"]
         let exact = entries.filter { kindOrder.contains($0["kind"] as! String) }
         let bySource = Dictionary(grouping: exact, by: Self.group)
         let sources = bySource.keys.sorted { left, right in
@@ -276,7 +291,8 @@ struct HadesPackTraitCatalog {
             })
         }
         lists["exactSources"] = sources.map { source in
-            ["id": source, "names": Self.groupNames(bySource[source]!.first!)]
+            source == "aspect" ? ["id": source, "title": Self.text("hades.aspect")]
+                : ["id": source, "names": Self.groupNames(bySource[source]!.first!)]
         }
         var exactVariants = [String: Row]()
         for source in sources {
@@ -308,9 +324,20 @@ struct HadesPackTraitCatalog {
             "chaosRarity": ["variants": rarityVariants(blessings), "choiceOrder": ["Common", "Rare", "Epic", "Heroic", "Duo", "Legendary"]],
             "chaosEncounters": ["selected": 3],
         ]
+        let aspects = bySource["aspect"]!.map { $0["id"] as! String }
         acquisitionSubjects = [
-            "acquireExact": exact.filter { $0["acquirable"] as? Bool != false }.map { $0["id"] as! String },
+            "acquireExact": exact.filter { $0["acquirable"] as? Bool != false && $0["kind"] as? String != "aspect" }
+                .map { $0["id"] as! String },
+            "applyAspect": aspects,
             "acquireChaos": blessings.filter { $0["acquirable"] as? Bool != false }.map { $0["id"] as! String },
+        ]
+        // An Aspect is applied to the equipped weapon, never acquired.
+        acquisitionActions = [
+            "acquireExact": Dictionary(uniqueKeysWithValues: aspects.map { ($0, ["hidden": true]) }),
+            "applyAspect": Dictionary(uniqueKeysWithValues: exact.map { entry in
+                (entry["id"] as! String, entry["kind"] as? String == "aspect"
+                    ? ["button": Self.text("hades.forceEquip")] : ["hidden": true])
+            }),
         ]
         controls["exactSource"]!["selected"] = sources.first
         controls["chaosBlessing"]!["selected"] = blessings.first?["id"]
@@ -329,6 +356,12 @@ struct HadesPackTraitCatalog {
         for (operation, subjects) in acquisitionSubjects {
             result[operation] = authority
             result[operation]!["allowedSubjects"] = ready ? subjects : []
+            result[operation]!["subjectActions"] = acquisitionActions[operation]
+        }
+        // The House and the Courtyard equip Aspects themselves; only a run needs this.
+        if ready, receipt["scene"] as? String != "run" {
+            result["applyAspect"]!["issue"] = Self.text("hades.error.forceEquipmentUnavailable")
+            result["applyAspect"]!["allowedSubjects"] = [String]()
         }
 
         let reported = ready ? receipt["traits"] as? [Row] ?? [] : []

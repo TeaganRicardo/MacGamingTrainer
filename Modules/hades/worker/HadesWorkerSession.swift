@@ -362,7 +362,7 @@ extension HadesWorkerSession {
                                           nextReceiptKey: mailbox.nextReceiptKey,
                                           deadline: deadline, current: current) { try send($0, action.rawValue, $1) }
         case .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait,
-             .addChaosPair, .openSellTraits:
+             .addChaosPair, .applyAspect, .openSellTraits:
             _ = try connection.traitAction(action, params: params, requestID: requestID, catalog: catalog,
                                            deadline: deadline, current: current) { id, step in
                 switch step {

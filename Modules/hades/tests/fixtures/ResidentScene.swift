@@ -132,6 +132,7 @@ enum ResidentScene {
             }
             if index == 0 && CommandLine.arguments.dropFirst(3).contains("--trait-contracts") {
                 try verifyTraitContracts(catalog: source.catalog, observed: observed)
+                try verifyAspects(catalog: source.catalog, directory: directory)
             }
             let receipt = reply["result"] as! [String: Any]
             let target = receipt["target"] as! [String: String]
@@ -237,6 +238,152 @@ enum ResidentScene {
         noReplacement(ambiguous)
         var reused = successor; reused["instanceId"] = "trait:ZeusWeaponTrait:1,4"
         try noReplacement(observation([sibling, reused]))
+    }
+
+    /// The recorded run supplies the Hero and room. Its Aspect, boon,
+    /// Keepsake and Companion are written here, as the resident reports them.
+    private static func verifyAspects(catalog: HadesCatalog, directory: URL) throws {
+        typealias Row = [String: Any]
+        let scenes = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: directory.appendingPathComponent("scenes.json"))) as! [Row]
+        func trait(_ name: String, _ member: Int, _ rarity: String) -> Row {
+            ["instanceId": "trait:\(name):\(member)", "name": name, "rarity": rarity, "level": 1]
+        }
+        let boon = trait("ZeusWeaponTrait", 2, "Rare"), keepsake = trait("ChaosBoonTrait", 3, "Epic")
+        let companion = trait("FuryAssistTrait", 4, "Common")
+        let old = trait("SwordBaseUpgradeTrait", 1, "Heroic"), new = trait("SwordConsecrationTrait", 5, "Epic")
+        let request: Row = ["trait": "SwordConsecrationTrait", "rarity": "Epic"]
+
+        struct Refused: Error { let code: String; let text: String }
+        /// Each case connects afresh, sends at most one command and polls it.
+        func apply(_ name: String, _ action: SelectedWorkerCommand = .applyAspect, params: Row = request,
+                   mounted: [Row], answer: [Row]) throws -> (ready: Bool, traits: [Row]?, sent: Int, refused: Refused?) {
+            let folder = directory.appendingPathComponent("aspect-" + name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var run = scenes.first { ($0["result"] as! Row)["scene"] as? String == "run" }!
+            var state = run["result"] as! Row
+            state["traits"] = mounted
+            run["result"] = state
+            run["__mgtReceipt"] = ["id": "", "method": "configure"]
+            try JSONSerialization.data(withJSONObject: [run]).write(to: folder.appendingPathComponent("scenes.json"))
+            let source = try RecordedScenes(dataDirectory: folder)
+            _ = try source.dispatch("connect", params: [:], requestID: "connect")
+            var frames = answer, sent = 0, sequence = UInt64(100), refused: Refused?
+            do {
+                _ = try source.connection.traitAction(action,
+                    params: params.merging(["target": ["heroId": source.connection.observed!.heroID]]) { own, _ in own },
+                    requestID: name, catalog: catalog, deadline: ContinuousClock.now.advanced(by: .seconds(5)),
+                    current: { source.owner }, exchange: { id, step in
+                        if case .submit(let command, let values) = step {
+                            sent += 1
+                            precondition(command == action && Set(values.keys) == ["target", "requestId", "trait", "rarity"], name)
+                        }
+                        var frame = frames.removeFirst()
+                        frame["id"] = id
+                        if let traits = frame.removeValue(forKey: "traits") {
+                            state["traits"] = traits
+                            frame["result"] = state
+                        }
+                        sequence += 1
+                        return .init(bytes: try JSONSerialization.data(withJSONObject: frame), sequence: sequence) {}
+                    })
+            } catch let error as WorkerFailure { refused = Refused(code: error.code, text: error.presentation) }
+            precondition(frames.isEmpty, name)
+            return (source.connection.ready, source.connection.observed?.fields["traits"] as? [Row], sent, refused)
+        }
+        func done(_ traits: [Row], started: Bool = true) -> [Row] {
+            [["state": "pending", "mutationStarted": false], ["state": "running", "mutationStarted": started],
+             ["state": "complete", "mutationStarted": started, "traits": traits]]
+        }
+        func failed(_ key: String, started: Bool = false) -> [Row] {
+            [["state": "error", "mutationStarted": started, "error": "[string \"resident\"]:7: hades.error." + key]]
+        }
+
+        let held = [old, boon, keepsake, companion]
+        for (name, mounted, answer) in [("switch", held, [new, boon, keepsake, companion]),
+                                        ("first", [boon], [boon, new])] {
+            let result = try apply(name, mounted: mounted, answer: done(answer))
+            precondition(result.refused == nil && result.ready && result.sent == 1, name)
+            precondition(NSArray(array: result.traits!).isEqual(answer), name)
+        }
+        // Choosing what is already applied changes nothing, and must say so.
+        let same = [new, boon, keepsake]
+        let unchanged = try apply("same", mounted: same, answer: done(same, started: false))
+        precondition(unchanged.refused == nil && unchanged.ready)
+
+        // None of these proves that the chosen Aspect replaced the old one.
+        var wrongRank = new; wrongRank["rarity"] = "Common"
+        var reused = new; reused["instanceId"] = "trait:SwordConsecrationTrait:1"
+        var borrowed = new; borrowed["instanceId"] = "trait:SwordConsecrationTrait:2"
+        for (name, answer) in [
+            ("kept-old", [old, boon, keepsake, companion]), ("both", [old, new, boon, keepsake, companion]),
+            ("wrong-rank", [wrongRank, boon, keepsake, companion]), ("reused", [reused, boon, keepsake, companion]),
+            ("borrowed", [borrowed, keepsake, companion]),
+            ("no-aspect", [boon, keepsake, companion]), ("lost-keepsake", [new, boon, companion]),
+            ("lost-companion", [new, boon, keepsake]), ("lost-boon", [new, keepsake, companion]),
+        ] {
+            let result = try apply(name, mounted: held, answer: done(answer))
+            precondition(result.refused?.code == "outcome_unknown" && !result.ready, name)
+        }
+
+        // The Aspect may change weapon effects while combat counters advance,
+        // but every existing boon, Hammer and permanent Chaos blessing stays.
+        let hammer = trait("SwordBackstabTrait", 8, "Common")
+        let chaos = trait("ChaosBlessingMeleeTrait", 9, "Rare")
+        let temporary = trait("TemporaryMoveSpeedTrait", 10, "Common")
+        var stack = trait("AthenaWeaponTrait", 6, "Rare")
+        stack["instanceId"] = "trait:AthenaWeaponTrait:6,7"
+        stack["level"] = 2
+        stack["memberRarities"] = ["6": "Rare", "7": ""]
+        stack["rarityOwner"] = "6"
+        var timed = boon; timed["remainingUses"] = 3; timed["cooldown"] = 2
+        var advanced = timed; advanced["remainingUses"] = 2; advanced["cooldown"] = 1
+        let upgraded = [old, timed, keepsake, companion, hammer, stack, chaos, temporary]
+        let survived = [new, advanced, keepsake, companion, hammer, stack, chaos]
+        let combat = try apply("combat-counters", mounted: upgraded, answer: done(survived))
+        precondition(combat.refused == nil && combat.ready && combat.sent == 1)
+        precondition(NSArray(array: combat.traits!).isEqual(survived))
+
+        var changedBoon = advanced; changedBoon["rarity"] = "Epic"
+        var replacedHammer = hammer; replacedHammer["instanceId"] = "trait:SwordBackstabTrait:11"
+        var changedStack = stack; changedStack["memberRarities"] = ["6": "Rare", "7": "Rare"]
+        let reducedStack = trait("AthenaWeaponTrait", 6, "Rare")
+        for (name, answer) in [
+            ("changed-boon-rank", [new, changedBoon, keepsake, companion, hammer, stack, chaos]),
+            ("lost-hammer", [new, advanced, keepsake, companion, stack, chaos]),
+            ("replaced-hammer", [new, advanced, keepsake, companion, replacedHammer, stack, chaos]),
+            ("changed-member-rank", [new, advanced, keepsake, companion, hammer, changedStack, chaos]),
+            ("reduced-boon-level", [new, advanced, keepsake, companion, hammer, reducedStack, chaos]),
+            ("lost-chaos-blessing", [new, advanced, keepsake, companion, hammer, stack]),
+        ] {
+            let result = try apply(name, mounted: upgraded, answer: done(answer))
+            precondition(result.refused?.code == "outcome_unknown" && !result.ready && result.sent == 1, name)
+        }
+
+        // A refusal before anything changed keeps the connection and says why.
+        for key in ["forceEquipmentUnavailable", "traitWeaponRequired"] {
+            let result = try apply(key, mounted: held, answer: failed(key))
+            precondition(result.refused?.text == "hades.error." + key && result.ready && result.sent == 1, key)
+        }
+        let late = try apply("late", mounted: held, answer: failed("outcomeUnknown", started: true))
+        precondition(late.refused?.code == "outcome_unknown" && !late.ready)
+
+        // Each command takes its own kinds only, and nothing is sent otherwise.
+        for (name, action, params) in [
+            ("boon", SelectedWorkerCommand.applyAspect, ["trait": "ZeusWeaponTrait", "rarity": "Epic"] as Row),
+            ("rank", .applyAspect, ["trait": "SwordConsecrationTrait", "rarity": "Duo"]),
+            ("unknown", .applyAspect, ["trait": "Unknown", "rarity": "Epic"]),
+            ("acquired", .addTrait, ["trait": "SwordConsecrationTrait", "rarity": "Epic", "level": 1]),
+        ] {
+            let result = try apply(name, action, params: params, mounted: held, answer: [])
+            precondition(result.refused?.code == "invalid_value" && result.sent == 0 && result.ready, name)
+        }
+
+        // The resident receives the Aspect before its rank.
+        let program = try HadesResidentProgram(directory: directory.appendingPathComponent("backend"))
+        let lua = try program.command("one", method: "apply_aspect", values: request.merging(["target": ["heroId": "hero"]]) { own, _ in own })
+        precondition(lua.hasSuffix(
+            "runtime.submit_trait_command('one','apply_aspect',table.pack(\"SwordConsecrationTrait\",\"Epic\")))"), lua)
     }
 }
 

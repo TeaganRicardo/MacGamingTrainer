@@ -30,9 +30,10 @@
       "Scripts/TraitTrayScripts.lua": "440b1a0bf2e81959b7e468428ae6695eb4c85df156d794fb1d9679dc204c5e7c",
       "Scripts/UIScripts.lua": "ef6dac3ca795f2de8ede6e6b586260e492cb4107766a9d4ae5c6553d0dd379a4",
       "Scripts/UpgradeChoice.lua": "de82d04b14ebf13f7793e41c6c8c16448ecf030a503174a31adab65f6c4fb2c1",
-      "Scripts/WeaponSets.lua": "2672ff2c4ab332b1e43645a26d9dcd95a46e385ec4367ef1511253e9986b73b7"
+      "Scripts/WeaponSets.lua": "2672ff2c4ab332b1e43645a26d9dcd95a46e385ec4367ef1511253e9986b73b7",
+      "Scripts/WeaponUpgradeData.lua": "f58d2d6153c5b4b242105b47b3f57e7201fe11526dbce7aaa574437e94a673d7"
     },
-    "method": "Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.",
+    "method": "Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; WeaponUpgradeData Aspects per weapon, with the boons and Hammer upgrades whose RequiredTrait, RequiredOneOfTraits, RequiredFalseTrait or RequiredFalseTraits never pair them; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.",
     "dataLoadContext": "Data chunks only; NPCData loads only PresetEventArgs before UnitSetData.NPCs. Unrelated Color, voice-line, GameData and ConstantsData tables are empty during extraction.",
     "descriptionValues": "Native text templates; runtime numeric substitutions are shown as ellipses."
   },
@@ -2007,6 +2008,45 @@
       }
     },
     {
+      "id": "BowBaseUpgradeTrait",
+      "kind": "aspect",
+      "textId": "BowBaseUpgradeTrait",
+      "names": {
+        "zh-CN": "扎格列欧斯形态",
+        "en": "Aspect of Zagreus"
+      },
+      "descriptions": {
+        "zh-CN": "索心弓最初以这种形态呈现。\n• 普通攻击造成暴击的几率： …%\n\n能掌控它和被它射穿的心藏同样坚韧，但前者远少于后者。",
+        "en": "The form in which the heart-seeking bow first revealed itself.\n• Critical Attack Chance: …%\n\nIt senses stalwart hearts, mostly to stop them but occasionally to be used."
+      },
+      "source": "BowWeapon",
+      "sources": [
+        "BowWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "BowBondBoostTrait",
+        "ShieldLoadAmmo_DionysusRangedTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
+      }
+    },
+    {
       "id": "BowBondBoostTrait",
       "kind": "hammer",
       "textId": "BowBondBoostTrait",
@@ -2035,6 +2075,48 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "BowBondTrait",
+      "kind": "aspect",
+      "textId": "BowBondTrait",
+      "names": {
+        "zh-CN": "罗摩形态",
+        "en": "Aspect of Rama"
+      },
+      "descriptions": {
+        "zh-CN": "你拥有了天神之弓沙兰迦，可以使出同甘共苦。\n• 同甘共苦 伤害： 普通攻击的…%\n\n这位保卫者的箭术仅是他众多无双本领之一。",
+        "en": "You have Celestial Sharanga, which can cause Shared Suffering.\n• Shared Suffering Damage: …% of Attack\n\nThe preserver's marksmanship is one of his many unequaled qualities."
+      },
+      "source": "BowWeapon",
+      "sources": [
+        "BowWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "BowConsecutiveBarrageTrait",
+        "BowPenetrationTrait",
+        "BowSecondaryFocusedFireTrait",
+        "BowTapFireTrait",
+        "ShieldLoadAmmo_DionysusRangedTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
       }
     },
     {
@@ -2162,6 +2244,46 @@
       }
     },
     {
+      "id": "BowLoadAmmoTrait",
+      "kind": "aspect",
+      "textId": "BowLoadAmmoTrait",
+      "names": {
+        "zh-CN": "赫拉形态",
+        "en": "Aspect of Hera"
+      },
+      "descriptions": {
+        "zh-CN": "投弹改为给下一次普通攻击附着血石，射中敌人时发动。\n• 血石掉落时间： … 秒\n\n天后的所作所为让人不敢与她接近。",
+        "en": "Your Cast loads Bloodstone into your next Attack, firing on impact.\n• Bloodstone Drop Time: … Sec.\n\nNone dared approach the queen of the gods, a reputation she cultivated."
+      },
+      "source": "BowWeapon",
+      "sources": [
+        "BowWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "BowBondBoostTrait",
+        "PoseidonAresProjectileTrait",
+        "RapidCastTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
+      }
+    },
+    {
       "id": "BowLongRangeDamageTrait",
       "kind": "hammer",
       "textId": "BowLongRangeDamageTrait",
@@ -2190,6 +2312,46 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "BowMarkHomingTrait",
+      "kind": "aspect",
+      "textId": "BowMarkHomingTrait",
+      "names": {
+        "zh-CN": "喀戎形态",
+        "en": "Aspect of Chiron"
+      },
+      "descriptions": {
+        "zh-CN": "最后被普通攻击击中的敌人，将短暂成为特殊攻击自动追踪的目标。\n• 特殊攻击的箭矢数目： … → …\n\n当它诞生时，半人马族首领便确认了它的神力。",
+        "en": "Your Special automatically seeks the foe last struck by your Attack.\n• Max Shots per Special: … → …\n\nWhen first it was fashioned, the centaur lord himself affirmed its might."
+      },
+      "source": "BowWeapon",
+      "sources": [
+        "BowWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "BowBondBoostTrait",
+        "BowSecondaryFocusedFireTrait",
+        "ShieldLoadAmmo_DionysusRangedTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "索心弓",
+        "en": "Heart-Seeking Bow"
       }
     },
     {
@@ -4259,6 +4421,44 @@
       }
     },
     {
+      "id": "DislodgeAmmoTrait",
+      "kind": "aspect",
+      "textId": "DislodgeAmmoTrait",
+      "names": {
+        "zh-CN": "波塞冬形态",
+        "en": "Aspect of Poseidon"
+      },
+      "descriptions": {
+        "zh-CN": "特殊攻击击中附有 血石 的敌人时，会使其 血石 掉落。\n• 投弹伤害： …%\n\n这把剑的第一位主人在统治海洋之前，就喜欢兴风作浪。",
+        "en": "Your Special dislodges Bloodstone from foes.\n• Cast Damage: …%\n\nEven before he ruled the seas, the blade's first bearer liked making a splash."
+      },
+      "source": "SwordWeapon",
+      "sources": [
+        "SwordWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SwordConsecrationBoostTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      }
+    },
+    {
       "id": "DistanceDamageTrait",
       "kind": "keepsake",
       "textId": "DistanceDamageTrait",
@@ -4620,6 +4820,44 @@
       }
     },
     {
+      "id": "FistBaseUpgradeTrait",
+      "kind": "aspect",
+      "textId": "FistBaseUpgradeTrait",
+      "names": {
+        "zh-CN": "扎格列欧斯形态",
+        "en": "Aspect of Zagreus"
+      },
+      "descriptions": {
+        "zh-CN": "双子之拳最初以这种形态呈现。\n• 闪避几率： …%\n\n双子之拳从属于它们的主人，但它俩之间的羁绊才最为强烈。",
+        "en": "The form in which the twin fists first revealed themselves.\n• Dodge Chance: …%\n\nThe twin fists are bound to their bearer, but most fiercely to each other."
+      },
+      "source": "FistWeapon",
+      "sources": [
+        "FistWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "FistDetonateBoostTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
+      }
+    },
+    {
       "id": "FistChargeSpecialTrait",
       "kind": "hammer",
       "textId": "FistChargeSpecialTrait",
@@ -4741,6 +4979,47 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "FistDetonateTrait",
+      "kind": "aspect",
+      "textId": "FistDetonateTrait",
+      "names": {
+        "zh-CN": "吉尔伽美什形态",
+        "en": "Aspect of Gilgamesh"
+      },
+      "descriptions": {
+        "zh-CN": "持有恩奇都之爪，其冲刺上勾拳可使敌人致残。\n• 致残伤害: …\n\n这位半神王继承了半兽人的凶蛮的力量与坚强的内心。",
+        "en": "You have the Claws of Enkidu, whose Dash-Upper can Maim foes.\n• Maim Damage: …\n\nThe god-king inherited the beast-man's savage strength and stout heart."
+      },
+      "source": "FistWeapon",
+      "sources": [
+        "FistWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "FistAttackFinisherTrait",
+        "FistHeavyAttackTrait",
+        "FistReachAttackTrait",
+        "FistSpecialFireballTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
       }
     },
     {
@@ -4958,6 +5237,86 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "FistVacuumTrait",
+      "kind": "aspect",
+      "textId": "FistVacuumTrait",
+      "names": {
+        "zh-CN": "塔罗斯形态",
+        "en": "Aspect of Talos"
+      },
+      "descriptions": {
+        "zh-CN": "特殊攻击变为磁力勾拳：可以拉动敌人，拉动伤害为 … 。\n• 磁化敌人受普通攻击与投弹伤害增加： …%\n\n这对拳套适应了青铜巨人庞大的骨架，成为了巨人的力量源泉。",
+        "en": "Your Special becomes Magnetic Cutter; its pull deals … damage.\n• Magnetized Attack & Cast Bonus: …%\n\nPower filled the bronze giant as they conformed to its massive frame."
+      },
+      "source": "FistWeapon",
+      "sources": [
+        "FistWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "FistChargeSpecialTrait",
+        "FistDetonateBoostTrait",
+        "FistSpecialFireballTrait",
+        "FistTeleportSpecialTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
+      }
+    },
+    {
+      "id": "FistWeaveTrait",
+      "kind": "aspect",
+      "textId": "FistWeaveTrait",
+      "names": {
+        "zh-CN": "得墨忒尔形态",
+        "en": "Aspect of Demeter"
+      },
+      "descriptions": {
+        "zh-CN": "以普通攻击击中敌人 … 次之后，下一次特殊攻击可以瞬间多次打击。\n• 特殊攻击增加打击次数： …\n\n她有培育生命的力量，自然也需要它们夺走生命的力量相配合。",
+        "en": "After landing … strikes, your next Special hits more times.\n• Bonus Special Hits: …\n\nThey were a natural fit; her power to bring life, their power to take it."
+      },
+      "source": "FistWeapon",
+      "sources": [
+        "FistWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "FistDetonateBoostTrait",
+        "FistSpecialLandTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "双子之拳",
+        "en": "Twin Fists"
       }
     },
     {
@@ -5325,6 +5684,48 @@
       }
     },
     {
+      "id": "GunBaseUpgradeTrait",
+      "kind": "aspect",
+      "textId": "GunBaseUpgradeTrait",
+      "names": {
+        "zh-CN": "扎格列欧斯形态",
+        "en": "Aspect of Zagreus"
+      },
+      "descriptions": {
+        "zh-CN": "狮鹫弩炮最初以这种形态呈现。\n• 弹药量增加： +…\n\n狮鹫的形象庄严高贵，掩盖了它的真实意图，却掩盖不了它的力量。",
+        "en": "The form in which the adamant rail first revealed itself.\n• Bonus Ammo Capacity: +…\n\nThe image of the noble gryphon belies its true intent but not its power."
+      },
+      "source": "GunWeapon",
+      "sources": [
+        "GunWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "GunLoadedGrenadeBoostTrait",
+        "GunLoadedGrenadeInfiniteAmmoTrait",
+        "GunLoadedGrenadeLaserTrait",
+        "GunLoadedGrenadeSpeedTrait",
+        "GunLoadedGrenadeWideTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
+      }
+    },
+    {
       "id": "GunChainShotTrait",
       "kind": "hammer",
       "textId": "GunChainShotTrait",
@@ -5477,6 +5878,48 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "GunGrenadeSelfEmpowerTrait",
+      "kind": "aspect",
+      "textId": "GunGrenadeSelfEmpowerTrait",
+      "names": {
+        "zh-CN": "厄里斯形态",
+        "en": "Aspect of Eris"
+      },
+      "descriptions": {
+        "zh-CN": "被自己的特殊攻击击中后，所有攻击造成更高伤害。效果持续 4 秒。\n• 伤害加成： …%\n\n纷争女神曾带着它潜逃，就因为它具有毁灭性的诱惑。",
+        "en": "For 4 Sec. after absorbing your Special's blast, deal more damage.\n• Bonus Damage: …%\n\nStrife herself once stole away with it, such was its destructive allure."
+      },
+      "source": "GunWeapon",
+      "sources": [
+        "GunWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "GunLoadedGrenadeBoostTrait",
+        "GunLoadedGrenadeInfiniteAmmoTrait",
+        "GunLoadedGrenadeLaserTrait",
+        "GunLoadedGrenadeSpeedTrait",
+        "GunLoadedGrenadeWideTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
       }
     },
     {
@@ -5697,6 +6140,53 @@
       }
     },
     {
+      "id": "GunLoadedGrenadeTrait",
+      "kind": "aspect",
+      "textId": "GunLoadedGrenadeTrait",
+      "names": {
+        "zh-CN": "路西法形态",
+        "en": "Aspect of Lucifer"
+      },
+      "descriptions": {
+        "zh-CN": "你获得伊甸之火，可以射出威力巨大的地狱烈焰。\n• 地狱烈焰 爆炸伤害： …\n\n从天堂跌落的时候，他满腔怒火，尽其所能地进行还击。",
+        "en": "You have Igneus Eden, which launches volatile Hellfire.\n• Hellfire Blast Damage: …\n\nAs he fell from grace, he nonetheless fought back in all his defiant fury."
+      },
+      "source": "GunWeapon",
+      "sources": [
+        "GunWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "ArtemisRushTrait",
+        "GunChainShotTrait",
+        "GunExplodingSecondaryTrait",
+        "GunGrenadeClusterTrait",
+        "GunGrenadeDropTrait",
+        "GunHeavyBulletTrait",
+        "GunHomingBulletTrait",
+        "GunInfiniteAmmoTrait",
+        "GunMinigunTrait",
+        "GunShotgunTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
+      }
+    },
+    {
       "id": "GunLoadedGrenadeWideTrait",
       "kind": "hammer",
       "textId": "GunLoadedGrenadeWideTrait",
@@ -5725,6 +6215,48 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "GunManualReloadTrait",
+      "kind": "aspect",
+      "textId": "GunManualReloadTrait",
+      "names": {
+        "zh-CN": "赫斯提亚形态",
+        "en": "Aspect of Hestia"
+      },
+      "descriptions": {
+        "zh-CN": "手动 装弹 后，下一次攻击将得到强化。\n• 强化攻击基础伤害： …\n\n在她成为灶神之前，她专门研究另一种火。",
+        "en": "After you manually Reload, your next shot is empowered.\n• Empowered Shot Base Damage: …\n\nBefore she was goddess of the hearth, she specialized in another type of fire."
+      },
+      "source": "GunWeapon",
+      "sources": [
+        "GunWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "GunLoadedGrenadeBoostTrait",
+        "GunLoadedGrenadeInfiniteAmmoTrait",
+        "GunLoadedGrenadeLaserTrait",
+        "GunLoadedGrenadeSpeedTrait",
+        "GunLoadedGrenadeWideTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "狮鹫坚炮",
+        "en": "Adamant Rail"
       }
     },
     {
@@ -7543,6 +8075,52 @@
       }
     },
     {
+      "id": "ShieldBaseUpgradeTrait",
+      "kind": "aspect",
+      "textId": "ShieldBaseUpgradeTrait",
+      "names": {
+        "zh-CN": "扎格列欧斯形态",
+        "en": "Aspect of Zagreus"
+      },
+      "descriptions": {
+        "zh-CN": "混沌之盾最初以这种形态呈现。\n• 普通攻击与冲刺攻击伤害： +…\n\n盾上那副消瘦的面孔有时会颤抖，仿佛是要说话一样。",
+        "en": "The form in which the shield of chaos first revealed itself.\n• Attack & Dash-Strike Damage: +…\n\nSometimes the bone-etched visage shudders as though it means to speak."
+      },
+      "source": "ShieldWeapon",
+      "sources": [
+        "ShieldWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "ShieldLoadAmmoBoostTrait",
+        "ShieldLoadAmmo_AphroditeRangedTrait",
+        "ShieldLoadAmmo_AresRangedTrait",
+        "ShieldLoadAmmo_ArtemisRangedTrait",
+        "ShieldLoadAmmo_AthenaRangedTrait",
+        "ShieldLoadAmmo_DemeterRangedTrait",
+        "ShieldLoadAmmo_DionysusRangedTrait",
+        "ShieldLoadAmmo_PoseidonRangedTrait",
+        "ShieldLoadAmmo_ZeusRangedTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
+      }
+    },
+    {
       "id": "ShieldBashDamageTrait",
       "kind": "hammer",
       "textId": "ShieldBashDamageTrait",
@@ -7790,6 +8368,56 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "ShieldLoadAmmoTrait",
+      "kind": "aspect",
+      "textId": "ShieldLoadAmmoTrait",
+      "names": {
+        "zh-CN": "贝奥武夫形态",
+        "en": "Aspect of Beowulf"
+      },
+      "descriptions": {
+        "zh-CN": "你获得奈格灵之盾，但会承受…%伤害。\n• 巨龙怒袭 伤害加成与范围加成： …%\n\n要是这位武士之王的利剑也能提供这样的保护就好了。",
+        "en": "You have Naegling's Board, but take …% damage.\n• Dragon Rush Bonus Damage & Area: …%\n\nWould that the stalwart warrior-king's sword offered similar protection."
+      },
+      "source": "ShieldWeapon",
+      "sources": [
+        "ShieldWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "AmmoReclaimTrait",
+        "AphroditeRangedBonusTrait",
+        "AphroditeRangedTrait",
+        "AresHomingTrait",
+        "AresRangedTrait",
+        "ArtemisAmmoExitTrait",
+        "ArtemisRangedTrait",
+        "AthenaRangedTrait",
+        "BlizzardOrbTrait",
+        "CastBackstabTrait",
+        "DemeterRangedTrait",
+        "RapidCastTrait",
+        "ZeusRangedTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
       }
     },
     {
@@ -8096,6 +8724,53 @@
       }
     },
     {
+      "id": "ShieldRushBonusProjectileTrait",
+      "kind": "aspect",
+      "textId": "ShieldRushBonusProjectileTrait",
+      "names": {
+        "zh-CN": "卡俄斯形态",
+        "en": "Aspect of Chaos"
+      },
+      "descriptions": {
+        "zh-CN": "使用奔牛冲撞技能后，你的下一个特殊攻击技能将投射多个盾牌。\n• 投盾奖励： …\n\n所有甘泉来自原始的地下深渊；只有一件精美的物品作证。",
+        "en": "After your Bull Rush, your next Special throws multiple Shields.\n• Bonus Shields Thrown: …\n\nAll sprang from the primordial depths; only one artifact bore witness."
+      },
+      "source": "ShieldWeapon",
+      "sources": [
+        "ShieldWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "ShieldLoadAmmoBoostTrait",
+        "ShieldLoadAmmo_AphroditeRangedTrait",
+        "ShieldLoadAmmo_AresRangedTrait",
+        "ShieldLoadAmmo_ArtemisRangedTrait",
+        "ShieldLoadAmmo_AthenaRangedTrait",
+        "ShieldLoadAmmo_DemeterRangedTrait",
+        "ShieldLoadAmmo_DionysusRangedTrait",
+        "ShieldLoadAmmo_PoseidonRangedTrait",
+        "ShieldLoadAmmo_ZeusRangedTrait",
+        "ShieldThrowElectiveCharge"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
+      }
+    },
+    {
       "id": "ShieldRushProjectileTrait",
       "kind": "hammer",
       "textId": "ShieldRushProjectileTrait",
@@ -8279,6 +8954,55 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "ShieldTwoShieldTrait",
+      "kind": "aspect",
+      "textId": "ShieldTwoShieldTrait",
+      "names": {
+        "zh-CN": "宙斯形态",
+        "en": "Aspect of Zeus"
+      },
+      "descriptions": {
+        "zh-CN": "特殊攻击替换成风暴之盾。\n• 风暴之盾每次造成基础伤害： …\n\n自从成为奥林匹斯之王，他再也无所畏惧。",
+        "en": "Your Special becomes Blitz Disc.\n• Blitz Disc Base Damage per Hit: …\n\nOnce he became king of the Olympians, he truly had nothing left to fear."
+      },
+      "source": "ShieldWeapon",
+      "sources": [
+        "ShieldWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "ShieldLoadAmmoBoostTrait",
+        "ShieldLoadAmmo_AphroditeRangedTrait",
+        "ShieldLoadAmmo_AresRangedTrait",
+        "ShieldLoadAmmo_ArtemisRangedTrait",
+        "ShieldLoadAmmo_AthenaRangedTrait",
+        "ShieldLoadAmmo_DemeterRangedTrait",
+        "ShieldLoadAmmo_DionysusRangedTrait",
+        "ShieldLoadAmmo_PoseidonRangedTrait",
+        "ShieldLoadAmmo_ZeusRangedTrait",
+        "ShieldThrowElectiveCharge",
+        "ShieldThrowFastTrait",
+        "ShieldThrowRushTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "混沌之盾",
+        "en": "Shield of Chaos"
       }
     },
     {
@@ -8547,6 +9271,44 @@
       }
     },
     {
+      "id": "SpearBaseUpgradeTrait",
+      "kind": "aspect",
+      "textId": "SpearBaseUpgradeTrait",
+      "names": {
+        "zh-CN": "扎格列欧斯形态",
+        "en": "Aspect of Zagreus"
+      },
+      "descriptions": {
+        "zh-CN": "永恒之矛最初以这种形态呈现。\n• 特殊攻击伤害、射程、速度加成： …%\n\n它的形状反映了主人的真面目，同时也隐藏了自身的真相。",
+        "en": "The form in which the eternal spear first revealed itself.\n• Special Damage, Range, & Speed: …%\n\nIts shape reflects its bearer's true self, hiding its own all the while."
+      },
+      "source": "SpearWeapon",
+      "sources": [
+        "SpearWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SpearSpinTravelDurationTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
+      }
+    },
+    {
       "id": "SpearDashMultiStrike",
       "kind": "hammer",
       "textId": "SpearDashMultiStrike",
@@ -8702,6 +9464,47 @@
       }
     },
     {
+      "id": "SpearSpinTravel",
+      "kind": "aspect",
+      "textId": "SpearSpinTravel",
+      "names": {
+        "zh-CN": "关羽形态",
+        "en": "Aspect of Guan Yu"
+      },
+      "descriptions": {
+        "zh-CN": "持有冷艳锯，但你的 生命上限 和 治疗 会降低。\n• 生命上限与回复惩罚： …%\n\n这位虎将出生入死，只为一统天下。",
+        "en": "You have the Frost Fair Blade, but your Max Life and Healing are reduced.\n• Max Life & Healing: …%\n\nA mighty general shall battle with unmatched ferocity to unite his people."
+      },
+      "source": "SpearWeapon",
+      "sources": [
+        "SpearWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SpearAutoAttack",
+        "SpearThrowBounce",
+        "SpearThrowCritical",
+        "SpearThrowExplode"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
+      }
+    },
+    {
       "id": "SpearSpinTravelDurationTrait",
       "kind": "hammer",
       "textId": "SpearSpinTravelDurationTrait",
@@ -8730,6 +9533,47 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "SpearTeleportTrait",
+      "kind": "aspect",
+      "textId": "SpearTeleportTrait",
+      "names": {
+        "zh-CN": "阿喀琉斯形态",
+        "en": "Aspect of Achilles"
+      },
+      "descriptions": {
+        "zh-CN": "使用 特殊攻击 后，可以用 冲锋陷阵 取回你的矛。\n• 冲锋陷阵后的伤害加成： …%\n\n希腊第一勇士不论远近作战，都所向披靡。",
+        "en": "After your Special, you can retrieve your Spear with Raging Rush.\n• Post-Rush Bonus Damage: …%\n\nThe greatest of the Greeks was peerless in battle, up close and from afar."
+      },
+      "source": "SpearWeapon",
+      "sources": [
+        "SpearWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SpearSpinTravelDurationTrait",
+        "SpearThrowBounce",
+        "SpearThrowElectiveCharge",
+        "SpearThrowExplode"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
       }
     },
     {
@@ -8885,6 +9729,45 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "SpearWeaveTrait",
+      "kind": "aspect",
+      "textId": "SpearWeaveTrait",
+      "names": {
+        "zh-CN": "哈迪斯形态",
+        "en": "Aspect of Hades"
+      },
+      "descriptions": {
+        "zh-CN": "横扫攻击升级为神罚攻击。\n• 神罚后伤害加成: …%\n\n冥王丢弃了永恒之矛，去寻找更强大的武器。",
+        "en": "Your Spin Attack becomes Punishing Sweep.\n• Punishing Bonus Damage: …%\n\nThe god of the dead discarded the eternal spear for a larger counterpart."
+      },
+      "source": "SpearWeapon",
+      "sources": [
+        "SpearWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SpearAutoAttack",
+        "SpearSpinTravelDurationTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "永恒之矛",
+        "en": "Eternal Spear"
       }
     },
     {
@@ -9051,6 +9934,44 @@
       }
     },
     {
+      "id": "SwordBaseUpgradeTrait",
+      "kind": "aspect",
+      "textId": "SwordBaseUpgradeTrait",
+      "names": {
+        "zh-CN": "扎格列欧斯形态",
+        "en": "Aspect of Zagreus"
+      },
+      "descriptions": {
+        "zh-CN": "冥界之刃首先以这种形态展现。\n• 额外攻击与移动速度： …%\n\n如此神剑必然蠢蠢欲动，怎能沉寂万年。",
+        "en": "The form in which the blade of the underworld first revealed itself.\n• Bonus Attack Speed & Move Speed: …%\n\nA blade such as this seeks not to remain idle for more than an aeon or two."
+      },
+      "source": "SwordWeapon",
+      "sources": [
+        "SwordWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SwordConsecrationBoostTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      }
+    },
+    {
       "id": "SwordBlinkTrait",
       "kind": "hammer",
       "textId": "SwordBlinkTrait",
@@ -9110,6 +10031,84 @@
       "sourceGroupNames": {
         "zh-CN": "狄德勒斯之锤",
         "en": "Daedalus Hammer"
+      }
+    },
+    {
+      "id": "SwordConsecrationTrait",
+      "kind": "aspect",
+      "textId": "SwordConsecrationTrait",
+      "names": {
+        "zh-CN": "亚瑟形态",
+        "en": "Aspect of Arthur"
+      },
+      "descriptions": {
+        "zh-CN": "持有王者之圣剑可增加生命上限 +50生命上限。\n• 光环可减免伤害: …%.\n\n勇武治下的王国，可得一时和平，但也不免灭亡。",
+        "en": "You have Holy Excalibur, and +…Max Life to your Life Total.\n• Aura Damage Reduction: …%\n\nPeace and destruction await a kingdom governed by the rule of might."
+      },
+      "source": "SwordWeapon",
+      "sources": [
+        "SwordWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SwordCriticalTrait",
+        "SwordHeavySecondStrikeTrait",
+        "SwordTwoComboTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      }
+    },
+    {
+      "id": "SwordCriticalParryTrait",
+      "kind": "aspect",
+      "textId": "SwordCriticalParryTrait",
+      "names": {
+        "zh-CN": "涅墨西斯形态",
+        "en": "Aspect of Nemesis"
+      },
+      "descriptions": {
+        "zh-CN": "使用特殊攻击后，普通攻击可能会产生暴击伤害，并持续 … 秒。\n• 额外暴击几率： …%\n\n倪克斯的一个女儿曾用这把剑消灭暴徒。",
+        "en": "For … Sec. after your Special, your Attack may deal Critical damage.\n• Bonus Critical Chance: …%\n\nOne of Nyx's daughters once brandished the blade against the arrogant."
+      },
+      "source": "SwordWeapon",
+      "sources": [
+        "SwordWeapon"
+      ],
+      "sourceNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
+      },
+      "rarities": [
+        "Common",
+        "Rare",
+        "Epic",
+        "Heroic",
+        "Legendary"
+      ],
+      "supportsLevel": false,
+      "isDuo": false,
+      "slot": "",
+      "unsuitedTraits": [
+        "SwordConsecrationBoostTrait"
+      ],
+      "sourceGroupNames": {
+        "zh-CN": "冥界之刃",
+        "en": "Stygian Blade"
       }
     },
     {
@@ -12189,25 +13188,9 @@
     }
   },
   "traitDescriptions": {
-    "BowBaseUpgradeTrait": {
-      "zh-CN": "索心弓最初以这种形态呈现。\n• 普通攻击造成暴击的几率： …%\n\n能掌控它和被它射穿的心藏同样坚韧，但前者远少于后者。",
-      "en": "The form in which the heart-seeking bow first revealed itself.\n• Critical Attack Chance: …%\n\nIt senses stalwart hearts, mostly to stop them but occasionally to be used."
-    },
-    "BowBondTrait": {
-      "zh-CN": "你拥有了天神之弓沙兰迦，可以使出同甘共苦。\n• 同甘共苦 伤害： 普通攻击的…%\n\n这位保卫者的箭术仅是他众多无双本领之一。",
-      "en": "You have Celestial Sharanga, which can cause Shared Suffering.\n• Shared Suffering Damage: …% of Attack\n\nThe preserver's marksmanship is one of his many unequaled qualities."
-    },
     "BowDashFanTrait": {
       "zh-CN": "冲刺攻击发射…枚箭矢，可对小范围内的敌人造成…伤害。",
       "en": "Your Dash-Strike fires … shots for … damage in a short-range spread."
-    },
-    "BowLoadAmmoTrait": {
-      "zh-CN": "投弹改为给下一次普通攻击附着血石，射中敌人时发动。\n• 血石掉落时间： … 秒\n\n天后的所作所为让人不敢与她接近。",
-      "en": "Your Cast loads Bloodstone into your next Attack, firing on impact.\n• Bloodstone Drop Time: … Sec.\n\nNone dared approach the queen of the gods, a reputation she cultivated."
-    },
-    "BowMarkHomingTrait": {
-      "zh-CN": "最后被普通攻击击中的敌人，将短暂成为特殊攻击自动追踪的目标。\n• 特殊攻击的箭矢数目： … → …\n\n当它诞生时，半人马族首领便确认了它的神力。",
-      "en": "Your Special automatically seeks the foe last struck by your Attack.\n• Max Shots per Special: … → …\n\nWhen first it was fashioned, the centaur lord himself affirmed its might."
     },
     "BowRandomExplosionTrait": {
       "zh-CN": "按住普通攻击以在周围产生小型爆炸，并造成 … 伤害。",
@@ -12253,29 +13236,9 @@
       "zh-CN": "所有的物品价格变为 -…% 卡戎金币（仅限本次脱逃）。",
       "en": "All items can be purchased for -…% Charon's Obol(this escape attempt)."
     },
-    "DislodgeAmmoTrait": {
-      "zh-CN": "特殊攻击击中附有 血石 的敌人时，会使其 血石 掉落。\n• 投弹伤害： …%\n\n这把剑的第一位主人在统治海洋之前，就喜欢兴风作浪。",
-      "en": "Your Special dislodges Bloodstone from foes.\n• Cast Damage: …%\n\nEven before he ruled the seas, the blade's first bearer liked making a splash."
-    },
-    "FistBaseUpgradeTrait": {
-      "zh-CN": "双子之拳最初以这种形态呈现。\n• 闪避几率： …%\n\n双子之拳从属于它们的主人，但它俩之间的羁绊才最为强烈。",
-      "en": "The form in which the twin fists first revealed themselves.\n• Dodge Chance: …%\n\nThe twin fists are bound to their bearer, but most fiercely to each other."
-    },
     "FistChargeAttackTrait": {
       "zh-CN": "长按普通攻击使出强击并提升50%伤害。",
       "en": "Hold Attack for a blow that can Power Strike for +50% damage."
-    },
-    "FistDetonateTrait": {
-      "zh-CN": "持有恩奇都之爪，其冲刺上勾拳可使敌人致残。\n• 致残伤害: …\n\n这位半神王继承了半兽人的凶蛮的力量与坚强的内心。",
-      "en": "You have the Claws of Enkidu, whose Dash-Upper can Maim foes.\n• Maim Damage: …\n\nThe god-king inherited the beast-man's savage strength and stout heart."
-    },
-    "FistVacuumTrait": {
-      "zh-CN": "特殊攻击变为磁力勾拳：可以拉动敌人，拉动伤害为 … 。\n• 磁化敌人受普通攻击与投弹伤害增加： …%\n\n这对拳套适应了青铜巨人庞大的骨架，成为了巨人的力量源泉。",
-      "en": "Your Special becomes Magnetic Cutter; its pull deals … damage.\n• Magnetized Attack & Cast Bonus: …%\n\nPower filled the bronze giant as they conformed to its massive frame."
-    },
-    "FistWeaveTrait": {
-      "zh-CN": "以普通攻击击中敌人 … 次之后，下一次特殊攻击可以瞬间多次打击。\n• 特殊攻击增加打击次数： …\n\n她有培育生命的力量，自然也需要它们夺走生命的力量相配合。",
-      "en": "After landing … strikes, your next Special hits more times.\n• Bonus Special Hits: …\n\nThey were a natural fit; her power to bring life, their power to take it."
     },
     "GiftHealthTrait": {
       "zh-CN": "捡起 蜜露 时，获得 生命上限。\n• 生命上限增加： +…生命上限",
@@ -12284,10 +13247,6 @@
     "GodModeTrait": {
       "zh-CN": "在神力模式下，减免所受的各种伤害。\n• 减免伤害： …%",
       "en": "You are resistant to all sources of damage while in God Mode.\n• Damage Resistance: …%"
-    },
-    "GunBaseUpgradeTrait": {
-      "zh-CN": "狮鹫弩炮最初以这种形态呈现。\n• 弹药量增加： +…\n\n狮鹫的形象庄严高贵，掩盖了它的真实意图，却掩盖不了它的力量。",
-      "en": "The form in which the adamant rail first revealed itself.\n• Bonus Ammo Capacity: +…\n\nThe image of the noble gryphon belies its true intent but not its power."
     },
     "GunConsecutiveFireTrait": {
       "zh-CN": "普通攻击连续射击分别造成+…伤害。",
@@ -12304,18 +13263,6 @@
     "GunFinalBulletTrait": {
       "zh-CN": "普通攻击打光子弹时，弹匣中的最后一发子弹可造成…%伤害。",
       "en": "Your last Attack before depleting your ammo deals …% damage."
-    },
-    "GunGrenadeSelfEmpowerTrait": {
-      "zh-CN": "被自己的特殊攻击击中后，所有攻击造成更高伤害。效果持续 4 秒。\n• 伤害加成： …%\n\n纷争女神曾带着它潜逃，就因为它具有毁灭性的诱惑。",
-      "en": "For 4 Sec. after absorbing your Special's blast, deal more damage.\n• Bonus Damage: …%\n\nStrife herself once stole away with it, such was its destructive allure."
-    },
-    "GunLoadedGrenadeTrait": {
-      "zh-CN": "你获得伊甸之火，可以射出威力巨大的地狱烈焰。\n• 地狱烈焰 爆炸伤害： …\n\n从天堂跌落的时候，他满腔怒火，尽其所能地进行还击。",
-      "en": "You have Igneus Eden, which launches volatile Hellfire.\n• Hellfire Blast Damage: …\n\nAs he fell from grace, he nonetheless fought back in all his defiant fury."
-    },
-    "GunManualReloadTrait": {
-      "zh-CN": "手动 装弹 后，下一次攻击将得到强化。\n• 强化攻击基础伤害： …\n\n在她成为灶神之前，她专门研究另一种火。",
-      "en": "After you manually Reload, your next shot is empowered.\n• Empowered Shot Base Damage: …\n\nBefore she was goddess of the hearth, she specialized in another type of fire."
     },
     "HarvestBoonTrait": {
       "zh-CN": "若干祝福变为普通，然后每…场遭遇战提升稀有度。\n…",
@@ -12349,10 +13296,6 @@
       "zh-CN": "每当收集 黑暗 时，回复其数量 …% 的 生命值。",
       "en": "Whenever you gain Darkness, restore Life for …% of the amount."
     },
-    "ShieldBaseUpgradeTrait": {
-      "zh-CN": "混沌之盾最初以这种形态呈现。\n• 普通攻击与冲刺攻击伤害： +…\n\n盾上那副消瘦的面孔有时会颤抖，仿佛是要说话一样。",
-      "en": "The form in which the shield of chaos first revealed itself.\n• Attack & Dash-Strike Damage: +…\n\nSometimes the bone-etched visage shudders as though it means to speak."
-    },
     "ShieldBashReflectTrait": {
       "zh-CN": "进行反弹时，普通攻击产生 …% 的伤害。",
       "en": "Your Attack deals …% damage when you Deflect."
@@ -12364,14 +13307,6 @@
     "ShieldDamageReductionTrait": {
       "zh-CN": "你受到的伤害降低 …%。",
       "en": "You take …% less damage."
-    },
-    "ShieldLoadAmmoTrait": {
-      "zh-CN": "你获得奈格灵之盾，但会承受…%伤害。\n• 巨龙怒袭 伤害加成与范围加成： …%\n\n要是这位武士之王的利剑也能提供这样的保护就好了。",
-      "en": "You have Naegling's Board, but take …% damage.\n• Dragon Rush Bonus Damage & Area: …%\n\nWould that the stalwart warrior-king's sword offered similar protection."
-    },
-    "ShieldRushBonusProjectileTrait": {
-      "zh-CN": "使用奔牛冲撞技能后，你的下一个特殊攻击技能将投射多个盾牌。\n• 投盾奖励： …\n\n所有甘泉来自原始的地下深渊；只有一件精美的物品作证。",
-      "en": "After your Bull Rush, your next Special throws multiple Shields.\n• Bonus Shields Thrown: …\n\nAll sprang from the primordial depths; only one artifact bore witness."
     },
     "ShieldRushPunchTrait": {
       "zh-CN": "奔牛冲撞改为短距离冲击，可造成 … 伤害。",
@@ -12389,25 +13324,9 @@
       "zh-CN": "按住特殊攻击以快速投掷，击中时产生区域伤害。",
       "en": "Hold Special to throw rapidly, dealing area damage on impact."
     },
-    "ShieldTwoShieldTrait": {
-      "zh-CN": "特殊攻击替换成风暴之盾。\n• 风暴之盾每次造成基础伤害： …\n\n自从成为奥林匹斯之王，他再也无所畏惧。",
-      "en": "Your Special becomes Blitz Disc.\n• Blitz Disc Base Damage per Hit: …\n\nOnce he became king of the Olympians, he truly had nothing left to fear."
-    },
-    "SpearBaseUpgradeTrait": {
-      "zh-CN": "永恒之矛最初以这种形态呈现。\n• 特殊攻击伤害、射程、速度加成： …%\n\n它的形状反映了主人的真面目，同时也隐藏了自身的真相。",
-      "en": "The form in which the eternal spear first revealed itself.\n• Special Damage, Range, & Speed: …%\n\nIts shape reflects its bearer's true self, hiding its own all the while."
-    },
     "SpearSpinAura": {
       "zh-CN": "你的横扫攻击会在 1.2 秒的时间内在一定区域持续造成伤害。",
       "en": "Your Spin Attack continues dealing damage in the area for 1.2 Sec."
-    },
-    "SpearSpinTravel": {
-      "zh-CN": "持有冷艳锯，但你的 生命上限 和 治疗 会降低。\n• 生命上限与回复惩罚： …%\n\n这位虎将出生入死，只为一统天下。",
-      "en": "You have the Frost Fair Blade, but your Max Life and Healing are reduced.\n• Max Life & Healing: …%\n\nA mighty general shall battle with unmatched ferocity to unite his people."
-    },
-    "SpearTeleportTrait": {
-      "zh-CN": "使用 特殊攻击 后，可以用 冲锋陷阵 取回你的矛。\n• 冲锋陷阵后的伤害加成： …%\n\n希腊第一勇士不论远近作战，都所向披靡。",
-      "en": "After your Special, you can retrieve your Spear with Raging Rush.\n• Post-Rush Bonus Damage: …%\n\nThe greatest of the Greeks was peerless in battle, up close and from afar."
     },
     "SpearThrowFarRangeDamage": {
       "zh-CN": "特殊攻击将对远距离的敌人最大产生 …% 的伤害。",
@@ -12417,29 +13336,13 @@
       "zh-CN": "特殊攻击会不断地对周围的敌人造成…伤害，直到你将其收回为止。",
       "en": "Your Special repeatedly deals … damage around it, until you recall."
     },
-    "SpearWeaveTrait": {
-      "zh-CN": "横扫攻击升级为神罚攻击。\n• 神罚后伤害加成: …%\n\n冥王丢弃了永恒之矛，去寻找更强大的武器。",
-      "en": "Your Spin Attack becomes Punishing Sweep.\n• Punishing Bonus Damage: …%\n\nThe god of the dead discarded the eternal spear for a larger counterpart."
-    },
     "SuperTemporaryBoonRarityTrait": {
       "zh-CN": "你找到的下几个祝福会提升稀有度。\n• 剩余次数： …",
       "en": "The next several Boons you find have upgraded Rarity.\n• Boons Remaining: …"
     },
-    "SwordBaseUpgradeTrait": {
-      "zh-CN": "冥界之刃首先以这种形态展现。\n• 额外攻击与移动速度： …%\n\n如此神剑必然蠢蠢欲动，怎能沉寂万年。",
-      "en": "The form in which the blade of the underworld first revealed itself.\n• Bonus Attack Speed & Move Speed: …%\n\nA blade such as this seeks not to remain idle for more than an aeon or two."
-    },
-    "SwordConsecrationTrait": {
-      "zh-CN": "持有王者之圣剑可增加生命上限 +50生命上限。\n• 光环可减免伤害: …%.\n\n勇武治下的王国，可得一时和平，但也不免灭亡。",
-      "en": "You have Holy Excalibur, and +…Max Life to your Life Total.\n• Aura Damage Reduction: …%\n\nPeace and destruction await a kingdom governed by the rule of might."
-    },
     "SwordConsecutiveFirstStrikeTrait": {
       "zh-CN": "砍杀每连续击中敌人一次，都可造成+10 伤害。",
       "en": "Your Slash deals +10 damage for each consecutive hit to a foe."
-    },
-    "SwordCriticalParryTrait": {
-      "zh-CN": "使用特殊攻击后，普通攻击可能会产生暴击伤害，并持续 … 秒。\n• 额外暴击几率： …%\n\n倪克斯的一个女儿曾用这把剑消灭暴徒。",
-      "en": "For … Sec. after your Special, your Attack may deal Critical damage.\n• Bonus Critical Chance: …%\n\nOne of Nyx's daughters once brandished the blade against the arrogant."
     },
     "SwordRandomExplosionTrait": {
       "zh-CN": "你的普通攻击会在周围产生小型爆炸，并造成 … 伤害。",
