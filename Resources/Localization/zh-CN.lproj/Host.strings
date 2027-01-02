@@ -234,7 +234,7 @@
 "host.hotkeys.help" = "点击快捷键，再按下新的组合键。已被占用的组合键会与另一个功能互换。更改只保留到本应用关闭；要长期保留，请保存到配置。Esc 取消捕获；支持 Control / Option / Shift / Command 与数字、字母、方向键、F 键等组合。";
 "host.hotkeys.pressNew" = "按下新快捷键…";
 "host.hotkeys.unrecognized" = "无法识别该按键，请换一个组合。";
-"host.hotkeys.captureUnavailable" = "无法开始捕获快捷键，请重新打开快捷键设置后重试。";
+"host.hotkeys.captureUnavailable" = "无法开始捕获快捷键，请重试。";
 "host.hotkeys.listenerFailed" = "快捷键监听初始化失败（{0}）。";
 "host.hotkeys.registrationFailed" = "部分快捷键注册失败，可能已被系统或其他应用占用：{0}";
 "host.lock.currentValue" = "锁定生效时维持此数值。";

@@ -162,15 +162,9 @@ package struct TrainerShortcutSettingsView: View {
 
     private var issueText: String? {
         if let issue = capture.issue {
-            switch issue {
-            case .unrecognized:
-                return localization.localized("host.hotkeys.unrecognized")
-            case .conflict(let chord, let actionID):
-                let title = entries.first(where: { $0.id == actionID })?.title ?? actionID
-                return localization.localized("host.hotkeys.conflict", arguments: [chord, title])
-            case .rejected(let key):
-                return localization.string(key)
-            }
+            return localization.string(issue.text { actionID in
+                entries.first(where: { $0.id == actionID })?.title ?? actionID
+            })
         }
         guard let failure = registrationFailure else { return nil }
         switch failure {

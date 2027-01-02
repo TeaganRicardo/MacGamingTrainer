@@ -48,6 +48,11 @@ extension TrainerPackModel {
         }
     }
 
+    func canAssignShortcut(_ id: String) -> Bool {
+        guard !following.ending, let entry = shortcuts.entries.first(where: { $0.action.rawValue == id }) else { return false }
+        return !shortcuts.isFixed(entry)
+    }
+
     func setShortcut(_ id: String, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
         guard let entry = shortcuts.entries.first(where: { $0.action.rawValue == id }) else {
             return .rejected(messageKey: "host.hotkeys.unrecognized")

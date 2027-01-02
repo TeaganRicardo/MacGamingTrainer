@@ -796,7 +796,8 @@ extension MountedPackParity {
                 let accessibility = nativeAccessibilityControls(self.host)
                 accessibilityCount = accessibility.count
                 badgeFrames = accessibility.compactMap {
-                    guard $0.role == "AXStaticText", let owner = shortcutOwners[$0.text ?? ""], !$0.frame.isEmpty else { return nil }
+                    guard $0.role == "AXButton", let owner = shortcutOwners[$0.text ?? ""],
+                          $0.identifier == "trainer.shortcut.badge." + owner, !$0.frame.isEmpty else { return nil }
                     return (owner, $0.frame)
                 }
                 overflow += badgeFrames.compactMap { outside($0.1) ? ("shortcut " + $0.0, $0.1) : nil }
@@ -838,6 +839,33 @@ extension MountedPackParity {
             }
         }
 
+        if let paired = model.workbench.rows.first(where: { $0.pairedAction?.shortcut == true }),
+           let action = paired.pairedAction {
+            let id = "trainer.shortcut.badge." + action.id
+            let originalSpeed = model.shortcutText("increaseGameSpeed")
+            window.makeKeyAndOrderFront(nil)
+            wait("the paired shortcut's actual window") { NSApp.keyWindow === self.window }
+            wait("the paired shortcut's native field") { self.field("trainer.percent." + paired.id + ".field") != nil }
+            if let field = field("trainer.percent." + paired.id + ".field") { field.scrollToVisible(field.bounds) }
+            wait("the paired action owns its shortcut badge") {
+                self.control(id)?.role == "AXButton" && self.control(id)?.enabled == true
+                    && self.control(id)?.text == model.shortcutText(action.id)
+            }
+            require(control("trainer.shortcut.badge." + paired.id) == nil, "the percentage field owns its paired action's shortcut")
+            let originalBadgeWidth = control(id)!.frame.width
+            press(id)
+            wait("a paired shortcut records directly without changing its long badge width") {
+                self.control(id)?.text == self.localization.localized("host.hotkeys.pressNew")
+                    && abs((self.control(id)?.frame.width ?? 0) - originalBadgeWidth) < 1
+            }
+            NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 105)!)
+            wait("the paired shortcut receives its own new chord") {
+                model.shortcutText(action.id) == "F13" && self.control(id)?.text == "F13"
+            }
+            require(model.shortcutText("increaseGameSpeed") == originalSpeed, "a paired edit changed the speed shortcut")
+        }
         require(model.shortcuts.applyProfile(originalProfile) == .applied, "cannot restore original shortcuts")
         model.shortcutsChanged()
         model.expandedSections.members = expanded
