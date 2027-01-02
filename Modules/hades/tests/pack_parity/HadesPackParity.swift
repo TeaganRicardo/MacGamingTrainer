@@ -244,8 +244,9 @@ enum HadesPackParity: MountedPackParityOwner {
         }
         select("chaosCurse", in: "acquireChaos")
         check("detached-chaos", chaos: true)
-        // An Aspect has its own button, on its own line, in place of Acquire.
+        // A picked Aspect has its own button, on its own line, in place of Acquire.
         select("exactSource", in: "applyAspect") { $0 == "aspect" }
+        select("exactTrait", in: "applyAspect")
         check("detached-aspect", aspect: true)
         select("exactSource", in: "acquireExact") { $0 != "aspect" }
         let detached = try JSONSerialization.jsonObject(with: JSONEncoder().encode(model.state!)) as! [String: Any]
