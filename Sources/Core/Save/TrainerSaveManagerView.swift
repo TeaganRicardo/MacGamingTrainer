@@ -548,37 +548,24 @@ struct TrainerSaveBackupDetails: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let details: [String]
 
-    @MainActor
-    static func displayLines(_ details: [String], localization: TrainerLocalizationStore) -> [String] {
-        // Save descriptions may reserve their last line for the number of omitted summaries.
-        let omitted = details.last.flatMap { line -> Int? in
-            guard line.first == "+", let count = Int(line.dropFirst()), count > 0,
-                  line == "+\(count)" else { return nil }
-            return count
-        }
-        let summaries = omitted == nil ? details : Array(details.dropLast())
-        // Two entries can have the same slot name. A display-order number distinguishes
-        // those lines without implying that we know the underlying account.
-        var lines = summaries.count > 1 ? summaries.enumerated().map { "\($0.offset + 1). \($0.element)" } : summaries
-        if let omitted {
-            lines.append(localization.localized(omitted == 1 ? "host.save.summaryOmittedOne" : "host.save.summaryOmitted",
-                                                arguments: [String(omitted)]))
-        }
-        return lines
-    }
-
     var body: some View {
-        let lines = Self.displayLines(details, localization: localization)
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { entry in
-                Text(entry.element)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(details.enumerated()), id: \.offset) { entry in
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if details.count > 1 {
+                        // Distinguish repeated names by display order only. Keep the
+                        // actual detail intact, including legacy strings like "+2".
+                        Text("\(entry.offset + 1).")
+                    }
+                    Text(entry.element)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .help((lines + [localization.localized("host.save.summaryAvailability")]).joined(separator: "\n"))
+        .help((details + [localization.localized("host.save.summaryAvailability")]).joined(separator: "\n"))
     }
 }
 
