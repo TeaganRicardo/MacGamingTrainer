@@ -63,7 +63,7 @@ Dispatch [Publish](../../.github/workflows/release.yml) on the same final `main`
 
 [Publication](../../Tools/publish_tested_release.sh) verifies source/tag identity, versions, inner bytes, native signatures, SDK and entitlements before claiming any selected tag. It never rebuilds or re-signs. Core tags are `vX.Y.Z` (or `vX.Y.Z+bN`); `pack-GAME_ID-vX.Y.Z` tags are never repository Latest. Protect both tag formats. On failure inspect the remote tag, release/draft and retained artifacts. Recover with the original accepted bytes; never overwrite or move a tag. A changed candidate needs a new verified version.
 
-Each release page states the supported game version and the App version it needs. Then write for players:
+Each release page states the supported game version and the App build it was tested with. Then write for players:
 
 - Add a short "What changed" in English and Chinese to the release page with `gh release edit TAG --notes-file FILE`, keeping the published facts. Name what a player sees, not commits.
 - Update the versions in [README](../../README.md#download) and its [Chinese page](../README.zh-CN.md).

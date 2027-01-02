@@ -95,7 +95,7 @@ class PackManifestContractTests(unittest.TestCase):
                 (module / "module.json").write_text(json.dumps(raw))
             pin = repo / "tests/fixtures/core_compatibility/release.json"
             pin.parent.mkdir(parents=True)
-            pin.write_text(json.dumps({"id": "core", "version": "1.2.3"}))
+            pin.write_text(json.dumps({"id": "core", "version": "1.2.3", "build": "4", "tag": "v1.2.3+b4"}))
             tool_dir = repo / "Tools"
             tool_dir.mkdir()
             (tool_dir / "prepare_release_artifact.sh").write_text(
@@ -110,7 +110,7 @@ class PackManifestContractTests(unittest.TestCase):
             alpha = repo / "Modules/alpha/module.json"
             raw = json.loads(alpha.read_bytes())
             raw["packVersion"] = "1.10.0"
-            raw["supportedBuild"] = json.loads((ROOT / "Modules/hades2/module.json").read_bytes())["supportedBuild"]
+            raw["supportedBuild"] = {"bundleVersion": "1234", "steamBuildID": "5678"}
             alpha.write_text(json.dumps(raw))
             git("add", ".")
             git("commit", "-qm", "candidate", "--no-gpg-sign")
@@ -291,8 +291,9 @@ else: raise AssertionError(sys.argv)
                 notes = upload[upload.index("--notes") + 1]
                 self.assertIn("https://github.com/fixture/repository#download", notes)
                 # A player reads which game and App a module is for before downloading it.
-                self.assertEqual("Needs App 1.2.3 or later. Update the App first." in notes, target[0] == "pack")
-                self.assertEqual("The module for Alpha 143476 (Steam build 25481925)." in notes, target == ["pack", "alpha"])
+                tested = "Tested with [App 1.2.3 (build 4)](https://github.com/fixture/repository/releases/tag/v1.2.3+b4)."
+                self.assertEqual(tested in notes, target[0] == "pack")
+                self.assertEqual("The module for Alpha 1234 (Steam build 5678)." in notes, target == ["pack", "alpha"])
                 self.assertNotIn("--target", upload)
                 self.assertEqual(upload[-2:], [latest, digest])
                 self.assertEqual(Path(artifact).read_bytes(), before)

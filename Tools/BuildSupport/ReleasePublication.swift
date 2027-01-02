@@ -38,9 +38,11 @@ enum BuildIndependentRelease {
                 let game = (build["buildVersion"] ?? build["bundleVersion"]) as? String
                 let supported = game.map { version in version + (steam.map { " (\($0))" } ?? "") } ?? steam
                 lines = ["The module for \(displayName)" + (supported.map { " \($0). It cannot connect to another version of the game." } ?? ".")]
-                // The published App that this module was tested with.
+                // The published App that admitted this module. Two builds can share a version.
                 let app = try MGTBuildManifest.json(BuildIO.root.appendingPathComponent("tests/fixtures/core_compatibility/release.json"))
-                lines.append("Needs App \(try MGTBuildManifest.string(app["version"], "App version")) or later. Update the App first.")
+                let version = try MGTBuildManifest.string(app["version"], "App version")
+                let number = try MGTBuildManifest.string(app["build"], "App build"), tag = try MGTBuildManifest.string(app["tag"], "App tag")
+                lines.append("Tested with [App \(version) (build \(number))](https://\(repository)/releases/tag/\(tag)). If your App is older, update it first.")
             }
             lines += ["[How to install](https://\(repository)#download) · [安装说明](https://\(repository)/blob/main/docs/README.zh-CN.md)",
                       "Requires macOS \(minimumMacOS) or later (\(architectures.joined(separator: ", "))).", "Source: \(revision)"]

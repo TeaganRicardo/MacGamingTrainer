@@ -24,7 +24,7 @@ You need a Mac with Apple silicon, macOS 26 or later, and the game's Mac version
 
 Each link opens a page. Under Assets, take the file that ends in `.zip`. You do not need the `.sha256` file.
 
-A module can only connect to the game version in the table. To see yours, right-click the game in Steam, choose Properties, then Updates, and look for the Build ID. Save backups work with other versions too.
+A module can only connect to the game version in the table. To see yours, right-click the game in Steam, choose Properties, then Updates, and look for the Build ID. Save backups need no connection, so you can still make them with another version. The save editor may not open that version's saves.
 
 ## Install
 
