@@ -9,6 +9,7 @@ func verifyMeasuredLayoutReflow() {
     verifyEmptyPopupSizes()
     verifyLongLabeledRow()
     verifyLongInlineShortcuts()
+    verifyIdealMetricGrid()
 
     final class Values: ObservableObject {
         @Published var width: CGFloat = 620
@@ -131,6 +132,52 @@ func verifyMeasuredLayoutReflow() {
     waitWindow(host, message: "returning to the original content restores every frame") { names.map(frame) == initial }
     check(names.allSatisfy { find($0, in: host) === controls[$0] } && field.currentEditor() === editor
           && editor.string == "007", "reflow replaced controls or the active draft")
+}
+
+/// The ideal proposal and its resolved placement must agree even when all
+/// four cards have intrinsic widths smaller than the normal column minimum.
+@MainActor
+private func verifyIdealMetricGrid() {
+    struct Marker: NSViewRepresentable {
+        let name: String
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            view.identifier = .init(name)
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+
+    let host = NSHostingView(rootView: TrainerMetricGrid() {
+        ForEach(0..<4, id: \.self) { index in
+            Color.clear.frame(width: 100, height: 80)
+                .background { Marker(name: "ideal.\(index)") }
+        }
+    }
+    .fixedSize(horizontal: true, vertical: true)
+    .background { Marker(name: "ideal.grid") }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 900, height: 300),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func find(_ name: String, in view: NSView) -> NSView? {
+        if view.identifier?.rawValue == name { return view }
+        return view.subviews.lazy.compactMap { find(name, in: $0) }.first
+    }
+    let expectedWidth = 4 * max(100, TrainerMetricCardSize.minimumWidth) + 3 * TrainerMetricGrid.spacing
+    waitWindow(host, message: "the ideal metric grid measures and places one complete row") {
+        guard let grid = find("ideal.grid", in: host) else { return false }
+        let bounds = grid.convert(grid.bounds, to: host)
+        let cards = (0..<4).compactMap { find("ideal.\($0)", in: host) }
+            .map { $0.convert($0.bounds, to: host) }
+        return cards.count == 4 && abs(bounds.width - expectedWidth) <= 1 && abs(bounds.height - 80) <= 1
+            && cards.allSatisfy { abs($0.minY - bounds.minY) <= 1 && bounds.insetBy(dx: -1, dy: -1).contains($0) }
+            && zip(cards, cards.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 }
+    }
 }
 
 /// Natural-width shortcut text must stay whole. A legal long chord can
