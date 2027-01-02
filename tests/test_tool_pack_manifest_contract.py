@@ -1578,7 +1578,7 @@ done
                 "Unknown field in pack: when": lambda plan: row(plan)["action"]["offline"].update(when="menu"),
                 # Metric styles.
                 "invalid String value gauge": lambda plan: metric(plan).update(style="gauge"),
-                "health must use the percent style and percent bounds together": lambda plan: metric(plan, 2).update(style="percent"),
+                "arrows must use the percent style and percent bounds together": lambda plan: metric(plan, 3).update(style="percent"),
                 "power must use the percent style and percent bounds together": lambda plan: metric(plan, 4).pop("edit"),
                 "Unknown workbench count next to percent":
                     lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
@@ -1671,6 +1671,9 @@ done
                                                  "oldGift": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"}}]}
             sample = json.loads(original)
             sample["shortcuts"] = layout
+            # They may also have cards that only show a number.
+            metric(sample).pop("edit")
+            metric(sample, 2).pop("maximumEdit")
             reseal(workbench, json.dumps(sample))
             self.run_tool("verify-pack", pack)
             original_layout = layout.copy()

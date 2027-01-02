@@ -50,6 +50,16 @@ PROGRESSION_FIELDS = (
     integer('progression', 'goldReservesLevel', 5),
 )
 
+# ItemMetaManager.permanentItems rows that User.br_numGot counts.
+BOSS_RUNES = tuple(f"BossRune{index}" for index in range(1, 6))
+# Collector upgrades counted by getRecycleCount and getMetaMoneyCount.
+PROFILE_UPGRADES = {
+    "recyclingLevel": ("Recycling1", "Recycling2"),
+    "goldReservesLevel": ("Money1", "Money2", "Money3", "Money4", "Money5"),
+}
+# ForgeLegendary iterates native tier IDs 1 (+), 2 (++), and 3 (S).
+FORGE_TIERS = {"forgeInvestedPlus": 1, "forgeInvestedPlusPlus": 2, "forgeInvestedS": 3}
+
 PERMANENT_RUNES = ("LadderKey", "TeleportKey", "BreakableGroundKey", "WallJumpKey")
 RUNE_STATUS_KEYS = ("available", "owned", "active")
 RUNE_STATE = (
@@ -131,13 +141,7 @@ _EFFECT_OPERATIONS = {
 EDITABLE = {
     field.name: (_EFFECT_OPERATIONS.get(field.name, index), field)
     for index, field in enumerate(FIELDS, 1)
-    if field not in (*PROGRESSION_FIELDS, *RUNE_STATE, JUMP_OVERRIDE)
-    and field.name
-    not in {
-        'maxLife',
-        'noMalaise',
-        'activeBossCells',
-    }
+    if field not in (*RUNE_STATE, JUMP_OVERRIDE) and field.name != 'noMalaise'
 }
 SESSION_PLACEHOLDER = "/private/tmp/mgt-dc-00000000"
 REQUEST_HEADER = Struct("<iiiii")
@@ -150,6 +154,9 @@ REMOVE_AFFIX = 105
 REVEAL_MAP = 106
 ACTIVATE_TELEPORTERS = 160
 SPAWN_ENEMY = 107
+# The area's shown kills are its total minus its remaining counter; the overlay
+# writes that counter in the scene given as the request target.
+SET_AREA_KILLS = 174
 TAKE_EXIT = 108
 CLEAR_ROOM = 110
 ADD_SCROLL = 111
@@ -164,7 +171,10 @@ SET_METRIC_LOCK = 173
 RUN_LOCKS = (*SCROLL_ITEMS, "curseCounter", "scrollFragments")
 # Ordinary values with one current run/actor/inventory owner. The static edit
 # uses expected_target; a RUN_LOCKS command carries the same token as four bytes.
-METRIC_OWNER_FIELDS = ("life", "cells", "money", "healings", *RUN_LOCKS, "gameTimeS", "extraJumps", "heroInfection")
+# The owner token also covers the profile, so the saved values below use it too.
+PROFILE_EDITS = ("activeBossCells", *(field.name for field in PROGRESSION_FIELDS))
+METRIC_OWNER_FIELDS = ("life", "maxLife", "cells", "money", "healings", *RUN_LOCKS, "gameTimeS", "extraJumps",
+                       "heroInfection", *PROFILE_EDITS)
 FACTOR_LOCKS = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
 # APPLY_PREFERENCES uses three more bits after the three loot percentages
 # to distinguish explicitly pinned neutral factors from released controls.

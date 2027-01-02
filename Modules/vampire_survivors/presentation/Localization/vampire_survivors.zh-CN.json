@@ -78,7 +78,7 @@
     "vampireSurvivors.metric.runCoins": "本局金币",
     "vampireSurvivors.metric.runCoins.help": "设置本局已收集的金币。",
     "vampireSurvivors.metric.kills": "击杀数",
-    "vampireSurvivors.metric.kills.help": "当前对局已击败的敌人数量（只读）。",
+    "vampireSurvivors.metric.kills.help": "设置本局已击败的敌人数量，怪物图鉴与解锁会以此计数。",
     "vampireSurvivors.metric.adventureStars": "冒险星",
     "vampireSurvivors.metric.adventureStars.help": "设置所有冒险共用的冒险星，会写入游戏存档。",
     "vampireSurvivors.metric.revivals": "复活机会",

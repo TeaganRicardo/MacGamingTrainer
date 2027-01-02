@@ -355,7 +355,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
-    /// A number card. Without `edit` it only shows a reading.
+    /// A number card. Released packs may leave out `edit`, or a vital's `maximumEdit`,
+    /// and Core still shows that reading. The builder refuses both in current sources.
     public struct Metric: Decodable, Hashable, Sendable, Identifiable {
         public enum Style: String, Decodable, Sendable {
             case count

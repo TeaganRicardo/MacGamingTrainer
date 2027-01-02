@@ -107,11 +107,11 @@ static int32_t points(void *p) {assert(p==f.data);return val(f.save,0xcc);}
 static int32_t band(void *p) {assert(p==f.data);return val(f.save,0xc8);}
 static int32_t maxhumanity(void *p) {assert(p==f.constants);return 1800;}
 static void add(void *p,uint8_t id,int32_t d,bool x,bool y) {
-    assert(p==f.component && id==54 && d>0 && x && y && f.claim_id);f.additions++;
+    assert(p==f.component && id==54 && d && x && y && f.claim_id);f.additions++;
     f.points+=d-(f.scenario==BAD_DELTA);
     if(f.scenario!=BAD_MIRROR)i32(f.save,0xcc,f.points);
     i32(f.save,0xc8,lop_acq_band(f.points)+(f.scenario==WRONG_BAND));
-    if(f.scenario!=BAD_TIMER)u64(f.data,0x1c8,2);
+    if((d>0)==(f.scenario!=BAD_TIMER))u64(f.data,0x1c8,2);
     if(f.scenario==LOST_AFTER_ADD)f.valid=false;
 }
 static const void *common(const uint64_t *name) {assert(*name==stockname);return f.common;}
@@ -193,6 +193,11 @@ int main(void) {
     setup(GOOD);hr.token++;h_no(LOP_ACQ_STALE);
     setup(GOOD);hr.before_points=118;hr.target_band=1;h_no(LOP_ACQ_STALE);
     setup(GOOD);hr.delta=0;h_no(LOP_ACQ_NOT_EVALUATED);
+    // A loss keeps the save timer as it was. One that starts it is not this edit.
+    setup(GOOD);hr.delta=-119;hr.target_band=1;assert(h(true)==LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING && !hs.points &&
+       hs.band==1 && hs.timer==1 && f.additions==1);
+    setup(BAD_TIMER);hr.delta=-1;hr.target_band=1;assert(h(true)==LOP_ACQ_UNKNOWN && f.additions==1);
+    setup(GOOD);hr.delta=-120;hr.target_band=0;h_no(LOP_ACQ_NOT_EVALUATED);
     setup(GOOD);hr.delta=1682;h_no(LOP_ACQ_NOT_EVALUATED);
     setup(GOOD);f.cache[54]=0;h_no(LOP_ACQ_NOT_EVALUATED);
     setup(GOOD);u64(f.delegate,0x20,IMG+0x12fa528);h_no(LOP_ACQ_NOT_EVALUATED);

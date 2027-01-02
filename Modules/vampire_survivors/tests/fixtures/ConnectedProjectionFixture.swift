@@ -124,8 +124,8 @@ enum ConnectedProjectionFixture {
                   live.controls["coins"]?.value == .integer(1234), "readings are shown as the game keeps them")
         try check(live.controls["health"]?.binding == ["runOwner": .string(run)] &&
                   live.controls["coins"]?.binding == ["profileOwner": .string(profile)], "values belong to their owner")
-        try check(live.controls["kills"]?.value == .integer(40) && live.controls["kills"]?.binding == nil &&
-                  live.controls["kills"]?.issue == nil, "a read-only value has no owner")
+        try check(live.controls["kills"]?.value == .integer(40) &&
+                  live.controls["kills"]?.binding == ["runOwner": .string(run)], "the kill count belongs to the run")
         try check(live.controls["armor"]?.value == nil && live.controls["armor"]?.binding == nil &&
                   live.controls["armor"]?.issue != nil, "an unread value cannot be edited")
         let level = live.controls["equippedLevel"]?.variants?["weapon:0:WHIP"]
@@ -218,13 +218,14 @@ enum ConnectedProjectionFixture {
             try fields.values.forEach(walk)
         }
         try walk(workbench)
-        try check(edits == VampireSurvivorsValue.run.filter { $0.bounds != nil }.count + VampireSurvivorsValue.profile.count &&
+        try check(edits == VampireSurvivorsValue.run.count + VampireSurvivorsValue.profile.count &&
                   actions == VampireSurvivorsProjection.runActions.count + VampireSurvivorsCatalog.unlockCategories.count + 1,
                   "every value and action is on the page once")
 
         let instance: BackendValue = .string("weapon:0:WHIP")
         let packets: [(String, BackendFields, String)] = [
             ("set_run_value", ["field": .string("level"), "value": .integer(20)], "run_value:\(run):level:20"),
+            ("set_run_value", ["field": .string("kills"), "value": .integer(999_999_999)], "run_value:\(run):kills:999999999"),
             ("set_run_value", ["field": .string("might"), "value": .init(number: 1.5)], "run_value:\(run):might:1.5"),
             ("set_equipment_level", ["instance": instance, "level": .integer(5)], "set_equipment_level:\(run):weapon:0:WHIP:5"),
             ("max_equipment_level", ["instance": instance], "set_equipment_level:\(run):weapon:0:WHIP:8"),
@@ -258,7 +259,6 @@ enum ConnectedProjectionFixture {
             try refused(command, params, owner: "not-an-owner")
         }
         for (command, params) in [
-            ("set_run_value", ["field": .string("kills"), "value": .integer(1)]),
             ("set_run_value", ["field": .string("level"), "value": .init(number: 1.5)]),
             ("remove_equipment", ["instance": .string("weapon:x:WHIP")]),
             ("acquire_equipment", ["item": .string("NOT_AN_ITEM"), "level": .integer(1)]),

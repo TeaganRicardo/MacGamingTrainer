@@ -8,5 +8,9 @@
   "LOP_SELECTED_WEAPON": "__ZNK11ALCharacter9GetWeaponEv",
   "LOP_WEAPON_ITEM": "__ZN8ALWeapon7GetItemEv",
   "LOP_WEAPON_FULL": "__ZNK12ULWeaponItem14IsSharpnessMaxEv",
-  "LOP_WEAPON_CAPACITY": "__ZNK12ULWeaponItem20GetMaxSharpnessPointEb15ELReinforceDiffb"
+  "LOP_WEAPON_CAPACITY": "__ZNK12ULWeaponItem20GetMaxSharpnessPointEb15ELReinforceDiffb",
+  "LOP_SET_ATTRIBUTE": "__ZN13ALPCCharacter12SetFirstStatE11ELFirstStat19ELFirstStatDataTypeib",
+  "LOP_SYSTEM_MANAGER": "__ZN11FLSystemMgr3GetEv",
+  "LOP_GAME_INSTANCE": "__ZN11FLSystemMgr15GetGameInstanceEv",
+  "LOP_SET_SHARPNESS": "__ZN12ULWeaponItem17SetSharpnessPointEib"
 }

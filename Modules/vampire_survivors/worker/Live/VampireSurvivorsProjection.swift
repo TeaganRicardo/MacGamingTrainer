@@ -3,10 +3,10 @@ import Foundation
 /// A number the player can edit, in command units.
 struct VampireSurvivorsValue {
     let id: String
-    let bounds: ClosedRange<Double>?
+    let bounds: ClosedRange<Double>
     let whole: Bool
 
-    private init(_ id: String, _ bounds: ClosedRange<Double>?, whole: Bool = false) {
+    private init(_ id: String, _ bounds: ClosedRange<Double>, whole: Bool = false) {
         self.id = id
         self.bounds = bounds
         self.whole = whole
@@ -15,7 +15,7 @@ struct VampireSurvivorsValue {
     static let run: [Self] = [
         .init("health", 1...9_999_999), .init("maxHealth", 1...9_999_999), .init("xp", 0...999_999_999),
         .init("level", 1...999_999, whole: true), .init("stageTime", 0...999_999, whole: true),
-        .init("runCoins", 0...999_999_999_999, whole: true), .init("kills", nil, whole: true),
+        .init("runCoins", 0...999_999_999_999, whole: true), .init("kills", 0...999_999_999, whole: true),
         .init("revivals", 0...999, whole: true), .init("rerolls", 0...999, whole: true),
         .init("skips", 0...999, whole: true), .init("banishes", 0...999, whole: true),
         .init("maxWeaponSlots", 1...20, whole: true), .init("maxPassiveSlots", 1...20, whole: true),
@@ -68,9 +68,8 @@ enum VampireSurvivorsProjection {
             for row in rows {
                 let value = readings?[row.id].map(row.reading)
                 // A value without a reading has nothing to change.
-                let usable = value != nil && (binding != nil || row.bounds == nil)
-                state.controls[row.id] = .init(value: value, issue: usable ? nil : issue,
-                                               binding: usable && row.bounds != nil ? binding : nil)
+                let usable = value != nil && binding != nil
+                state.controls[row.id] = .init(value: value, issue: usable ? nil : issue, binding: usable ? binding : nil)
             }
         }
         values(VampireSurvivorsValue.run, run?.values, runBinding, runIssue)
