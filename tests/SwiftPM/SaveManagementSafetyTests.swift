@@ -50,12 +50,21 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(payload["defaultName"] as? String, "2027-01-02 09:30")
         XCTAssertEqual(try SaveSnapshot.details(payload["nameDetails"]), expected)
         let localized = try SaveSnapshot.localized(payload["localizedPresentation"])
-        for language in ["en", "zh-CN"] {
-            XCTAssertEqual((localized[language] as? SaveObject)?["details"] as? [String], expected)
-        }
+        XCTAssertEqual((localized["en"] as? SaveObject)?["details"] as? [String],
+                       [first, boundary, next, "4 additional summaries omitted"])
+        XCTAssertEqual((localized["zh-CN"] as? SaveObject)?["details"] as? [String],
+                       [first, boundary, next, "另有 4 条摘要未显示"])
         // A too-long value alone is not a shorter, apparently precise value.
         let omitted = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in [longAmount] })
         XCTAssertEqual(try SaveSnapshot.details(omitted["nameDetails"]), ["+1"])
+        let omittedPresentation = try SaveSnapshot.localized(omitted["localizedPresentation"])
+        XCTAssertEqual((omittedPresentation["en"] as? SaveObject)?["details"] as? [String],
+                       ["1 additional summary omitted"])
+        // Literal detail strings are not omission tokens and must survive unchanged.
+        let literal = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in [first, "+2"] })
+        XCTAssertEqual(try SaveSnapshot.details(literal["nameDetails"]), [first, "+2"])
+        let literalPresentation = try SaveSnapshot.localized(literal["localizedPresentation"])
+        XCTAssertEqual((literalPresentation["en"] as? SaveObject)?["details"] as? [String], [first, "+2"])
         let complete = [first, boundary, next, "Slot 1: 42"]
         let unchanged = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in complete })
         XCTAssertEqual(try SaveSnapshot.details(unchanged["nameDetails"]), complete)
