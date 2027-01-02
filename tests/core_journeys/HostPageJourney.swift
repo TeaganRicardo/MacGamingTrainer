@@ -41,11 +41,33 @@ private func verifyCounterCapacityTransition() {
         if let field = view as? NSTextField, field.identifier?.rawValue == "Fixture Count" { return field }
         return view.subviews.lazy.compactMap { field(in: $0) }.first
     }
-    func shows(_ text: String) -> Bool {
-        nativeAccessibilityControls(host).contains { $0.text == text }
+    // The previous capacity presentation was a stat card. Measure that
+    // mounted field at the same proposed widths instead of assuming that an
+    // NSTextField's bounds are identical to its SwiftUI wrapper's frame.
+    func referenceWidth(capacity: Int, width: CGFloat) -> CGFloat {
+        let reference = NSHostingView(rootView: TrainerStatMetricCard(
+            title: "Fixture Count", icon: .gauge, tint: TrainerTheme.standard.accent,
+            text: .constant("007"), focus: .constant(nil), focusValue: 0,
+            unit: .capacity(capacity), supported: true, available: true, editable: true,
+            accessory: .readOnly(detail: nil)
+        ).frame(width: width).environmentObject(strings).trainerTheme(.standard))
+        let referenceWindow = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 360, height: 200),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+        referenceWindow.isReleasedWhenClosed = false
+        referenceWindow.contentView = reference
+        referenceWindow.orderBack(nil)
+        defer { referenceWindow.contentView = nil; referenceWindow.close() }
+        waitWindow(reference, message: "reference capacity field at \(width)pt") {
+            (field(in: reference)?.bounds.width ?? 0) > 0
+        }
+        pump()
+        guard let measured = field(in: reference), measured.bounds.width > 0 else { fail("missing reference capacity field") }
+        return measured.bounds.width
     }
+    let referenceWidths = [400: referenceWidth(capacity: 400, width: 280),
+                           123456789: referenceWidth(capacity: 123456789, width: 176)]
     waitWindow(host, message: "the count has its original annotation") {
-        field(in: host) != nil && shows("Fixture detail")
+        field(in: host) != nil && hasAXText("Fixture detail", in: host)
     }
     guard let original = field(in: host), window.makeFirstResponder(original),
           let editor = original.currentEditor() as? NSTextView else { fail("missing count editor") }
@@ -57,14 +79,17 @@ private func verifyCounterCapacityTransition() {
         values.width = width
         values.capacity = capacity
         let annotation = capacity.map { "/ \($0)" } ?? "Fixture detail"
-        waitWindow(host, message: "the count annotation changed") {
-            shows(annotation) && (capacity == nil || original.bounds.width >= 71 && original.bounds.width <= 129)
+        waitWindow(host, message: "the count annotation \(annotation) at \(width)pt") {
+            hasAXText(annotation, in: host)
         }
+        pump()
         check(field(in: host) === original && original.currentEditor() === editor && window.firstResponder === editor
               && editor.string == "007" && editor.selectedRange() == caret && values.draft == "007" && values.commits == 0,
-              "a capacity annotation replaced the editor, changed its draft or submitted it")
-        if capacity != nil {
-            check(original.bounds.width >= 71 && original.bounds.width <= 129, "the capacity annotation squeezed the numeric field")
+              "the count annotation \(annotation) replaced the editor, changed its draft or submitted it")
+        if let capacity, let expected = referenceWidths[capacity] {
+            let measured = original.bounds.width
+            check(measured > 0 && abs(measured - expected) <= 2,
+                  "capacity field at \(width)pt measured \(measured)pt, previous presentation \(expected)pt")
         }
     }
     editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
