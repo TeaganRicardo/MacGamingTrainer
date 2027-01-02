@@ -87,7 +87,8 @@ struct TrainerTimeWarpRow: View {
                 )
                 Text("%").foregroundStyle(.secondary).fixedSize()
             }
-            TrainerShortcutBadgeSlot(text: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue))
+            TrainerShortcutBadgeSlot(text: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
+                                     actionID: GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue)
             TrainerGamePageVisibilityGate { pageVisible in
                 TrainerMappedSlider(
                     value: Binding(get: { model.number(row.id) ?? 1 }, set: { value in
@@ -111,7 +112,8 @@ struct TrainerTimeWarpRow: View {
             }
             // Before the spacer, after the title.
             .layoutPriority(0.5)
-            TrainerShortcutBadgeSlot(text: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue))
+            TrainerShortcutBadgeSlot(text: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
+                                     actionID: GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue)
         }
         .trainerGroupedRows()
         .id(generation)

@@ -12,6 +12,14 @@ enum TrainerShortcutCaptureIssue: Equatable {
     case unrecognized
     case conflict(chordText: String, actionID: String)
     case rejected(messageKey: String)
+
+    func text(actionName: (String) -> String) -> TrainerTextToken {
+        switch self {
+        case .unrecognized: return .init(key: "host.hotkeys.unrecognized")
+        case .conflict(let chord, let action): return .init(key: "host.hotkeys.conflict", arguments: [chord, actionName(action)])
+        case .rejected(let key): return .init(key: key)
+        }
+    }
 }
 
 /// One key monitor per open capture.
@@ -21,22 +29,48 @@ final class TrainerShortcutCaptureController: ObservableObject {
     @Published private(set) var issue: TrainerShortcutCaptureIssue?
 
     private var monitor: Any?
+    private var windowObserver: NSObjectProtocol?
+    private var visibilityObserver: AnyCancellable?
     private var registrationToken: UUID?
+    private var whileCurrent: (() -> Bool)?
     private var onAssign: ((String, HotkeyChord) -> TrainerShortcutAssignmentResult)?
     private var generation = 0
     private var pending = false
 
+    /// A badge follows only whether it is the active recording target.
+    func recording(for actionID: String) -> AnyPublisher<Bool, Never> {
+        $capturingActionID.map { $0 == actionID }.removeDuplicates().eraseToAnyPublisher()
+    }
+
     func begin(
         actionID: String,
+        in window: NSWindow? = nil,
+        visibility: AnyPublisher<Bool, Never>? = nil,
+        whileCurrent: @escaping () -> Bool = { true },
         onAssign: @escaping (String, HotkeyChord) -> TrainerShortcutAssignmentResult
     ) {
         cancel()
         issue = nil
         capturingActionID = actionID
         self.onAssign = onAssign
+        self.whileCurrent = whileCurrent
         registrationToken = GlobalHotkeys.beginShortcutCapture()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        let inline = window != nil
+        if let window {
+            windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
+                                                                    object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancel() }
+            }
+        }
+        let events: NSEvent.EventTypeMask = inline ? [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown] : .keyDown
+        monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self, weak window] event in
             guard let self else { return event }
+            // The inline recorder owns the clicked badge, not the rest of
+            // the window. A different click or window keeps its own input.
+            if inline && (event.type != .keyDown || window == nil || event.window !== window) {
+                self.cancelAfterEvent()
+                return event
+            }
             // nil means the handler consumed the key. Optional-coalescing here
             // would accidentally forward captured input to native controls.
             return self.handleKeyDown(event)
@@ -44,6 +78,12 @@ final class TrainerShortcutCaptureController: ObservableObject {
         if monitor == nil {
             cancel()
             issue = .rejected(messageKey: "host.hotkeys.captureUnavailable")
+        } else {
+            // A page can hide and return before a queued key assignment.
+            // Retire the recording at the actual owner transition.
+            visibilityObserver = visibility?.sink { [weak self] visible in
+                if !visible { self?.cancel() }
+            }
         }
     }
 
@@ -56,11 +96,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
         let capturedGeneration = generation
 
         if event.keyCode == 53 {
-            pending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == capturedGeneration else { return }
-                self.cancel()
-            }
+            cancelAfterEvent()
             return nil
         }
         guard let chord = HotkeyChord.capture(event) else {
@@ -71,6 +107,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.generation == capturedGeneration,
                   self.capturingActionID == actionID else { return }
+            guard self.whileCurrent?() != false else { self.cancel(); return }
             // Apply while global bindings remain suspended. The module's
             // registration update is deferred until the capture releases them.
             let outcome = self.onAssign?(actionID, chord)
@@ -89,6 +126,19 @@ final class TrainerShortcutCaptureController: ObservableObject {
         return nil
     }
 
+    private func cancelAfterEvent() {
+        // Stop accepting input now, but remove the native monitor only after
+        // it has returned to AppKit. Another click may start a new recording.
+        generation &+= 1
+        capturingActionID = nil
+        pending = true
+        let capturedGeneration = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == capturedGeneration else { return }
+            self.cancel()
+        }
+    }
+
     func cancel() {
         finishCapture()
         issue = nil
@@ -99,6 +149,12 @@ final class TrainerShortcutCaptureController: ObservableObject {
         pending = false
         capturingActionID = nil
         onAssign = nil
+        whileCurrent = nil
+        visibilityObserver = nil
+        if let windowObserver {
+            self.windowObserver = nil
+            NotificationCenter.default.removeObserver(windowObserver)
+        }
         if let monitor {
             self.monitor = nil
             NSEvent.removeMonitor(monitor)
@@ -110,6 +166,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
     }
 
     isolated deinit {
+        if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let registrationToken { GlobalHotkeys.endShortcutCapture(registrationToken) }
     }

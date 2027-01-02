@@ -23,6 +23,7 @@ package struct TrainerPercentageSettingRow: View {
     let onReset: () -> Void
     let actionLabel: String?
     let actionShortcutText: String?
+    let actionShortcutID: String?
     let actionHelp: String
     let actionEnabled: Bool
     let onAction: (() -> Void)?
@@ -45,6 +46,7 @@ package struct TrainerPercentageSettingRow: View {
         onReset: @escaping () -> Void,
         actionLabel: String? = nil,
         actionShortcutText: String? = nil,
+        actionShortcutID: String? = nil,
         actionHelp: String = "",
         actionEnabled: Bool = false,
         onAction: (() -> Void)? = nil,
@@ -65,6 +67,7 @@ package struct TrainerPercentageSettingRow: View {
         self.onReset = onReset
         self.actionLabel = actionLabel
         self.actionShortcutText = actionShortcutText
+        self.actionShortcutID = actionShortcutID
         self.actionHelp = actionHelp
         self.actionEnabled = actionEnabled
         self.onAction = onAction
@@ -104,7 +107,7 @@ package struct TrainerPercentageSettingRow: View {
                 TrainerLockSlot()
             }
             if let onAction, let actionLabel {
-                TrainerShortcutBadgeSlot(text: actionShortcutText)
+                TrainerShortcutBadgeSlot(text: actionShortcutText, actionID: actionShortcutID)
                 TrainerSecondaryActionButton(
                     title: actionLabel,
                     enabled: actionEnabled,
