@@ -1105,6 +1105,44 @@ private func verifyPopupRefresh() {
           "an open menu acted for an earlier owner, or the next one did not open")
     selections = []
 
+    // AppKit may prepare a menu just before SwiftUI supplies a new parent's
+    // value snapshot. There is no Observation change in the captured entries.
+    host.rootView = control("prepare snapshot", owner: 3, entries: [first])
+    waitWindow(host, message: "a snapshot ready to prepare") { button.descriptionHover?.closedText == "prepare snapshot" }
+    guard let preparedSnapshot = button.openedItems.first else { fail("missing prepared snapshot") }
+    let changedSnapshot = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "Updated"), enabled: false,
+                                                     selected: true, toolTip: "Not available")
+    host.rootView = control("new snapshot", owner: 3, entries: [changedSnapshot, second])
+    waitWindow(host, message: "a new parent snapshot before tracking") { button.descriptionHover?.closedText == "new snapshot" }
+    settle("the closed snapshot does not refresh")
+    check(preparedSnapshot.title == "First" && preparedSnapshot.isEnabled && root.items.count == 1,
+          "the prepared but closed menu read a replacement snapshot")
+    root.delegate?.menuWillOpen?(root)
+    check(root.items.first === preparedSnapshot && root.items.count == 1 && preparedSnapshot.title == "Updated"
+          && !preparedSnapshot.isEnabled && preparedSnapshot.state == .on && preparedSnapshot.toolTip == "Not available",
+          "a prepared menu displayed an outdated parent snapshot")
+    root.delegate?.menuDidClose?(root)
+    check(button.openedItems.count == 2, "the next opening did not include the added item")
+
+    // A new owner before menuWillOpen retires the already prepared items,
+    // visibly as well as for retained native senders.
+    host.rootView = control("prepare owner", owner: 4, entries: [first, more([second])])
+    waitWindow(host, message: "an owner ready to prepare") { button.descriptionHover?.closedText == "prepare owner" }
+    guard let preparedOwner = button.openedItems.first, let preparedSubmenu = root.items.last,
+          let preparedChild = preparedSubmenu.submenu?.items.first else { fail("missing prepared owner") }
+    host.rootView = control("replace prepared owner", owner: 5, entries: [first, more([second])])
+    waitWindow(host, message: "a replacement owner before tracking") { button.descriptionHover?.closedText == "replace prepared owner" }
+    root.delegate?.menuWillOpen?(root)
+    check(!preparedOwner.isEnabled && !preparedSubmenu.isEnabled && !preparedChild.isEnabled
+          && preparedOwner.state == .off && preparedChild.state == .off,
+          "a prepared menu still offers an earlier owner's items")
+    tryRetired(preparedOwner)
+    tryRetired(preparedChild)
+    root.delegate?.menuDidClose?(root)
+    check(selections.isEmpty && button.openedItems.first !== preparedOwner
+          && root.items.last?.submenu?.items.first !== preparedChild && root.items.last?.submenu?.items.first?.isEnabled == true,
+          "a prepared menu acted for an earlier owner, or its next opening did not recover")
+
     // A closed control follows only its label. Its menu follows what the entries
     // read, while it is open. AppKit's own tracking delivers both.
     let stock = PickerStock()
