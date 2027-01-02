@@ -43,8 +43,11 @@ package struct TrainerMetricGrid: Layout {
            constrainedWidth == cache.proposedWidth || constrainedWidth == measured.size.width {
             return measured
         }
-        let width = constrainedWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1.sizeThatFits(.unspecified).width) }
-            * CGFloat(columns) + CGFloat(columns - 1) * Self.spacing
+        // An unconstrained proposal chooses all four columns. Its ideal
+        // width must also fit those columns when placement uses that width.
+        let width = constrainedWidth ?? subviews.reduce(TrainerMetricCardSize.minimumWidth) {
+            max($0, $1.sizeThatFits(.unspecified).width)
+        } * CGFloat(columns) + CGFloat(columns - 1) * Self.spacing
         let columnWidth = max(0, (width - CGFloat(columns - 1) * Self.spacing) / CGFloat(columns))
         var rowHeights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
         for index in subviews.indices {
