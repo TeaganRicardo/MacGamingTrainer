@@ -38,23 +38,25 @@ final class SaveManagementSafetyTests: XCTestCase {
     }
 
     func testBackupDescriptionKeepsCompleteBoundedSummaries() throws {
-        func details(_ lines: [String]) throws -> [String] {
+        func check(_ lines: [String], fallback: [String], english: [String]? = nil, chinese: [String]? = nil) throws {
             let payload = try XCTUnwrap(saveDescription(createdAt: "2027-01-02T09:30:00") { _ in lines })
-            let shown = try SaveSnapshot.details(payload["nameDetails"])
+            XCTAssertEqual(try SaveSnapshot.details(payload["nameDetails"]), fallback)
             let localized = try SaveSnapshot.localized(payload["localizedPresentation"])
-            for language in ["en", "zh-CN"] {
-                XCTAssertEqual((localized[language] as? SaveObject)?["details"] as? [String], shown, language)
-            }
-            return shown
+            XCTAssertEqual((localized["en"] as? SaveObject)?["details"] as? [String], english ?? fallback)
+            XCTAssertEqual((localized["zh-CN"] as? SaveObject)?["details"] as? [String], chinese ?? fallback)
         }
         // 64 Unicode scalars in 32 characters are the longest line a backup keeps.
         let longest = String(repeating: "e\u{301}", count: 32)
         let overlong = "Count: " + String(repeating: "9", count: 65)
-        XCTAssertEqual(try details(["Slot 0: 1", longest + "e\u{301}", longest, overlong, "Slot 1: 2", "Slot 2: 3"]),
-                       ["Slot 0: 1", longest, "Slot 1: 2", "+3"])
-        XCTAssertEqual(try details([overlong]), ["+1"])
+        try check(["Slot 0: 1", longest + "e\u{301}", longest, overlong, "Slot 1: 2", "Slot 2: 3"],
+                  fallback: ["Slot 0: 1", longest, "Slot 1: 2", "+3"],
+                  english: ["Slot 0: 1", longest, "Slot 1: 2", "3 additional summaries omitted"],
+                  chinese: ["Slot 0: 1", longest, "Slot 1: 2", "另有 3 条摘要未显示"])
+        try check([overlong], fallback: ["+1"],
+                  english: ["1 additional summary omitted"], chinese: ["另有 1 条摘要未显示"])
         let complete = ["Slot 0: 1", longest, "Slot 1: 2", "Slot 2: 3"]
-        XCTAssertEqual(try details(complete), complete)
+        try check(complete, fallback: complete)
+        try check(["Slot 0: 1", "+2"], fallback: ["Slot 0: 1", "+2"])
         XCTAssertNil(saveDescription(createdAt: "2027-01-02T09:30:00") { _ in [] })
     }
 
