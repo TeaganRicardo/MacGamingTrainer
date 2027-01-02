@@ -1166,8 +1166,13 @@ extension MountedPackParity {
             if case .metrics(let metrics, collapsed: true, columns: 4) = group { return metrics }
             return nil
         }
-        guard grids.count == 1, let metrics = grids.first, metrics.count >= 8 else {
-            fail("expected a single expandable four-column grid with two rows in \(sectionID)")
+        // The published pins have four primary cards ahead of the two rows
+        // previously checked in the collapsed group. Witness all three rows
+        // now that Core joins them, including the original eight controls.
+        let rowCount = 3, columns = 4
+        let checkedCount = rowCount * columns
+        guard grids.count == 1, let metrics = grids.first, metrics.count >= checkedCount else {
+            fail("expected a single expandable four-column grid with three rows in \(sectionID)")
         }
         let width: CGFloat = 760
         let store = layoutLocalization(.en)
@@ -1182,14 +1187,14 @@ extension MountedPackParity {
         let host = NSHostingView(rootView: page(model, width: width, localization: store))
         host.sizingOptions = []
         window.contentView = host
-        let identifiers = metrics.prefix(8).map { metric in
+        let identifiers = metrics.prefix(checkedCount).map { metric in
             switch metric.style {
             case .vital: return store.string(metric.title) + ".current"
             case .count: return store.string(metric.title)
             case .percent, .stat, .clock: return "trainer.metric." + metric.id
             }
         }
-        require(Set(identifiers).count == 8, "\(sectionID) has ambiguous metric fields: \(identifiers)")
+        require(Set(identifiers).count == checkedCount, "\(sectionID) has ambiguous metric fields: \(identifiers)")
         var frames: [NSRect] = []
         wait("expanded \(sectionID) metrics at en-760", layout: host, details: { "\(identifiers): \(frames)" }) {
             let before = frames
@@ -1197,19 +1202,22 @@ extension MountedPackParity {
                 guard let field = self.field(key, in: host) else { return nil }
                 return field.convert(field.bounds, to: host)
             }
-            return frames.count == 8 && before == frames && !frames.contains(where: \.isEmpty)
+            return frames.count == checkedCount && before == frames && !frames.contains(where: \.isEmpty)
         }
         let left = host.bounds.midX - width / 2
-        for start in [0, 4] {
-            let row = frames[start..<(start + 4)]
-            let first = frames[start], last = frames[start + 3]
+        for start in stride(from: 0, to: checkedCount, by: columns) {
+            let row = frames[start..<(start + columns)]
+            let first = frames[start], last = frames[start + columns - 1]
             require(first.minX >= left - 1 && last.maxX <= left + width + 1
                     && row.allSatisfy { abs($0.midY - first.midY) <= 1 }
                     && zip(row, row.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 },
                     "\(sectionID) expected four columns at en-760, got \(row)")
         }
-        require(abs(frames[0].midY - frames[4].midY) >= frames[0].height,
-                "\(sectionID) expected separate rows at en-760, got \(frames)")
+        for start in stride(from: columns, to: checkedCount, by: columns) {
+            let previous = frames[start - columns]
+            require(abs(previous.midY - frames[start].midY) >= previous.height,
+                    "\(sectionID) expected separate rows at en-760, got \(frames)")
+        }
     }
 
     /// Mount the real page in both languages at all supported content widths.

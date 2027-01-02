@@ -726,6 +726,19 @@ struct DeclaredPackJourney {
         }
 
         let model = context.model
+        // Before any native window is mounted, the declared Pack already
+        // owns its pending sheet intent; this is the coordinator's hold.
+        guard !model.hasPendingPagePresentation else { fail("the unopened Pack pinned its page") }
+        model.shortcutSettingsPresented = true
+        guard model.hasPendingPagePresentation else { fail("the unmounted shortcut sheet did not hold its page") }
+        model.shortcutSettingsPresented = false
+        model.management.profilesPresented = true
+        guard model.hasPendingPagePresentation else { fail("the unmounted profile sheet did not hold its page") }
+        model.management.profilesPresented = false
+        model.management.diagnosticsPresented = true
+        guard model.hasPendingPagePresentation else { fail("the unmounted diagnostics sheet did not hold its page") }
+        model.management.diagnosticsPresented = false
+        guard !model.hasPendingPagePresentation else { fail("retired presentations pinned their page") }
         // Selection starts two real requests for this offline pack. Neither
         // is a connection change, even while the Worker reserves input.
         let indicator = TrainerGameStatusIndicator(context: context)
@@ -844,6 +857,22 @@ struct DeclaredPackJourney {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         guard keysChanged(), !managementChanged() else { fail("a shortcut's keys redrew the management actions") }
         model.resetShortcuts()
+        // Keys that macOS refuses are a lasting problem, also while the shortcut sheet is closed.
+        do {
+            func refused() -> [TrainerCurrentIssue] { model.hostCurrentIssues.filter { $0.id == "host.shortcuts" } }
+            let taken = HotkeyChord(keyCode: 105, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier
+                                    | HotkeyChord.shiftModifier | HotkeyChord.commandModifier, keyLabel: "F13")
+            GlobalHotkeys.selectGame(model.services.descriptor.id)
+            defer { GlobalHotkeys.selectGame(model.services.descriptor.id) }
+            let owner = GlobalHotkeys(gameID: model.services.descriptor.id) { _ in }
+            guard owner.register([HotkeyBinding(actionID: "taken", chord: taken)]) == nil, refused().isEmpty,
+                  model.setShortcut(entry.action.rawValue, chord: taken) == .applied,
+                  refused().map(\.text) == [.init(key: "host.hotkeys.refusedKeys", arguments: [taken.displayText])] else {
+                fail("a shortcut that macOS refused is not a current issue: \(refused())")
+            }
+            model.resetShortcuts()
+            guard refused().isEmpty else { fail("free shortcuts stayed a current issue: \(refused())") }
+        }
 
         // Assign from the actual Workbench badge, without entering its settings
         // sheet or triggering the game action while global keys are suspended.

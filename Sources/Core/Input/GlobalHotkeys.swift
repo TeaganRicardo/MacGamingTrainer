@@ -75,6 +75,16 @@ package struct TrainerHotkeyRegistrationConflict: Equatable {
 package enum TrainerHotkeyRegistrationFailure: Equatable {
     case listenerInitialization(status: Int32)
     case registrationConflicts([TrainerHotkeyRegistrationConflict])
+
+    /// The shortcut sheet names the controls and the system's codes.
+    var currentIssue: TrainerTextToken {
+        switch self {
+        case .listenerInitialization(let status):
+            TrainerTextToken(key: "host.hotkeys.listenerFailed", arguments: [String(status)])
+        case .registrationConflicts(let conflicts):
+            TrainerTextToken(key: "host.hotkeys.refusedKeys", arguments: [conflicts.map(\.chordText).joined(separator: ", ")])
+        }
+    }
 }
 
 /// Receives only Carbon edges for this application's registered hotkey IDs.
@@ -312,6 +322,7 @@ package final class GlobalHotkeys {
 
     static func selectGame(_ id: String?) { TrainerGlobalHotkeyRegistry.shared.selectGame(id) }
     static func retire(gameID: String) { TrainerGlobalHotkeyRegistry.shared.retire(gameID: gameID) }
+    static var isCapturingShortcut: Bool { TrainerGlobalHotkeyRegistry.shared.isCapturingShortcut }
     static func beginShortcutCapture() -> UUID { TrainerGlobalHotkeyRegistry.shared.beginShortcutCapture() }
     static func endShortcutCapture(_ token: UUID) { TrainerGlobalHotkeyRegistry.shared.endShortcutCapture(token) }
 

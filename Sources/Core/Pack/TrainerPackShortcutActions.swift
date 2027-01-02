@@ -87,6 +87,9 @@ extension TrainerPackModel {
         let expectedToggle: Bool?
         if case .row(let row) = entry.target, row.kind == .toggle { expectedToggle = !togglePresentation(row).enabled }
         else { expectedToggle = nil }
+        let expectation: WorkbenchState.ReceiptExpectation
+        if case .disableAll = entry.target { expectation = .disableAll }
+        else { expectation = expectedToggle.map { .toggle(id, expected: $0) } ?? .action }
         var confirmed: WorkbenchState.ShortcutFeedback?, retired = false
         var failureSound: TrainerHotkeyFeedback?
         let failed: (BackendFailure) -> Void = { [weak self] failure in
@@ -110,9 +113,7 @@ extension TrainerPackModel {
             guard self.services.session.acceptsCurrentReply(reply) else { retired = true; return }
             if let failure = reply.failure { failed(failure); return }
             guard self.acceptsWorkbenchReceipt(reply) else { return }
-            confirmed = self.receiptFeedback(reply, expecting: expectedToggle.map {
-                .toggle(id, expected: $0)
-            } ?? .action)
+            confirmed = self.receiptFeedback(reply, expecting: expectation)
         }
         let feedback: (Bool) -> Void = { [weak self] success in
             guard let self, !retired, owner == self.services.targetObservation else { return }

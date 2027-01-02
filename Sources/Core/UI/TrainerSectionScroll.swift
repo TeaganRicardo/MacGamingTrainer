@@ -54,6 +54,7 @@ final class TrainerSectionScroll: ObservableObject {
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
     var workbenchWindow: NSWindow? { viewportProbe?.window }
+    var workbenchViewport: NSScrollView? { viewportProbe?.enclosingScrollView }
     private weak var viewportNavigation: TrainerSectionNavigation?
     private weak var monitoredScroll: NSScrollView?
     private var viewportHidden = false
@@ -84,11 +85,11 @@ final class TrainerSectionScroll: ObservableObject {
     /// When selecting an entirely offscreen section, make its contents
     /// ready in one layout pass. Animating its height above the viewport
     /// would otherwise relayout every row throughout the jump.
-    func prepareOffscreenReveal(_ probe: NSView, height: CGFloat) -> Bool {
-        guard active == nil, !viewportHidden, height > 0, probe.bounds.height == 0,
+    func prepareOffscreenReveal(_ probe: NSView, addedHeight: CGFloat) -> Bool {
+        guard active == nil, !viewportHidden, addedHeight > 0,
               let navigation = viewportNavigation, navigation.isVisible, let request = navigation.request,
               let target = targets[request.destination]?.view,
-              let scroll = viewportProbe?.enclosingScrollView, target.enclosingScrollView === scroll,
+              let scroll = workbenchViewport, target.enclosingScrollView === scroll,
               probe.enclosingScrollView === scroll, !scroll.inLiveResize,
               let document = scroll.documentView, document.isFlipped else { return false }
         if let editor = scroll.window?.firstResponder as? NSTextView, editor.isFieldEditor,
@@ -96,7 +97,7 @@ final class TrainerSectionScroll: ObservableObject {
         let section = target.convert(target.bounds, to: document)
         let top = probe.convert(probe.bounds, to: document).minY
         let viewport = scroll.contentView.bounds
-        guard top >= section.minY, top <= section.maxY, section.maxY + height < viewport.minY else { return false }
+        guard top >= section.minY, top <= section.maxY, section.maxY + addedHeight < viewport.minY else { return false }
         revealAnchor = (request.destination, viewport, section.maxY)
         return true
     }
@@ -140,7 +141,7 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     private func applyViewportVisibility() {
-        guard let scroll = viewportProbe?.enclosingScrollView, scroll.isHidden != viewportHidden else { return }
+        guard let scroll = workbenchViewport, scroll.isHidden != viewportHidden else { return }
         scroll.isHidden = viewportHidden
     }
 
@@ -337,7 +338,7 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     func updateInputMonitoring() {
-        let scroll = viewportProbe?.enclosingScrollView ?? active?.scroll ?? monitoredScroll
+        let scroll = workbenchViewport ?? active?.scroll ?? monitoredScroll
         guard latestRequest != nil || active != nil, let scroll else {
             if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
             inputMonitor = nil

@@ -383,7 +383,7 @@ struct DavePackProjection {
                 : values["gameSpeed"] == evidence.desired.speed ? "completed" : "unconfirmed"
             report["shortcutFeedback"] = .string(tag)
         } else if command == .disableAll {
-            report["shortcutFeedback"] = .string(receipt.target["kind"] as? String == "independent" ? "deferred" : "completed")
+            report["shortcutFeedback"] = .string(receipt.target["kind"] as? String == "independent" ? "deferred" : "disabled")
         } else if command == .prepare || command == .restore {
             // Direct preparation has verified the stopped installation.
             report["shortcutFeedback"] = .string("completed")

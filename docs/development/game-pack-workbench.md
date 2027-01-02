@@ -17,12 +17,14 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 
 | Group `kind` | Fields |
 | --- | --- |
-| `metrics` | `metrics`; `columns` 1–5 (default 4); `collapsed` hides until expanded |
+| `metrics` | `metrics`; `columns` 1–5 (default 4); a `collapsed: true` group continues the preceding metrics grid and uses its `columns`; each collapsible grid shows one row until expanded |
 | `rows` | `rows` |
 | `acquisition` | One action `row`: last input is searched choice; up to two preceding settings; retains inputs |
 | `editor` | Choice editor `editor` |
 | `resourceEditor` | Resource `editor` |
 | `management` | Core management, exactly once |
+
+For Values, keep the primary metrics in a noncollapsed group followed immediately by the extra metrics in a `collapsed: true` group. This two-group wire form remains compatible with released Core 0.7.2 and earlier, where collapse hides the entire extra group. New Core joins consecutive collapsed groups with the grid before them, then chooses the visible first row by width. A standalone collapsed group shows a first row only on the new Core; do not replace the compatible Values pair with it. Separate noncollapsed grids or other group kinds remain separate.
 
 ### Shared terminology
 
@@ -238,7 +240,7 @@ An edit sends item params, constants, both bindings and value; parameter names m
 
 ### Shortcut outcomes
 
-Live toggle feedback is positive only if value and observed active match the request in the same accepted receipt, not merely a positive `shortcutFeedback` (`completed`,`enabled`,`disabled`,`deferred`,`unconfirmed`). Default confirmed live feedback is `completed`. Detached toggle is deferred except explicitly acknowledged saved OFF (`disabled`); connected ownerless saved intent remains deferred, not proof of live OFF. One-shot/Disable All supply their own effect evidence. Held speed key advances only on confirmed requested coefficient or configured readback.
+Live toggle feedback is positive only if value and observed active match the request in the same accepted receipt, not merely a positive `shortcutFeedback` (`completed`,`enabled`,`disabled`,`deferred`,`unconfirmed`). Core gives a confirmed live toggle `enabled` or `disabled` from the value it requested; a pack reports a live Disable All as `disabled` (Core also recognizes an older Pack’s explicit `completed` tag on an accepted live receipt). Detached toggle is deferred except explicitly acknowledged saved OFF (`disabled`); connected ownerless saved intent remains deferred, not proof of live OFF. One-shot/Disable All supply their own effect evidence. Held speed key advances only on confirmed requested coefficient or configured readback.
 
 ## Connect and stay current
 

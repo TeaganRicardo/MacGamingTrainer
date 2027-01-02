@@ -981,7 +981,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     }
 
     public enum Group: Decodable, Hashable, Sendable {
-        /// `collapsed` cards appear when the player expands their section.
+        /// `collapsed` cards show one row until the player expands their section.
         case metrics([Metric], collapsed: Bool, columns: Int)
         case rows([Row])
         /// A panel with a search field for one action. The last input is the
@@ -1043,7 +1043,17 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             title = try fields.decode(String.self, forKey: .title)
             icon = try fields.decode(String.self, forKey: .icon)
             separated = try fields.decodeStrictOptional(Bool.self, forKey: .separated) ?? false
-            groups = try fields.decode([Group].self, forKey: .groups)
+            groups = try fields.decode([Group].self, forKey: .groups).reduce(into: []) { groups, group in
+                // Consecutive collapsed cards continue the grid before them.
+                // The width decides which cards show; the first group's column
+                // count governs the whole grid. Invalid groups stay for `check`.
+                if case .metrics(let more, collapsed: true, let moreColumns) = group, !more.isEmpty, (1...5).contains(moreColumns),
+                   case .metrics(let first, _, let columns)? = groups.last, !first.isEmpty, (1...5).contains(columns) {
+                    groups[groups.count - 1] = .metrics(first + more, collapsed: true, columns: columns)
+                } else {
+                    groups.append(group)
+                }
+            }
         }
 
         public var isExpandable: Bool {

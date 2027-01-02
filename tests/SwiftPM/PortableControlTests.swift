@@ -125,7 +125,7 @@ final class PortableControlTests: XCTestCase {
         XCTAssertFalse(Feedback.isUnconfirmed(failure))
         let active: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": true]]]
         let inactive: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": false]]]
-        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .completed)
+        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .enabled)
         XCTAssertEqual(Feedback.confirm(inactive, controlID: "flag", expectedToggle: true), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(inactive.merging(["shortcutFeedback": "deferred"]) { _, value in value },
                                         controlID: "flag", expectedToggle: true), .deferred)
@@ -144,7 +144,11 @@ final class PortableControlTests: XCTestCase {
             XCTAssertEqual(toggle(false, nil, tag), .unconfirmed)
         }
         XCTAssertEqual(toggle(false, false, "disabled"), .disabled)
-        XCTAssertEqual(toggle(false, false), .completed)
+        // A switch sounds different on and off, also for a pack that only says "completed".
+        for tag in [nil, "completed"] as [String?] {
+            XCTAssertEqual(toggle(false, false, tag), .disabled)
+            XCTAssertEqual(toggle(true, true, tag, expected: true), .enabled)
+        }
         XCTAssertEqual(toggle(true, true, "enabled", expected: true), .enabled)
         XCTAssertEqual(toggle(false, false, "enabled"), .unconfirmed)
         XCTAssertEqual(toggle(true, true, "disabled", expected: true), .unconfirmed)
@@ -201,6 +205,30 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "not_known"]), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
+    }
+
+    func testDisableAllFeedbackUsesConfirmedLiveReceipt() {
+        let reset = WorkbenchState.ReceiptExpectation.disableAll
+        func confirm(_ tag: String?, connected: Any? = true, independent: Bool = false,
+                     awaiting: Bool = false) -> WorkbenchState.ShortcutFeedback {
+            var report: [String: Any] = [:]
+            report["connected"] = connected
+            report["shortcutFeedback"] = tag
+            return reset.confirm(report, independent: independent, awaitingRuntime: awaiting)
+        }
+        // The released Dead Cells and Dave Packs use completed for a live reset.
+        for tag in ["completed", "disabled"] {
+            XCTAssertEqual(confirm(tag), .disabled)
+            XCTAssertEqual(confirm(tag, connected: false), .deferred)
+            XCTAssertEqual(confirm(tag, independent: true), .deferred)
+            XCTAssertEqual(confirm(tag, awaiting: true), .unconfirmed)
+            XCTAssertEqual(confirm(tag, connected: nil), .unconfirmed)
+            XCTAssertEqual(confirm(tag, connected: "true"), .unconfirmed)
+        }
+        XCTAssertEqual(confirm("deferred"), .deferred)
+        XCTAssertEqual(confirm("unconfirmed", independent: true), .unconfirmed)
+        XCTAssertEqual(confirm("enabled"), .unconfirmed)
+        XCTAssertEqual(confirm(nil), .unconfirmed)
     }
 
     func testOperationFeedbackRequiresItsOwnEffectEvidence() {

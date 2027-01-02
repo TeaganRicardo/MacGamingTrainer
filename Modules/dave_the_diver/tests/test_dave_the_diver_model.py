@@ -581,6 +581,10 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         locked = report(ask("set_lock", field="gold", locked=True, generation=gen))
         assert locked["controls"]["goldLock"]["active"] is True
         assert report(ask("set_lock", field="gold", locked=False, generation=gen))["controls"]["goldLock"]["active"] is False
+        assert ask("set_feature", feature="oxygen", enabled=True)["ok"]
+        cleared = report(ask("disable_all"))
+        assert cleared["controls"]["oxygen"]["active"] is False and cleared["shortcutFeedback"] == "disabled"
+        gen = ask("status")["result"]["generation"]
         farm_owner = report(ask("status"))["controls"]["ripenCrops"]["binding"]
         assert farm_owner["generation"] == gen, farm_owner
         farm = report(ask("ripen_crops", **farm_owner))

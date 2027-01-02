@@ -237,6 +237,8 @@
 "host.hotkeys.captureUnavailable" = "无法开始捕获快捷键，请重试。";
 "host.hotkeys.listenerFailed" = "快捷键监听初始化失败（{0}）。";
 "host.hotkeys.registrationFailed" = "部分快捷键注册失败，可能已被系统或其他应用占用：{0}";
+"host.hotkeys.refusedKeys" = "macOS 未接受以下快捷键，按下不会有反应：{0}。请检查是否已被系统或其他应用占用。";
+"host.hotkeys.sessionOnly" = "更改后的快捷键只保留到本应用关闭。要长期保留，请保存到配置。";
 "host.lock.currentValue" = "锁定生效时维持此数值。";
 "host.feature.phase.waiting" = "此设置会保持开启，满足条件后自动生效。";
 "host.feature.phase.detached" = "已保留开启状态；重新连接后自动恢复。";

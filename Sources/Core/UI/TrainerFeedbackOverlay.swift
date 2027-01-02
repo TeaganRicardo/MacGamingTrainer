@@ -22,6 +22,7 @@ struct TrainerFeedbackOverlay: View {
     @Environment(\.trainerTheme) private var theme
 
     @State private var pageVisible = true
+    @State private var applicationActive = NSApplication.shared.isActive
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var timing = TrainerFeedbackTiming()
     @State private var hovered = false
@@ -45,7 +46,10 @@ struct TrainerFeedbackOverlay: View {
 
     private var paused: Bool {
         guard let id = notice?.id else { return false }
+        // A shortcut can be refused while the game covers the App. Its reason
+        // waits until the player can read it.
         return detailsNoticeID == id || hovered || focusedAction != nil
+            || notice?.tone == .warning && !applicationActive
     }
 
     private var color: Color {
@@ -129,6 +133,12 @@ struct TrainerFeedbackOverlay: View {
         }
         .onChange(of: Schedule(noticeID: notice?.id, paused: false, visible: pageVisible), initial: true) { _, schedule in
             interactiveNoticeID = schedule.visible ? schedule.noticeID : nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            applicationActive = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            applicationActive = false
         }
         .onDisappear { interactiveNoticeID = nil }
         .task(id: Schedule(noticeID: notice?.id, paused: paused, visible: pageVisible)) {

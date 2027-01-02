@@ -29,7 +29,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
     @Published private(set) var issue: TrainerShortcutCaptureIssue?
 
     private var monitor: Any?
-    private var windowObserver: NSObjectProtocol?
+    private var lifecycleObservers: [NSObjectProtocol] = []
     private var visibilityObserver: AnyCancellable?
     private var registrationToken: UUID?
     private var whileCurrent: (() -> Bool)?
@@ -56,11 +56,16 @@ final class TrainerShortcutCaptureController: ObservableObject {
         self.whileCurrent = whileCurrent
         registrationToken = GlobalHotkeys.beginShortcutCapture()
         let inline = window != nil
+        let center = NotificationCenter.default
+        lifecycleObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                      object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancel() }
+        })
         if let window {
-            windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
-                                                                    object: window, queue: .main) { [weak self] _ in
+            lifecycleObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification,
+                                                          object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel() }
-            }
+            })
         }
         let events: NSEvent.EventTypeMask = inline ? [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown] : .keyDown
         monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self, weak window] event in
@@ -151,10 +156,8 @@ final class TrainerShortcutCaptureController: ObservableObject {
         onAssign = nil
         whileCurrent = nil
         visibilityObserver = nil
-        if let windowObserver {
-            self.windowObserver = nil
-            NotificationCenter.default.removeObserver(windowObserver)
-        }
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        lifecycleObservers.removeAll()
         if let monitor {
             self.monitor = nil
             NSEvent.removeMonitor(monitor)
@@ -166,7 +169,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
     }
 
     isolated deinit {
-        if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let registrationToken { GlobalHotkeys.endShortcutCapture(registrationToken) }
     }
