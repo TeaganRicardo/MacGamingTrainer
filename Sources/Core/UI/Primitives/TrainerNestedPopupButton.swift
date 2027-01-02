@@ -154,11 +154,24 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         }
 
         fileprivate func retire() {
-            // An open menu can't be picked from any more, and says so.
-            if descriptionHover.isMenuOpen, let menu = button?.menu { follow([:], in: menu) }
+            // A prepared menu may not be tracking yet. Retire its items visibly too.
+            if let menu = button?.menu { follow([:], in: menu) }
             looks.removeAll()
             made = nil
+            reading &+= 1
+            pendingRefresh = nil
             descriptionHover.reset()
+        }
+
+        fileprivate func parentDidUpdate() {
+            if descriptionHover.isMenuOpen {
+                scheduleOpenRefresh()
+            } else if made != nil {
+                // The cached menu may have just been prepared. A parent snapshot can change
+                // without an Observation notification. Mark it, but do not read while closed.
+                // An ordinary next willPopUp reads afresh and supersedes this mark.
+                pendingRefresh = reading
+            }
         }
 
         /// Coalesce changes in one reading, including in AppKit's nested menu tracking loop.
@@ -376,10 +389,8 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             if cell.accessibilityIdentifier() != identifier { cell.setAccessibilityIdentifier(identifier) }
         }
         coordinator.applyTitle()
-        // Not here: SwiftUI would add what the entries read to what this control follows.
-        if coordinator.descriptionHover.isMenuOpen {
-            coordinator.scheduleOpenRefresh()
-        }
+        // Do not read here: SwiftUI would add what the entries read to what this control follows.
+        coordinator.parentDidUpdate()
     }
 
     package static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {
