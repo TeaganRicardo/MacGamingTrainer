@@ -2208,6 +2208,8 @@ function aspects.rebuild(unit, weapon, changed)
       if names[change.TraitName] then addChange(change) end
     end
   end
+  -- ApplyWeaponPropertyChange ends a charge in progress the same way.
+  RunWeaponMethod({ Id = unit.ObjectId, Weapon = "All", Method = "cancelCharge" })
   for _, name in ipairs(order) do UnequipWeapon({ DestinationId = unit.ObjectId, Name = name }) end
   local equipped = {}
   for _, name in ipairs(own) do
@@ -2290,12 +2292,27 @@ function runtime.apply_aspect(name, rarity)
     if room.LoadedAmmo then
       room.ValidVolleys, room.LoadedAmmo, unit.StoredAmmo = {}, 0, {}
       Destroy({ Ids = ScreenAnchors.SelfStoredAmmo })
+      ScreenAnchors.SelfStoredAmmo = {}
     end
     RunWeaponMethod({ Id = unit.ObjectId, Weapon = "RangedWeapon", Method = "RefillAmmo" })
+    -- Bloodstones lodged in foes and Stygian Soul reloads still come back to
+    -- this full Cast, so hold them to its capacity as Infinite Cast does.
+    infiniteCast.map = MapState
   end
-  -- The Aspects of Hera and Beowulf swap the freshly equipped Cast.
-  local setup = current.SetupFunction
-  if setup then _G[setup.Name](unit, setup.Args) end
+  -- Equipping afresh drops weapon swaps: the Cast of the Aspects of Hera and
+  -- Beowulf, and the blade that the World Splitter Hammer puts in place.
+  for _, trait in pairs(unit.Traits) do
+    local setup = trait.SetupFunction
+    if setup and (trait == current or setup.Name == "PermanentSwitchWeapon") then
+      _G[setup.Name](unit, setup.Args)
+    end
+  end
+  -- Charging a Bull Rush disables the dash until it is fired or cancelled.
+  if weapon == "ShieldWeapon" then
+    for _, rush in pairs(WeaponSets.HeroRushWeapons) do
+      SetWeaponProperty({ WeaponName = rush, DestinationId = unit.ObjectId, Property = "Enabled", Value = true })
+    end
+  end
   if affected.RangedWeapon then thread(UpdateAmmoUI) end
   if weapon == "GunWeapon" then thread(UpdateGunUI) end
   local animations = GetWeaponData(unit, weapon)
