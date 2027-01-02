@@ -332,11 +332,14 @@ function infiniteCast.space(unit)
   for _ in pairs(GetIdsByType({ Name = "AmmoPack" }) or {}) do dropped = dropped + 1 end
   return math.max(0, capacity - current - dropped - infiniteCast.loaded())
 end
-function infiniteCast.owned()
-  for _, name in ipairs(infiniteCast.hooks) do
+function infiniteCast.owned(hooks)
+  for _, name in ipairs(hooks or infiniteCast.hooks) do
     if runtime.hooks[name] == nil or runtime.hooks[name] ~= rawget(_G, name) then return false end
   end
   return true
+end
+function infiniteCast.settlementOwned()
+  return infiniteCast.owned({ "CheckAmmoDrop", "ReloadRangedAmmo" })
 end
 local function attackChanges(factor)
   assert(type(TraitData) == "table" and type(TraitData.HermesWeaponTrait) == "table",
@@ -2176,10 +2179,8 @@ function aspects.place(unit, trait, position)
   for key in pairs(unit.Traits) do unit.Traits[key] = nil end
   for index, value in ipairs(ordered) do unit.Traits[index] = value end
 end
--- RemoveTraitData cannot reverse Absolute changes. Equip the weapons that the
--- old and new Aspect touch afresh, then run SetupHeroObject's own upgrade
--- passes for those weapons only. Unit and Lua properties are already applied.
-function aspects.rebuild(unit, weapon, changed)
+-- Determine the same affected set before mutation and before rebuilding.
+function aspects.touched(unit, weapon, changed)
   local affected, order, own = {}, {}, { weapon }
   local function add(name)
     if type(name) ~= "string" or affected[name] then return end
@@ -2208,6 +2209,15 @@ function aspects.rebuild(unit, weapon, changed)
       if names[change.TraitName] then addChange(change) end
     end
   end
+  return affected, order, own
+end
+-- RemoveTraitData cannot reverse Absolute changes. Equip the weapons that the
+-- old and new Aspect touch afresh, then run SetupHeroObject's own upgrade
+-- passes for those weapons only. Unit and Lua properties are already applied.
+function aspects.rebuild(unit, weapon, changed, refills)
+  local affected, order, own = aspects.touched(unit, weapon, changed)
+  -- The processed trait may expose different weapon targets than its source.
+  assert(not affected.RangedWeapon or (refills and infiniteCast.settlementOwned()), "hades.error.outcomeUnknown")
   -- ApplyWeaponPropertyChange ends a charge in progress the same way.
   RunWeaponMethod({ Id = unit.ObjectId, Weapon = "All", Method = "cancelCharge" })
   for _, name in ipairs(order) do UnequipWeapon({ DestinationId = unit.ObjectId, Name = name }) end
@@ -2260,33 +2270,51 @@ function runtime.apply_aspect(name, rarity)
     return runtime.status()
   end
   if closeTraitMenu() then weapon, mounted = validate() end
-  beginTraitMutation()
-  suspendProperties(unit)
-  runtime.propertyDepth = runtime.propertyDepth + 1
   local position, changed = 1, {}
   if mounted[1] then
     for key in pairs(unit.Traits) do if key < mounted[1].key then position = position + 1 end end
   end
-  for _, old in ipairs(mounted) do
-    changed[#changed + 1] = old.trait
-    RemoveTraitData(unit, old.trait)
+  for _, old in ipairs(mounted) do changed[#changed + 1] = old.trait end
+  -- Read declared weapon geometry without processing the trait against
+  -- the still-mounted old Aspect. Keep native grant processing in its place.
+  local proposed = {}
+  for key, value in pairs(TraitData[name]) do proposed[key] = value end
+  proposed.Name = name
+  changed[#changed + 1] = proposed
+  local refills = aspects.touched(unit, weapon, changed).RangedWeapon
+  -- Native loaded-Cast teardown can refill even before the weapon rebuild.
+  for _, aspect in ipairs(changed) do
+    if aspect.Name == "BowLoadAmmoTrait" or aspect.Name == "ShieldLoadAmmoTrait" then refills = true end
   end
+  assert(not refills or infiniteCast.settlementOwned(), "hades.error.unsupportedTrait")
+  beginTraitMutation()
+  suspendProperties(unit)
+  runtime.propertyDepth = runtime.propertyDepth + 1
+  -- Native unequip may already refill the Cast. Track possible surplus before
+  -- the first native change, even if a later call fails.
+  if refills then infiniteCast.map = MapState end
+  for _, old in ipairs(mounted) do RemoveTraitData(unit, old.trait) end
   -- SelectWeaponUpgrade uses entry 1 when no Aspect is mounted.
   for _, entry in ipairs(mounted[1] and { mounted[1].entry } or { WeaponUpgradeData[weapon][1] }) do
     local unequip = entry.UnequipFunctionName and rawget(_G, entry.UnequipFunctionName)
     if unequip then unequip(unit) end
   end
   -- A permanent quest counts every Aspect ever taken; this one was not earned.
-  local taken = GameState.TraitsTaken[name]
-  AddTraitToHero({ TraitName = name, Rarity = rarity, SkipNewTraitHighlight = true })
-  GameState.TraitsTaken[name] = taken
+  local progress = GameState.TraitsTaken
+  local taken = progress[name]
+  local ok, problem = pcall(AddTraitToHero, { TraitName = name, Rarity = rarity, SkipNewTraitHighlight = true })
+  progress[name] = taken
+  -- Do not report a rollback of the run itself after a partial native error.
+  if not ok then error(problem, 0) end
   local current = assert(aspects.mounted(unit, weapon)[1], "hades.error.outcomeUnknown").trait
-  changed[#changed + 1] = current
+  changed[#changed] = current
   aspects.place(unit, current, position)
-  local affected = aspects.rebuild(unit, weapon, changed)
+  local affected = aspects.rebuild(unit, weapon, changed, refills)
   local room = CurrentRun.CurrentRoom
   if affected.RushWeapon then CheckDashOverride(room) end
   if affected.RangedWeapon then
+    -- The rebuilding calls must not have replaced either settlement hook.
+    assert(infiniteCast.settlementOwned(), "hades.error.outcomeUnknown")
     -- RemoveWeaponTrait resets loaded Bloodstones the same way.
     Destroy({ Ids = GetIdsByType({ Name = "AmmoPack" }) })
     if room.LoadedAmmo then
@@ -2296,8 +2324,7 @@ function runtime.apply_aspect(name, rarity)
     end
     RunWeaponMethod({ Id = unit.ObjectId, Weapon = "RangedWeapon", Method = "RefillAmmo" })
     -- Bloodstones lodged in foes and Stygian Soul reloads still come back to
-    -- this full Cast, so hold them to its capacity as Infinite Cast does.
-    infiniteCast.map = MapState
+    -- this full Cast; the map's settlement hooks hold them to its capacity.
   end
   -- Equipping afresh drops weapon swaps: the Cast of the Aspects of Hera and
   -- Beowulf, and the blade that the World Splitter Hammer puts in place.

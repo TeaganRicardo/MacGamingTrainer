@@ -233,6 +233,7 @@ function SetupHeroObject(run)
   ammo = capacity()
 end
 
+local stockDrop, stockReload = CheckAmmoDrop, ReloadRangedAmmo
 local runtime = assert(load(SOURCE))()
 local function begin(weapon, names)
   CurrentRun.Hero = newHero(10)
@@ -346,6 +347,19 @@ assert(ammo == 4, "Infernal Soul is missing")
 local lodged = {}
 for index = 1, 4 do ammo = ammo - 1; lodged[index] = { Count = 1 } end
 CheckAmmoDrop(CurrentRun, 1, { Count = 1 })
+local ownsDrop, ownsReload = CheckAmmoDrop, ReloadRangedAmmo
+local prior, priorUnequips = copy(state()), unequips
+-- Both settlement paths must still be ours before replacing the Cast.
+-- A failed capability check does not consume the dropped or lodged stones.
+CheckAmmoDrop = stockDrop
+expectError("hades.error.unsupportedTrait", function() runtime.apply_aspect("BowLoadAmmoTrait", "Common") end)
+CheckAmmoDrop = ownsDrop
+ReloadRangedAmmo = stockReload
+expectError("hades.error.unsupportedTrait", function() runtime.apply_aspect("BowLoadAmmoTrait", "Common") end)
+ReloadRangedAmmo = ownsReload
+same(state(), prior, "lost settlement owner")
+assert(ammo == 0 and #packs == 1 and unequips == priorUnequips and hero.Traits[1].Name == "BowBaseUpgradeTrait",
+  "a refused Aspect changed the Cast")
 runtime.apply_aspect("BowLoadAmmoTrait", "Common")
 assert(swaps.RangedWeapon == "LoadAmmoApplicator" and equipped.RangedWeapon.Cooldown == 0, "the Cast is not loaded into the bow")
 assert(ammo == 4 and equipped.RangedWeapon.MaxAmmo == 4 and #packs == 0, "the Cast was not refilled once")
@@ -353,6 +367,12 @@ for _, stone in ipairs(lodged) do CheckAmmoDrop(CurrentRun, 1, stone); assert(st
 assert(#packs == 0, "lodged Bloodstones came back on top of a full Cast")
 matchesNextRoom()
 CurrentRun.CurrentRoom.LoadedAmmo, ammo = 2, 2
+ReloadRangedAmmo = stockReload
+-- Selecting the already held Aspect is not a refill, but removing it is.
+runtime.apply_aspect("BowLoadAmmoTrait", "Common")
+expectError("hades.error.unsupportedTrait", function() runtime.apply_aspect("BowBaseUpgradeTrait", "Common") end)
+assert(CurrentRun.CurrentRoom.LoadedAmmo == 2 and ammo == 2 and hero.Traits[1].Name == "BowLoadAmmoTrait")
+ReloadRangedAmmo = ownsReload
 runtime.apply_aspect("BowBaseUpgradeTrait", "Common")
 assert(swaps.RangedWeapon == nil and equipped.RangedWeapon.Cooldown == nil and ammo == 4, "the Cast stayed in the bow")
 assert(CurrentRun.CurrentRoom.LoadedAmmo == 0, "the bow kept loaded Bloodstones")
@@ -365,6 +385,19 @@ runtime.apply_aspect("ShieldTwoShieldTrait", "Common")
 assert(equipped.RushWeapon.Enabled ~= false, "the dash stayed disabled")
 near(equipped.ShieldThrow.DamageLow, 10)
 matchesNextRoom()
+
+-- The native grant counts the Aspect before its setup. A failed setup must
+-- leave that permanent count exactly as it was, without claiming the run
+-- itself is unchanged or replaying the partially executed command.
+hero = begin("BowWeapon", { "BowBaseUpgradeTrait" })
+local progress = GameState.TraitsTaken
+assert(progress.BowLoadAmmoTrait == nil)
+SetupAmmoLoad = function() error("native setup failed") end
+runtime.submit_trait_command("aspect-failed", "apply_aspect", table.pack("BowLoadAmmoTrait", "Common"))
+assert(coroutine.resume(_threads[#_threads].thread))
+assert(runtime.traitCommand.state == "error" and runtime.traitCommand.mutationStarted,
+  "the native setup failure was reported as an unstarted action")
+assert(progress.BowLoadAmmoTrait == nil, "native error left permanent quest progress")
 '''
 
 # Plausible wrong versions of the switch, each with the check that catches it.
@@ -379,13 +412,16 @@ WRONG = {
     "skip trait weapons": ("  ApplyAllTraitWeapons(unit)\n  return affected\n", "  return affected\n", "a Hammer lost its Special"),
     "forget World Splitter": (' or setup.Name == "PermanentSwitchWeapon"', "", "World Splitter lost its strike"),
     "set up every trait": ('if setup and (trait == current or setup.Name == "PermanentSwitchWeapon") then', "if setup then", "set up twice"),
-    "earn the Aspect": ("  GameState.TraitsTaken[name] = taken\n", "", "save"),
-    "equip it for later runs": ("  GameState.TraitsTaken[name] = taken\n",
-                                "  GameState.TraitsTaken[name] = taken\n  GameState.LastWeaponUpgradeData[weapon] = { Index = 2 }\n", "save"),
-    "let Bloodstones pile up": ("    infiniteCast.map = MapState\n  end\n  -- Equipping afresh", "  end\n  -- Equipping afresh", "on top of a full Cast"),
+    "earn the Aspect": ("  progress[name] = taken\n", "", "save"),
+    "equip it for later runs": ("  progress[name] = taken\n",
+                                "  progress[name] = taken\n  GameState.LastWeaponUpgradeData[weapon] = { Index = 2 }\n", "save"),
+    "refill without settlement": ('  assert(not refills or infiniteCast.settlementOwned(), "hades.error.unsupportedTrait")\n', "", "hades.error.outcomeUnknown"),
+    "let Bloodstones pile up": ("  if refills then infiniteCast.map = MapState end\n", "", "on top of a full Cast"),
+    "leave permanent quest progress on failure": ("  progress[name] = taken\n  -- Do not report",
+                                                "  if ok then progress[name] = taken end\n  -- Do not report", "native error left permanent quest progress"),
     "leave the dash disabled": ('Property = "Enabled", Value = true })', 'Property = "Enabled", Value = false })', "the dash stayed disabled"),
-    "keep multipliers mounted": ("  suspendProperties(unit)\n  runtime.propertyDepth = runtime.propertyDepth + 1\n  local position",
-                                 "  runtime.propertyDepth = runtime.propertyDepth + 1\n  local position", "~="),
+    "keep multipliers mounted": ("  suspendProperties(unit)\n  runtime.propertyDepth = runtime.propertyDepth + 1\n  -- Native unequip",
+                                 "  runtime.propertyDepth = runtime.propertyDepth + 1\n  -- Native unequip", "~="),
 }
 
 
