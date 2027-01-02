@@ -51,6 +51,26 @@ func saveDisplayTimestamp(_ createdAt: String) -> String {
     String(createdAt.prefix(16)).replacingOccurrences(of: "T", with: " ")
 }
 
+/// What the saves in a backup hold, one line for each, under the backup's time. A save that cannot
+/// be read has no line, and is still in the backup. A backup shows at most four lines.
+func saveDescription(createdAt: String, lines: (_ language: String) -> [String]) -> [String: Any]? {
+    func row(_ language: String) -> (name: String, details: [String]) {
+        let all = lines(language).map { String($0.prefix(64)) }
+        return (saveDisplayTimestamp(createdAt), all.count > 4 ? all.prefix(3) + ["+\(all.count - 3)"] : all)
+    }
+    let english = row("en"), chinese = row("zh-CN")
+    guard !english.details.isEmpty else { return nil }
+    return ["defaultName": english.name, "nameDetails": english.details, "localizedPresentation": [
+        "en": ["name": english.name, "details": english.details],
+        "zh-CN": ["name": chinese.name, "details": chinese.details],
+    ]]
+}
+
+/// An amount as a player reads it: whole, with its thousands apart.
+func saveAmount(_ value: Int) -> String {
+    value.formatted(.number.locale(Locale(identifier: "en_US")))
+}
+
 struct DefaultSaveProvider: SaveProvider {}
 
 struct SaveFailure: Error, CustomStringConvertible {
