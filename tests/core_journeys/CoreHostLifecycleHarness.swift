@@ -501,6 +501,7 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     let warning = localization.localized("host.hotkeys.profileLayoutInvalid")
     var calls: [String] = []
     var sentRevisions: [String] = []
+    var completedReads = 0
     var supported = true
     var exportReply: ((String?, Bool) -> Void)?
     /// What is stored, which the shown list can lag behind. Nothing when it cannot be read.
@@ -516,7 +517,10 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
             entries: entries, busy: false, enabled: true, revisionProtection: advertised, warning: warning,
             actions: TrainerProfileManagerActions(
                 refresh: {}, read: { done in
-                    DispatchQueue.main.async { done(stored.map { TrainerProfileInventory(entries: $0, revisionProtection: supported) }) }
+                    DispatchQueue.main.async {
+                        done(stored.map { TrainerProfileInventory(entries: $0, revisionProtection: supported) })
+                        completedReads += 1
+                    }
                 }, save: { name, revision, done in
                     calls.append("save " + name); sentRevisions.append(revision); done(true)
                 },
@@ -691,13 +695,30 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     supported = false
     host.rootView = sheet(listed, advertised: nil)
     drainMainQueue()
+    let unsupported = localization.localized("host.profile.revisionUnavailable")
+    func showsBothWarnings() -> Bool {
+        // The sheet joins its existing partial-load warning and the new protection
+        // warning into one accessible Text. Both must remain discoverable.
+        nativeAccessibilityControls(host).contains { control in
+            [control.text, control.label, control.valueText].compactMap { $0 }.contains {
+                $0.contains(warning) && $0.contains(unsupported)
+            }
+        }
+    }
+    let beforeLegacyWrites = sentRevisions
     editName("Legacy New")
+    let beforeLegacySaveRead = completedReads
     _ = button("host.profile.save").press()
-    waitWindow(host, message: "legacy write unavailable") { hasAXText(localization.localized("host.profile.revisionUnavailable"), in: host) }
-    check(calls.count == 6, "legacy reply permitted an unconditional save")
+    waitWindow(host, message: "legacy write unavailable") {
+        completedReads > beforeLegacySaveRead && showsBothWarnings()
+    }
+    check(calls.count == 6 && sentRevisions == beforeLegacyWrites, "legacy reply permitted an unconditional save")
+    let beforeLegacyDeleteRead = completedReads
     _ = button("host.delete", in: question(listed[1])).press()
-    drainMainQueue()
-    check(calls.count == 6, "legacy reply permitted an unconditional delete")
+    waitWindow(host, message: "legacy delete unavailable") {
+        completedReads > beforeLegacyDeleteRead && showsBothWarnings()
+    }
+    check(calls.count == 6 && sentRevisions == beforeLegacyWrites, "legacy reply permitted an unconditional delete")
     let legacy = TrainerProfileEntry(id: "legacy", name: "Legacy", updatedAt: "10")
     stored = [legacy]
     host.rootView = sheet([legacy], advertised: false)
