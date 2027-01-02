@@ -45,6 +45,7 @@ The numeric multipliers are 0.1–100; additional dashes are 0–20. Values card
 | Current boon level / rarity / removal | Native `AreTraitsIdentical` groups and stable physical-member tokens; `RemoveWeaponTrait` only when the entire name belongs to that selected ordinary group, retaining native weapon rebuild. Processed reapplication preserves native duration/charge metadata. | Existing ordinary/Hermes/Chaos-blessing/Hammer/duo/legendary journeys retained. Same-name separately owned temporary groups use selected `RemoveTraitData`, preserving siblings. |
 | Remaining uses, expiration and cooldown | Expose native `RemainingUses` and `Uses`. Edit one selected physical effect, update its native text, expire consumed temporary traits, or finish cooldown through `IncrementTraitCooldown` (including `ReactivateFunction`). `TraitScripts.lua:1288–1360`, `AssistScripts.lua`. | Implemented. Zero `Uses` disables an effect without deleting it. Zero Companion charges retains the equipped Companion. Zero expiring temporary uses follows native expiry. |
 | Keepsake / Companion acquire, rank, replace and remove | `EquipKeepsake` / `EquipAssist` and `EquipLastAwardTrait` own equip/teardown. Same-Keepsake rank changes follow `AdvanceKeepsake` (`KeepsakeScripts.lua:135–179`): restore earned dodge with native DodgeChance/Speed reapplication, earned damage, consumed `Uses` and `CurrentRoom`, then refresh native counts/life pips. Same-Companion changes retain consumed charges and apply the native one-charge-per-added-rank difference (`AwardMenuScripts.lua:850–858`), clamping a rank decrease at zero. Removal uses native unequip and clears only the matching remembered selection. | Rank selection deliberately changes lasting `KeepsakeChambers` / `AssistUnlocks`; unequipping retains that progress. Replacing a different item starts its native defaults. Story-requirement ranks require their native progression and are not fabricated. |
+| Apply an Aspect for this run | `WeaponUpgradeData.lua` lists the four Aspects of each weapon (`GetWeaponUpgradeTrait`, `WeaponUpgradeScripts.lua:770`). The run's Aspect is the one in `Hero.Traits`; `RemoveTraitData` and `AddTraitToHero` replace it, and the weapons it touches are equipped afresh as `SelectWeaponUpgrade` does (`WeaponUpgradeScripts.lua:582`). | All 24 Aspects at all five ranks, for the equipped weapon, in a run room. See [Apply an Aspect for this run](#apply-an-aspect-for-this-run). |
 
 Native limitations remain visible on the current effect row. A mixed-rarity group, or separately owned same-name groups whose damage/slot/weapon overrides are keyed only by name, cannot be rewritten without crossing another owner: `RemoveTraitData` itself removes these modifiers by name. Those specific edit/removal actions stay unavailable. A setup function, weapon enchantment or pending expiry is managed through its supported lifecycle actions; generic level/rarity rewriting is unavailable when it would discard that lifecycle. Unknown native effects can be displayed using the terminology registry but cannot be acquired or rewritten merely because they have a localized name.
 
@@ -93,6 +94,68 @@ Executed automation evidence belongs to each exact-source PR. Native gameplay, r
   and Infinite Cast switched off.
 - `test_hades_fishing_deadline.py` exercises both controls offline, and
   `hades_hero_values_case.py` the edits through the worker.
+
+### Apply an Aspect for this run
+
+The counterpart of Hades II's "Apply Equipment for This Run". Exact Boons lists
+the Aspects under their weapons, and the button replaces Acquire for them.
+
+- **Only the run changes.** `GameState.WeaponUnlocks` (unlocked ranks),
+  `LastWeaponUpgradeData` (what the next run equips) and
+  `LastInteractedWeaponUpgrade` are not written. `AddTraitToHero` counts
+  `GameState.TraitsTaken`, which the quest `WeaponAspects` reads
+  (`QuestData.lua:1119`), so that count is put back.
+- **What the switch rebuilds.** `RemoveTraitData` cannot reverse absolute
+  property changes, so the weapons that the old and new Aspect touch are
+  unequipped and equipped, and `ApplyMetaUpgrades`, `ApplyTraitUpgrade` and
+  `ApplyMetaModifierHeroUpgrades` run again for those weapons only, in the order
+  of `SetupHeroObject` (`RoomManager.lua:2239`). Unit and Lua properties are
+  already in place and are not applied twice. The new Aspect takes the place of
+  the old one in `Hero.Traits`, because that order decides which absolute change
+  wins in the next room. A charge in progress ends first, `SetupFunction` runs
+  for the new Aspect and for `PermanentSwitchWeapon` (`UpgradeManager.lua:622`,
+  the World Splitter Hammer), and the dash that a charging Bull Rush disables
+  (`Combat.lua:2206`) is enabled again.
+- **The Cast.** Changing to or from an Aspect that replaces the Cast (Hera,
+  Beowulf) refills it and removes Bloodstones on the ground. Bloodstones still
+  lodged in foes then count as surplus for the rest of the map, as with Infinite
+  Cast, so the Cast never holds more than its capacity.
+- **Warnings, not refusals.** Boons and Daedalus Hammer upgrades stay. The game
+  never offers some of them with some Aspects (`RequiredTrait`,
+  `RequiredOneOfTraits`, `RequiredFalseTrait`, `RequiredFalseTraits`, recorded as
+  `unsuitedTraits` in `catalog.json`). An Aspect that does not suit what the Hero
+  holds is marked, and can still be applied. Refused are only a place without a
+  run room and an Aspect of a weapon that is not equipped. Unlike Hades II, the
+  switch is also allowed in combat.
+- **One combination the game itself cannot load.** With the Aspect of Gilgamesh,
+  Kinetic Launcher and any Special boon, the three wait for each other in
+  `ApplyTraitUpgrade`, so the game leaves all three without their property
+  changes at every room load. It never offers that Hammer with that Aspect. The
+  Aspect is marked while Kinetic Launcher is held. After leaving that
+  combination, some boon values return only in the next room.
+- **Side effects that follow from the run having the Aspect.** Run history shows
+  it, and clearing the run with a hidden Aspect meets `AchClearRun4thAspect`
+  (`AchievementData.lua:60`).
+- **Left out: another weapon.** `EquipPlayerWeapon` (`Combat.lua:3726`) writes
+  the permanent `WeaponsUnlocked` and `WeaponsTouched`, reapplies only some
+  Mirror upgrades and no boons, and the Hammer upgrades of the old weapon would
+  stay. Hades II has no such action either.
+- **Left out: Mirror of Night talents.** Ranks are read from
+  `CurrentRun.MetaUpgradeCache`, which `BuildMetaupgradeCache`
+  (`RunManager.lua:2301`) fills when the run starts, and the chosen side from the
+  permanent `GameState.MetaUpgradesSelected`. No script changes a talent during
+  a run, so nothing in the scripts proves that one would take effect.
+
+`test_hades_run_aspect.py` compares each switch with a room load on the same
+traits, and proves that 13 plausible wrong versions fail. `test_hades_resident_scene.py`
+checks which replies prove the change. Offline, 4,608 random switches on the
+game's own scripts with a stand-in engine ended in the state of a fresh room
+load, apart from the Gilgamesh combination above.
+
+Not tried in the real game: switching in combat or in the middle of an attack,
+whether the engine resets a weapon completely when it is equipped again, the
+weapon model in hand until the next move, a thrown spear or shield, and the
+loading of the new attack animations.
 
 ### #2272 debit-path source witness
 

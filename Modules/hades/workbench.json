@@ -1118,7 +1118,6 @@
               },
               {
                 "id": "applyAspect",
-                "repeatable": true,
                 "button": "hades.forceEquipment",
                 "help": "hades.forceEquipmentHelp",
                 "action": {
