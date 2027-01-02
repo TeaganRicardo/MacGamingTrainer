@@ -843,8 +843,6 @@ extension MountedPackParity {
            let action = paired.pairedAction {
             let id = "trainer.shortcut.badge." + action.id
             let originalSpeed = model.shortcutText("increaseGameSpeed")
-            window.makeKeyAndOrderFront(nil)
-            wait("the paired shortcut's actual window") { NSApp.keyWindow === self.window }
             wait("the paired shortcut's native field") { self.field("trainer.percent." + paired.id + ".field") != nil }
             if let field = field("trainer.percent." + paired.id + ".field") { field.scrollToVisible(field.bounds) }
             wait("the paired action owns its shortcut badge") {
@@ -858,9 +856,11 @@ extension MountedPackParity {
                 self.control(id)?.text == self.localization.localized("host.hotkeys.pressNew")
                     && abs((self.control(id)?.frame.width ?? 0) - originalBadgeWidth) < 1
             }
-            NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 105)!)
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 105)!
+            require(event.window === window, "the paired test key has no actual target window")
+            NSApp.sendEvent(event)
             wait("the paired shortcut receives its own new chord") {
                 model.shortcutText(action.id) == "F13" && self.control(id)?.text == "F13"
             }

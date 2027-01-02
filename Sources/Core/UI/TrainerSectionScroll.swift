@@ -53,6 +53,7 @@ final class TrainerSectionScroll: ObservableObject {
     private var layoutCheckScheduled = false
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
+    var workbenchWindow: NSWindow? { viewportProbe?.window }
     private weak var viewportNavigation: TrainerSectionNavigation?
     private weak var monitoredScroll: NSScrollView?
     private var viewportHidden = false

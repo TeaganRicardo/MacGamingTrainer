@@ -75,22 +75,17 @@ package struct TrainerShortcutSettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             if entry.isEditable {
-                                Button {
+                                TrainerShortcutCaptureButton(capture: capture, id: entry.id, chord: entry.chordText,
+                                                             identifier: "trainer.shortcut.capture." + entry.id, begin: {
                                     guard lifetime.accepts(presentationID), isPresented,
                                           pageVisibility?.isVisible ?? true else { return }
                                     capture.begin(actionID: entry.id, onAssign: onAssign)
-                                } label: {
-                                    shortcutLabel(
-                                        capture.capturingActionID == entry.id
-                                        ? localization.localized("host.hotkeys.pressNew") : entry.chordText
-                                    )
-                                    .contentTransition(.opacity)
-                                    .animation(TrainerMotion.animation(.selection),
-                                               value: capture.capturingActionID == entry.id)
+                                }) { recording in
+                                    shortcutLabel(recording ? localization.localized("host.hotkeys.pressNew") : entry.chordText)
+                                        .contentTransition(.opacity)
+                                        .animation(TrainerMotion.animation(.selection), value: recording)
                                 }
                                 .buttonStyle(.bordered)
-                                .help(shortcutHelp)
-                                .accessibilityIdentifier("trainer.shortcut.capture." + entry.id)
                             } else {
                                 // Fixed panic bindings are displayed, not clickable.
                                 shortcutLabel(entry.chordText)

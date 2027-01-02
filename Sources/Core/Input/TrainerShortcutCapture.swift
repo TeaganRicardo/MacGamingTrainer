@@ -67,7 +67,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
             guard let self else { return event }
             // The inline recorder owns the clicked badge, not the rest of
             // the window. A different click or window keeps its own input.
-            if inline && (event.type != .keyDown || window == nil || (event.window ?? NSApp.keyWindow) !== window) {
+            if inline && (event.type != .keyDown || window == nil || event.window !== window) {
                 self.cancelAfterEvent()
                 return event
             }

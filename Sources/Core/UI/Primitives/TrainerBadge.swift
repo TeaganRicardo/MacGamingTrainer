@@ -94,32 +94,39 @@ extension EnvironmentValues {
     }
 }
 
-private struct TrainerEditableShortcutBadge: View {
+/// The settings sheet and Workbench use one capture interaction, with their
+/// own native button style and label layout.
+struct TrainerShortcutCaptureButton<Label: View>: View {
     let capture: TrainerShortcutCaptureController
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var recording = false
     let id: String
-    let text: String
+    let chord: String
+    let identifier: String
     let begin: () -> Void
+    let label: (Bool) -> Label
+
+    init(capture: TrainerShortcutCaptureController, id: String, chord: String, identifier: String,
+         begin: @escaping () -> Void, @ViewBuilder label: @escaping (Bool) -> Label) {
+        self.capture = capture
+        self.id = id
+        self.chord = chord
+        self.identifier = identifier
+        self.begin = begin
+        self.label = label
+    }
 
     var body: some View {
-        Button(action: begin) {
-            // The current chord still measures the recording badge; the
-            // visible ellipsis never changes its lane or hit target.
-            TrainerShortcutBadge(text: text, recording: recording)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(localization.localized(recording ? "host.hotkeys.pressNew" : "host.hotkeys.help"))
-        .accessibilityLabel(recording ? localization.localized("host.hotkeys.pressNew") : text)
-        .accessibilityIdentifier("trainer.shortcut.badge." + id)
-        // Only the previous and current target react. A capture or its
-        // feedback must not invalidate every badge in the workbench.
-        .onReceive(capture.recording(for: id)) { active in
-            if recording != active { recording = active }
-        }
-        .onDisappear { if capture.capturingActionID == id { capture.cancel() } }
-        .fixedSize(horizontal: true, vertical: false)
+        Button(action: begin) { label(recording) }
+            .help(localization.localized(recording ? "host.hotkeys.pressNew" : "host.hotkeys.help"))
+            .accessibilityLabel(recording ? localization.localized("host.hotkeys.pressNew") : chord)
+            .accessibilityIdentifier(identifier)
+            // Only the previous and current target react. A capture or its
+            // feedback must not invalidate every badge in the workbench.
+            .onReceive(capture.recording(for: id)) { active in
+                if recording != active { recording = active }
+            }
+            .onDisappear { if capture.capturingActionID == id { capture.cancel() } }
     }
 }
 
@@ -155,7 +162,14 @@ package struct TrainerShortcutBadgeSlot: View {
     private var badge: some View {
         if let text, !text.isEmpty {
             if let actionID, let editing, editing.canEdit(actionID) {
-                TrainerEditableShortcutBadge(capture: editing.capture, id: actionID, text: text) { editing.begin(actionID) }
+                TrainerShortcutCaptureButton(capture: editing.capture, id: actionID, chord: text,
+                                             identifier: "trainer.shortcut.badge." + actionID,
+                                             begin: { editing.begin(actionID) }) { recording in
+                    // The existing chord measures the badge in either state.
+                    TrainerShortcutBadge(text: text, recording: recording).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
             } else {
                 TrainerShortcutBadge(text: text)
             }

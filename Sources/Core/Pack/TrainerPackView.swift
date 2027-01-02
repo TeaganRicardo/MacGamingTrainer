@@ -23,6 +23,7 @@ private struct TrainerPackPresentations: ViewModifier {
     let model: TrainerPackModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
+    @Environment(\.trainerSectionScroll) private var sectionScroll
     private var shortcutCapture: TrainerShortcutCaptureController { model.inlineShortcutCapture }
 
     private func beginCapture(_ id: String) {
@@ -30,9 +31,11 @@ private struct TrainerPackPresentations: ViewModifier {
             guard let model else { return false }
             return pageVisibility?.isVisible != false && !model.shortcutSettingsPresented && model.canAssignShortcut(id)
         }
-        guard current(), let window = NSApp.keyWindow else { return }
+        guard current(), let window = sectionScroll?.workbenchWindow else { return }
         shortcutCapture.begin(actionID: id, in: window, visibility: pageVisibility?.$isVisible.eraseToAnyPublisher(),
-                              whileCurrent: current, onAssign: { [weak model = model] action, chord in
+                              whileCurrent: { [weak sectionScroll = sectionScroll, weak window] in
+            current() && window != nil && sectionScroll?.workbenchWindow === window
+        }, onAssign: { [weak model = model] action, chord in
             model?.setShortcut(action, chord: chord) ?? .rejected(messageKey: "host.hotkeys.captureUnavailable")
         })
     }

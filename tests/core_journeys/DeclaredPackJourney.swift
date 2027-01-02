@@ -847,8 +847,6 @@ struct DeclaredPackJourney {
 
         // Assign from the actual Workbench badge, without entering its settings
         // sheet or triggering the game action while global keys are suspended.
-        window.makeKeyAndOrderFront(nil)
-        wait("the shortcut recorder has its own key window") { NSApp.keyWindow === window }
         let shortcutBefore = model.shortcuts.store.payload()
         let beforeToggle = model.state?.controls["enabled"]?.value
         func badge(_ id: String) -> NativeAccessibilityControl? { control("trainer.shortcut.badge." + id) }
@@ -861,10 +859,13 @@ struct DeclaredPackJourney {
             guard !model.shortcutSettingsPresented, let originalFrame, let frame = badge(id)?.frame,
                   abs(frame.width - originalFrame.width) < 1 else { fail("recording opened settings or changed the badge width") }
         }
-        func sendKey(_ keyCode: UInt16, _ characters: String = "", modifiers: NSEvent.ModifierFlags = []) {
-            NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!)
+        func sendKey(_ keyCode: UInt16, _ characters: String = "", modifiers: NSEvent.ModifierFlags = [], to owner: NSWindow? = nil) {
+            let target = owner ?? window
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
+            guard event.window === target else { fail("the test key has no actual target window") }
+            NSApp.sendEvent(event)
         }
         wait("both editable badges and both speed shortcut owners") {
             ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed"].allSatisfy {
@@ -923,6 +924,16 @@ struct DeclaredPackJourney {
         guard model.shortcutText("addGold") == current, model.shortcutText("disableAll") == "⌃⌥⌫" else {
             fail("the badge reassigned a fixed shortcut")
         }
+        let otherWindow = NSWindow(contentRect: NSRect(x: -14000, y: -14000, width: 300, height: 180),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        otherWindow.isReleasedWhenClosed = false
+        otherWindow.orderBack(nil)
+        record("addGold")
+        sendKey(113, to: otherWindow)
+        wait("a key in another actual window cancels without assignment") { badge("addGold")?.text == current }
+        guard model.shortcutText("addGold") == current else { fail("another window assigned the shortcut") }
+        otherWindow.close()
+
         record("addGold")
         context.pageVisibilityChanged(false)
         sendKey(113)
@@ -1344,8 +1355,6 @@ struct DeclaredPackJourney {
         try verifyMetricHelp(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)
-        window.makeKeyAndOrderFront(nil)
-        wait("the Workbench window regained key focus") { NSApp.keyWindow === window }
         record("enabled")
         let retiringChord = model.shortcutText("enabled")
         var approved: Bool?
