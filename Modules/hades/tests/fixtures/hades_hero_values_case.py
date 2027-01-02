@@ -110,6 +110,32 @@ def scenario(locked, permanent=False):
         invalid(name, operation, dict(params, target=metric_target if operation == "set_value" else OWNER))
     invalid("rerolls", "set_value", {"field": "rerolls", "value": 2, "target": metric_target},
             ("duplicate_conflict", "host.backend.error.invalidRequest"))
+
+    # The Pact countdown has a reading only while it runs. It keeps counting
+    # below zero, where it can be refilled, and cannot expire while frozen.
+    def countdown(name, seconds, error=None):
+        params = {"field": "biomeTime", "value": seconds, "target": metric_target}
+        if error is None:
+            state["biomeTime"] = seconds
+            command(name, "set_value", params)
+        else:
+            invalid(name, "set_value", params, error)
+
+    def observed(name, seconds, frozen=False):
+        state["biomeTime"] = seconds
+        state["features"]["freezeTightDeadline"] = frozen
+        step(name, "status", rows=[receipt("status", state)], sent=[{"method": "status", "params": {}}])
+
+    countdown("time-inactive", 60, ("runtime_not_ready", "hades.biomeTime.inactive"))
+    observed("time-expired", -3.5)
+    countdown("time-refilled", 300)
+    observed("time-running", 288.25)
+    for name, seconds in (("time-fraction", 60.5), ("time-high", 1_000_000), ("time-negative", -1)):
+        countdown(name, seconds, ("invalid_value", "hades.error.invalidValue"))
+    countdown("time-zero", 0)
+    observed("time-frozen", 31, frozen=True)
+    countdown("time-frozen-zero", 0, ("invalid_value", "hades.error.biomeTimeFrozenZero"))
+    countdown("time-frozen-edit", 999_999)
     return {"desired": desired, "steps": steps}, expected
 
 

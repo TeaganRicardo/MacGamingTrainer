@@ -17,17 +17,21 @@ Hero-owned controls follow the playable Hero, not its `IsDead` marker. `DeathLoo
 | Rerolls; No Reroll Consumption | The three native boon, panel and target reroll admissions retain eligibility, logical post-cost RNG synchronization, panel escalation, presentation, checkpoint invalidation and callbacks without subtracting the protected balance. `UpgradeChoice.lua:575`, `Interactables.lua:1301–1356`. | Protected panel yields preserve raw native state, concurrent gains and input cleanup. |
 | Enable Native Rerolls | A query-local `IsMetaUpgradeSelected` override only inside native boon, store, purge and exit construction. Native blocked offers, cost requirements and exit eligibility still run. `UpgradeChoice.lua:83`, `StoreScripts.lua:561`, `SellTraitScripts.lua:111`, `RoomManager.lua:4973`. | Implemented both Fated Persuasion and Fated Authority UI families without changing Mirror selections/ranks. New menus/exits pick up the setting. Disable removes forced door permissions and rejects a stale forced panel button. |
 | God Gauge; Keep God Gauge | Direct edits continue through native `BuildSuperMeter`; the owned Aid tick skips only the debit when enabled, preserving counters, wait tag, warning schedule and downstream native cleanup. The post-encounter loop exits when protection is enabled, also mid-drain. `ShoutScripts.lua:223–300`. | Activation and ordinary gains do not fabricate gauge. Both toggle directions during Aid, interrupted room threads, native duration, and explicit resets are separately tested at fixture level. |
-| Infinite Ammo | `GunWeapon` uses the native `MaxAmmo = -1` property from `GunInfiniteAmmoTrait` (`TraitData.lua:30673–30710`); verify property readback and restore the original value on disable. | Cast consumption is engine-owned and not demonstrated as safely interceptable: leave it native and never refill on activation/UI callbacks. Native Gun consumption and weapon-variant behavior still require supported-build real-game validation. |
+| Infinite Ammo | `GunWeapon` uses the native `MaxAmmo = -1` property from `GunInfiniteAmmoTrait` (`TraitData.lua:30673–30710`); verify property readback and restore the original value on disable. | Bloodstones are separate: see Infinite Cast. Native Gun consumption and weapon-variant behavior still require supported-build real-game validation. |
+| Infinite Cast | The engine spends a Bloodstone, then `OnWeaponFired{ "RangedWeapon" }` (`Combat.lua:70`) calls `RangedLastAmmoPresentation` exactly when none is left. There the trainer adds one with `RunWeaponMethod` `AddAmmo`, the call `LoadAmmo` uses to refund a Cast (`Powers.lua:1249`) and Stygian Soul uses to return one (`Powers.lua:1187`). | Firing, lodging, drops, pickups and their boon effects stay native. `CheckAmmoDrop` withholds only drops that would exceed the capacity, so free Casts leave nothing that cannot be collected (#230). With Stygian Soul a reload that is no longer needed (`IsWeaponAmmoFull`) adds nothing. Both hold for the rest of the map after the switch goes off. Bloodstones loaded by the Aspects of Hera and Beowulf return when they are fired, so none is added while any is loaded. An empty Cast gets one when the switch goes on. `test_hades_infinite_cast.py`; not yet observed in the real game. |
 | Damage; incoming damage | Trainer-owned outgoing and incoming `GlobalMultiplier` modifiers, multiplicative alongside native modifiers. `Combat.lua` damage calculation and `TraitScripts.lua` modifier owners. | Outgoing retained; incoming implemented. Neutral 1 removes only the Trainer modifier. |
 | Movement; attack speed; additional dashes | Reversible native property changes, Hermes speed property definitions, `WeaponSets.HeroRushWeapons`; scripted movement leases preserve native entrances/flashbacks. | Existing paths retained, including the delivered native movement ownership work. |
 | Bonus Dodge Chance; Dash Interval | `TraitData.lua`'s `DodgeChanceTrait` uses a live, additive `DodgeChance` property. `Game/Weapons/PlayerWeapons.sjson` gives `RushWeapon` a separate `ClipRegenInterval`. | The bonus is percentage points, not a promised final probability. The interval scales the equipped RushWeapon's native recharge (not dash count, range or duration). Neutral intent restores the native properties. |
+| Dash Speed | `RushWeapon` blinks its distance in `BlinkDuration` (0.21 s in `PlayerWeapons.sjson`); `RapidRushTrait` multiplies the same property. | A factor divides `BlinkDuration`, so the Dash covers the same distance in less time. Recharge, dash count and movement speed are separate controls. |
+| Charge Speed | `ChargeTime` of the moves that fire on release in `PlayerWeapons.sjson`: the bow's Attack and Dash-Strike, Bull Rush, Spin Attack and the Hammer moves that add a charge to a Special. `DoSpearCharge` times the later two Spin Attack stages with `NotifyOnWeaponCharge`. | A factor divides the named charge times, and the Hero's own Spin Attack waits by the same amount. Wind-ups of moves that are not charged stay with Attack Speed. Weapons without a charged move report the setting as waiting. |
 | Bonus Critical Chance | Artemis Pressure Points in `TraitData.CritBonusTrait` adds native Hero `CritAddition` (`TraitData.lua:7161–7204`). | Additive percentage points, not a final roll override: projectile-specific crit, vulnerability and native forced-crit rules remain in force. |
 | Enemy projectile speed and enemy health | The native Athena/Dionysus `SlowProjectileTrait` composes a unit `ProjectileSpeedMultiplier` (`TraitData.lua:34724+`); `RoomManager.lua:3990+` sets MaxHealth/current Health, then registers the enemy in ActiveEnemies. | Apply to current and newly registered combat enemies, including their subsequently launched projectiles. Keep the current health fraction and leave armor and hit shields unchanged. Do not rescale allied units, cloned decoys, or modifier-exempt objects; dropping a control restores only its contribution. |
 | Attack Area; Special Area | `PlayerProjectiles.sjson` gives Shield swings and all three Spear spin stages a real `DamageRadius`; `TraitData.SpearSpinDamageRadius` multiplies all three. Special routes include Sword Nova (`SwordParry`, as in `SwordSecondaryAreaDamageTrait`), Rail grenade and Lucifer orb blast/pulse, Shield explosive throw variants, and the Fist landing blast with `FistSpecialLandTrait`. | Change named damage projectiles only, once per explicit route. Polygon strikes, normal arrows and throws, movement, defense radius and grenade self-damage are not resized. VFX asset scaling is not part of the control. |
+| Cast Area | `DamageRadius` of the equipped Cast in `PlayerProjectiles.sjson`: Ares, Dionysus, Poseidon, Athena, and the Beowulf Casts, including the separate `ZeusShieldLoadAmmoStrike`. | Scale the caster's blast, rift or cloud radius once per named projectile. Bolts without a damage radius have nothing to resize. Aphrodite's Crush Shot is a cone that follows its travel `Range`, so it stays native, as does Athena's Cast with `ReboundingAthenaCastTrait`. |
 | Cast Duration | `AresProjectile`, `DionysusField` and `DemeterProjectile` in `PlayerProjectiles.sjson`; `TraitData.lua` keeps `Fuse` (tick interval) separate from `TotalFuse` (lifetime). | Scale the caster's supported rift, cloud or beam lifetime after native boon changes. Ordinary Bloodstone, instant loaded Demeter and unsupported Cast variants are left native. |
 | Game Speed | Engine-global `sgg::App::TimeScale` + `AUTO_RESET_TIME_SCALE` controller (with `UseFixedStep` routing at `0×` and `> 5×`) through Hades' durable `gameSpeed` preference; composes with native `World::SimulationSpeed` (`SimSpeedChanges`), with desired/actual/active projection and reset/recovery. | Root-path replacement under #739 / #723; actual gameplay-wide timing remains a pending user acceptance item. |
 
-The numeric multipliers are 0.1–100; additional dashes are 0–20. There is no invented Hades II Magick, Sprint or Hex stat behind these controls.
+The numeric multipliers are 0.1–100; additional dashes are 0–20. Values cards follow the Hades II order. The Hades II cards with no Hades I owner are left out: Magick, Magick regeneration, Magick cost, Primed Magick, Armor, Sprint speed, Hex charge (God Gauge is the counterpart) and Grasp. There is no invented stat behind these controls.
 
 ## Boons and effects
 
@@ -71,13 +75,24 @@ Executed automation evidence belongs to each exact-source PR. Native gameplay, r
   the catch and records it (`RoomPresentation.lua:6060`). Manual input, a
   cancelled cast or leaving the original room stops the helper. Fishing point
   generation is independent.
-- Freeze Tight Deadline uses the native `IsBiomeTimerPaused` condition shared
-  by the countdown and its penalty loop (`RunManager.lua:5614–5622`,
+- Tight Deadline is a value, as Vow of Time is in Hades II: the card shows and
+  edits `CurrentRun.BiomeTime`, and its lock freezes it. There is a reading only
+  in a run room with `CurrentRun.ActiveBiomeTimer` (`RunManager.lua:281–282`).
+  Without the Pact condition the card says why instead of showing zero.
+- The lock uses the native `IsBiomeTimerPaused` condition shared by the
+  countdown and its penalty loop (`RunManager.lua:5614–5622`,
   `MetaUpgrades.lua:2001–2034`). It does not pause gameplay time, change the
-  Pact or replace the added time at a region transition. With no active
-  deadline the toggle is dormant; turning it off restores native room pauses.
-- Both toggles default off for older settings and profiles (schema 7).
-  `test_hades_fishing_deadline.py` exercises both controls offline.
+  Pact or replace the added time at a region transition.
+- The native countdown continues below zero while the penalty runs. An expired
+  countdown can be refilled, but the lock holds only a positive one: a saved
+  lock waits at or below zero and with no countdown, and can always be released.
+  A frozen countdown cannot be set to zero.
+- The lock keeps the saved key `freezeTightDeadline` from its time as a switch
+  (schema 7), so older settings and profiles carry over. Its shortcut is retired.
+  Schema 12 adds Charge Speed, Cast Area and Dash Speed at 100 % and unlocked,
+  and Infinite Cast switched off.
+- `test_hades_fishing_deadline.py` exercises both controls offline, and
+  `hades_hero_values_case.py` the edits through the worker.
 
 ### #2272 debit-path source witness
 

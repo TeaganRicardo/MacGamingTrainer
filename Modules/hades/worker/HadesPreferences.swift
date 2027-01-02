@@ -5,24 +5,28 @@ import Foundation
 /// files stay untouched: enumerating profiles must never migrate them on disk.
 enum HadesPreferences {
     typealias Fields = [String: Any]
-    static let versions = 1...11
+    static let versions = 1...12
     static let aliases = ["fullHealth": "infiniteHealth", "moneyNoDecrease": "infiniteMoney",
                           "rerollsNoDecrease": "infiniteRerolls", "forceRerolls": "forceEnableRerolls"]
     static let toggles: Set<String> = [
         "invincibility", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteHealth",
         "autoFishing", "freezeTightDeadline",
-        "infiniteAmmo", "forceEnableRerolls", "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
+        "infiniteAmmo", "infiniteCast", "forceEnableRerolls", "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
     ]
     static let multipliers: Set<String> = [
         "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier", "dashIntervalMultiplier",
         "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier",
         "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+        "chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier",
     ]
     static let metricFeatures = multipliers.union(["dashBonus", "dodgeBonus", "criticalBonus"])
     /// Configured values remain when their native contribution is released.
     static func metricGate(_ name: String) -> String { name + "Locked" }
-    static let lockControls = Dictionary(uniqueKeysWithValues: metricFeatures.map { (metricGate($0), $0 + "Lock") })
-    static let metricGates = Set(lockControls.keys)
+    static let metricGates = Set(metricFeatures.map(metricGate))
+    /// The Tight Deadline lock keeps its saved key from when it was a switch.
+    static let deadlineLock = "freezeTightDeadline"
+    static let lockControls = Dictionary(uniqueKeysWithValues: metricFeatures.map { (metricGate($0), $0 + "Lock") } +
+        [(deadlineLock, "biomeTimeLock")])
     static let featureKeys = toggles.union(metricFeatures).union(metricGates).union(["moneyMultiplier", "resourceMultiplier"])
     static let rarities: Set<String> = ["Common", "Rare", "Epic", "Heroic"]
     static let resources: Set<String> = [
@@ -97,6 +101,10 @@ enum HadesPreferences {
 
     private static func shape(_ keys: Set<String>, _ version: Int) -> Bool {
         var required = Set(defaults.keys)
+        if version < 12 {
+            let added = ["chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"]
+            required.subtract(added + added.map(metricGate) + ["infiniteCast"])
+        }
         if version < 11 { required.subtract(metricGates) }
         if version < 10 { required.subtract(["attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"]) }
         if version < 9 { required.subtract(["criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"]) }
