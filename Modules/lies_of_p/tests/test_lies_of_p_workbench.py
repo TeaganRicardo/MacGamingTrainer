@@ -399,6 +399,7 @@ class Workbench(unittest.TestCase):
                     self.assertEqual(report["connectionMode"], "offlineOnly")
                     self.assertIn("connect", report["sessionIssues"])
                     self.assertEqual(report["currentIssues"][0]["text"]["key"], "liesOfP.status.detail." + reason)
+                    self.assertEqual(report["currentIssues"][0]["id"] == "unsupportedGame", reason == "incompatible")
                     self.assertIn("issue", report["controls"]["prepareSignature"])
                     self.assertIn("issue", report["controls"]["restoreSignature"])
                 self.assertTrue(page(selected)["settings"]["health"])
@@ -469,6 +470,9 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(page(results[-2])["status"]["key"], "liesOfP.status.launching")
                 self.assertEqual(page(results[-1])["status"]["key"], "liesOfP.status." + reason)
                 self.assertEqual(page(results[-1])["connectionMode"], "offlineOnly")
+                if scenario == "stopped-incompatible":  # Known while the game is closed.
+                    self.assertEqual(page(results[0])["currentIssues"], [{"id": "unsupportedGame", "text": {
+                        "key": "liesOfP.status.detail.incompatible", "arguments": ["9.9.9 · Steam 1"]}}])
                 trace = self.trace(home)
                 self.assertEqual(trace.count("launch"), 1)
                 self.assertEqual(trace.count("prepare-signature"), int(scenario == "stopped-stock"))

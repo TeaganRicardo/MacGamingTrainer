@@ -15,16 +15,18 @@ import Glibc
 package struct TrainerPackStore: Sendable {
     /// Why a folder item cannot be used, in the player's terms and for the log.
     package struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
-        package enum Kind: Sendable { case incompatible, damaged, archive, notSaved, unreadableRecord }
+        package enum Kind: Sendable { case needsNewerApp, outdated, damaged, archive, notSaved, unreadableRecord }
         package let kind: Kind
         package let description: String
 
         init(_ error: Error) {
             description = String(describing: error)
             switch error {
+            case GamePackValidationError.incompatibleHostProtocol(let pack, let core) where pack.maximum < core.minimum:
+                kind = .outdated
             case GamePackValidationError.unsupportedSchemaVersion, GamePackValidationError.unsupportedWorkbenchVersion,
                  GamePackValidationError.incompatibleHostProtocol, GamePackValidationError.missingCoreCapability, RecordError.newer:
-                kind = .incompatible
+                kind = .needsNewerApp
             case RecordError.unreadable: kind = .unreadableRecord
             case is Archive: kind = .archive
             case is GamePackValidationError, is DecodingError: kind = .damaged

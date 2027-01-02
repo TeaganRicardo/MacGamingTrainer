@@ -108,6 +108,7 @@ def check_plugin(worker, root):
     pack_manifest, pack_worker = seal_fixture_pack(module, declaration, worker, name="SetupPack")
     launchable, conflicting, newer = ("daveTheDiver.status.launchable", "daveTheDiver.status.conflict",
                                       "daveTheDiver.status.newerBackupRecord")
+    unsupported = "daveTheDiver.status.incompatible"
 
     def offers(prepare, restore, *issues, launch="launchOwned", entry=None):
         reply, = worker_exchange(pack_worker, pack_manifest, home, [dict(command="status", id="page")])
@@ -136,7 +137,7 @@ def check_plugin(worker, root):
     # An ordinary launchable path is insufficient if the supported native
     # image's other installed files are no longer the verified build.
     dep.write_bytes(b"dep-changed")
-    offers(None, launchable, entry=False)
+    offers(unsupported, unsupported, unsupported, entry=False)
     dep.write_bytes(b"dep-v1")
     before, = run("status")
     assert before["result"]["preparation"] == "stock" and before["result"]["canLaunch"], before

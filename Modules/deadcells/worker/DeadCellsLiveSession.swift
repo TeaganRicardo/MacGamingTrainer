@@ -13,6 +13,8 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private let steamLaunch: WorkerSteamLaunch
     private let helper: URL
     private let appID: String
+    private let build: [String: Any]
+    private var unsupported: String?
     private let journal: RuntimeRecoveryJournal
     private let lifecycle = WorkerMailboxLifecycle()
     private var metricAuthority = MetricPreEntryAuthority<WorkerMailboxLifecycle.Lease, Int32>()
@@ -39,6 +41,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
         probe = try BackendTargetProbe(targetApplication: target)
         game = uuid
+        self.build = build
         steamLaunch = WorkerSteamLaunch(manifest: fields, probe: probe)
         helper = manifest.deletingLastPathComponent().appendingPathComponent(DeadCellsDirect.helper)
         appID = fields["steamAppId"] as? String ?? ""
@@ -177,15 +180,26 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     }
 
     private func verifiedInstallation() -> URL? {
+        unsupported = nil
         guard !appID.isEmpty,
               let candidate = SteamBundleInstall.uniqueExecutable("deadcells", home: BackendDataLayout.home,
-                                                                   appID: appID, directory: "Dead Cells"),
-              Self.supportsExecutable(candidate, game: game),
+                                                                   appID: appID, directory: "Dead Cells") else { return nil }
+        guard Self.supportsExecutable(candidate, game: game),
               (try? DeadCellsDirect.verifiedOverlay(
                   executablePath: candidate.path,
                   patchURL: WorkerConfiguration.manifestURL.deletingLastPathComponent()
-                      .appendingPathComponent(DeadCellsDirect.patchResource))) != nil else { return nil }
+                      .appendingPathComponent(DeadCellsDirect.patchResource))) != nil else {
+            unsupported = SteamBundleInstall.resolve(
+                home: BackendDataLayout.home, appID: appID, directory: "Dead Cells", appName: "Dead Cells.app",
+                executableName: "deadcells", selectedExecutable: candidate).build(like: build)
+            return nil
+        }
         return TrainerTargetExecutable(candidate.path).url
+    }
+
+    func unsupportedBuild(rechecking: Bool) -> String? {
+        if rechecking { _ = verifiedInstallation() }
+        return unsupported
     }
 
     func metricPreEntry(_ opportunity: DeadCellsMetricOpportunity) -> MetricPreEntry? {

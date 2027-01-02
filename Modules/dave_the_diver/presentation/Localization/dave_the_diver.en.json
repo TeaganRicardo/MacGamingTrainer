@@ -143,7 +143,7 @@
     "daveTheDiver.status.currencyReadOnly": "The displayed gold does not match the main wallet. This balance is read-only.",
     "daveTheDiver.status.farm": "Load a save with an open farm.",
     "daveTheDiver.status.fishFarm": "Load a save with an open fish farm.",
-    "daveTheDiver.status.incompatible": "Unsupported game files",
+    "daveTheDiver.status.incompatible": "Unsupported game version",
     "daveTheDiver.status.items": "Select a sensor bomb, oxygen capsule, ammo, gun upgrade kit, spare oxygen tank or camouflage powder.",
     "daveTheDiver.status.launchable": "Ready to launch via Steam",
     "daveTheDiver.status.missing": "Connection unavailable",

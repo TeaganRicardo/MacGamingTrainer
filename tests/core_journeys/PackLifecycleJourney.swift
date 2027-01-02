@@ -542,7 +542,7 @@ private func opaqueActiveRecord(_ packs: URL) throws {
     for version in ["2", "18446744073709551616"] {
         let future = Data(#"{"schemaVersion":\#(version)}"#.utf8)
         try future.write(to: record)
-        refuse(.incompatible)
+        refuse(.needsNewerApp)
         guard try Data(contentsOf: record) == future else { fail("A newer record changed") }
     }
     try valid.write(to: record)
@@ -896,6 +896,12 @@ private func coldStart(_ packs: URL) throws {
     try reviewedBatchRemoval(packs)
     try damagedOwnerAlias(packs)
     try opaqueActiveRecord(packs)
+    func refusal(pack: GamePackManifest.ProtocolRange) -> TrainerPackStore.Problem.Kind {
+        TrainerPackStore.Problem(GamePackValidationError.incompatibleHostProtocol(pack: pack, core: .init(minimum: 3, maximum: 4))).kind
+    }
+    guard refusal(pack: .init(exact: 5)) == .needsNewerApp, refusal(pack: .init(exact: 2)) == .outdated else {
+        fail("A pack and the App disagree on which one is old")
+    }
     try protectedActiveCopy(packs)
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
@@ -1302,7 +1308,7 @@ private func changes(_ app: Journey, game: String) throws {
     // An update for a newer App is refused. The version in use and its files stay as they are.
     let installed = app.library.store.directory.appendingPathComponent("reference_pack.mgtpack"), files = try contents(installed)
     app.install("incompatible")
-    app.wait("the incompatible update") { app.library.notice?.key == "host.modules.refused.incompatible" }
+    app.wait("the incompatible update") { app.library.notice?.key == "host.modules.refused.needsNewerApp" }
     guard app.context() === first, app.status() == .installed, app.version() == "1.0.0", try contents(installed) == files else {
         fail("An incompatible pack changed the installed one")
     }
@@ -1943,9 +1949,9 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the removal beside a newer record") { app.context() == nil }
     guard try untouched() else { fail("Removing the pack took a newer record") }
     app.install("v2")
-    app.wait("the refused pack") { app.status("reference_pack.mgtpack") == app.refused("incompatible") }
+    app.wait("the refused pack") { app.status("reference_pack.mgtpack") == app.refused("needsNewerApp") }
     _ = app.restart()
-    app.wait("the refused pack after a restart") { app.status("reference_pack.mgtpack") == app.refused("incompatible") }
+    app.wait("the refused pack after a restart") { app.status("reference_pack.mgtpack") == app.refused("needsNewerApp") }
     guard try untouched(), app.context() == nil, app.status(Journey.other) != nil else { fail("A newer record was changed") }
 }
 

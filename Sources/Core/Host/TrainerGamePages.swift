@@ -69,7 +69,13 @@ package struct TrainerGamePages: View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .topLeading) {
                 if application.contexts.isEmpty {
-                    ContentUnavailableView(localization.localized("host.noModules"), systemImage: "gamecontroller")
+                    ContentUnavailableView {
+                        Label(localization.localized("host.noModules"), systemImage: "gamecontroller")
+                    } description: {
+                        Text(localization.localized("host.noModules.hint"))
+                    } actions: {
+                        TrainerDownloadsLink()
+                    }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in

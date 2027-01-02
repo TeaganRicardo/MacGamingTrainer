@@ -158,6 +158,14 @@ struct HostFeedbackDiagnosticsTest {
         )
         let issueIDs = Set(context.feedback.currentIssues.map(\.id))
         precondition(issueIDs == Set(["runtime.sample", "backend"]), "expected merged module + backend issues, got \(issueIDs)")
+        // Core's own words for a module's issue still stand for the same failure in the module's words.
+        let sampled = context.model.hostIssues
+        context.model.hostIssues = [
+            TrainerCurrentIssue(id: "runtime.sample", text: TrainerTextToken(key: "stub.runtimeError"),
+                                replacedKey: "host.backend.error.startFailed"),
+        ]
+        precondition(context.feedback.currentIssues.map(\.id) == ["runtime.sample"], "one failure was shown twice")
+        context.model.hostIssues = sampled
         context.feedback.closeDetails()
         precondition(!context.feedback.detailsPresented && context.feedback.detailsNoticeID == nil)
 

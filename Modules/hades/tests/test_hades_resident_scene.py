@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     subprocess.run([
         *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
-        backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
+        runtime / "WorkbenchState.swift", backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, MODULE / "worker/HadesPackReadings.swift", MODULE / "worker/HadesPreferences.swift",
         MODULE / "worker/HadesCatalog.swift", MODULE / "worker/HadesColdConnect.swift",
         MODULE / "worker/HadesResidentScene.swift", MODULE / "worker/HadesTraitEdit.swift",

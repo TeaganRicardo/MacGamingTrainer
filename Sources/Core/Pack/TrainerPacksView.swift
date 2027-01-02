@@ -60,6 +60,7 @@ package struct TrainerPacksView: View {
                         library.retryListing()
                     }
                 }
+                TrainerDownloadsLink()
                 Spacer(minLength: 0)
                 TrainerPrimaryActionButton(title: localization.localized("host.done"), widthRole: .sheet, action: done)
                     .keyboardShortcut(.defaultAction)

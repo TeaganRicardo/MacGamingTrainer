@@ -194,7 +194,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
         do { found = try locate() }
         catch let refusal as WorkerFailure where refusal.code == "incompatible" {
             close()
-            return .init(state: .incompatible, preparation: .conflict)
+            return .init(state: .incompatible, preparation: .conflict,
+                         unsupportedBuild: installation.steam.flatMap(installation.unsupportedBuild) ?? "")
         } catch {
             close()
             throw error
@@ -211,7 +212,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
             // must not prevent the user from opening the game.
             return .init(state: .notRunning, preparation: preparation,
                          canPrepare: LiesOfPInstallation.canPrepareSignature(preparation),
-                         canRestore: LiesOfPInstallation.canRestoreSignature(preparation))
+                         canRestore: LiesOfPInstallation.canRestoreSignature(preparation),
+                         unsupportedBuild: preparation == .conflict ? installation.unsupportedBuild(install) : nil)
         }
         let owner = target.lifetime
         do {

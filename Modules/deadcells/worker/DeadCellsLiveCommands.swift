@@ -126,6 +126,7 @@ final class DeadCellsLiveController {
     func runs(_ pid: Int32) -> Bool { route.runs(pid) }
 
     func detachedMetricGrant() -> MetricPreEntry? { route.metricPreEntry(.stopped) }
+    func unsupportedBuild(rechecking: Bool) -> String? { route.unsupportedBuild(rechecking: rechecking) }
 
     private func metricGrant(owner: Int32?) -> MetricPreEntry? {
         route.metricPreEntry(owner.map(DeadCellsMetricOpportunity.ready) ?? .unavailable)

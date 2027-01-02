@@ -90,6 +90,10 @@ enum Hades2PackWorkbench {
         if let materials { controls["materials"] = .init(resource: materials) }
         let maintenanceIssue: Text? = connected || number(state["pid"]) != nil ? .init("hades2.manage.signatureExplanation") : nil
         for id in ["prepareSigning", "restoreSigning"] { controls[id] = .init(issue: maintenanceIssue) }
+        // A signature does not make this build connect.
+        if maintenanceIssue == nil, string(state["unsupportedBuild"]) != nil {
+            controls["prepareSigning"]?.issue = .init("hades2.status.runtimeImageRequired")
+        }
         for id in ["invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
                    "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "boonRarityEnabled"] {
             let observed: Bool?
@@ -342,7 +346,9 @@ enum Hades2PackWorkbench {
         default:
             if state["status"] == .string("restart_required") { append("recovery", .init("host.status.restartRequired")) }
         }
-        if state["runtimeImageRequired"] == .bool(true) { append("runtime-image", .init("hades2.status.runtimeImageRequired")) }
+        if let build = string(state["unsupportedBuild"]) {
+            issues.append(.unsupportedGame("hades2.status.runtimeImageRequired", installed: build))
+        } else if state["runtimeImageRequired"] == .bool(true) { append("runtime-image", .init("hades2.status.runtimeImageRequired")) }
         if state["status"] == .string("incompatible") { append("compatibility", .init("hades2.status.unverifiedBanner")) }
 
         let locks = object(state["desiredLocks"])
@@ -388,7 +394,7 @@ enum Hades2PackWorkbench {
         return issues
     }
 
-    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "catalogRevision", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
+    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "catalogRevision", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "unsupportedBuild", "runtimeImageRequired",
         "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "residentDesiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "metricApplied", "workbenchMetricScope", "metricOwnerScope",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "primedMana", "primedManaLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",

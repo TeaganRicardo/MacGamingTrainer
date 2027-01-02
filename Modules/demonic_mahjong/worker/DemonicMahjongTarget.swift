@@ -13,6 +13,7 @@ final class DemonicMahjongTarget {
     let version: String
     let uuid: UUID
     private let hashes: [String: String]
+    private let build: [String: Any]
     private let appID: String
     private let bundleID: String
     private let executableName: String
@@ -60,6 +61,7 @@ final class DemonicMahjongTarget {
         self.bundleID = bundleID
         self.executableName = executableName
         self.stockHash = stockHash
+        self.build = build
         self.dataDirectory = dataDirectory
     }
 
@@ -158,6 +160,20 @@ final class DemonicMahjongTarget {
         return signature(install).inspect().state.rawValue
         #else
         return "unsupported"
+        #endif
+    }
+
+    /// The installed or running game when it is not the supported build.
+    func unsupportedBuild(_ status: Status) -> String? {
+        #if canImport(Darwin) && arch(arm64)
+        guard status == .incompatible || status == .absent else { return nil }
+        let install = installation()
+        if status == .absent {
+            guard let install, (try? verifyInstalled(TrainerTargetExecutable(install.executable.path))) == nil else { return nil }
+        }
+        return install?.build(like: build) ?? ""
+        #else
+        return nil
         #endif
     }
 

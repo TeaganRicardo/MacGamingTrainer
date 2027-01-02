@@ -2,7 +2,7 @@
 
 MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, **Lies of P**, **Demonic Mahjong**, and **Vampire Survivors** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Global shortcuts act on the game you are playing; its page comes up by itself.
 
-## Download and system requirements
+## Download
 
 For the independent product, download the Core App and the packs you want from [GitHub Releases](https://github.com/TeaganRicardo/MacGamingTrainer/releases). The App contains no game Workers.
 

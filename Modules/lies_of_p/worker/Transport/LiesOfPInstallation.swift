@@ -58,6 +58,7 @@ struct LiesOfPInstallation {
     private let dataDirectory: URL
     private let originalSHA256: String
     private let steamBuild: String
+    private let build: [String: Any]
 
     init(manifest: URL, home: URL, dataDirectory: URL) throws {
         let spec = try BackendFiles.moduleManifest(at: manifest)
@@ -79,6 +80,7 @@ struct LiesOfPInstallation {
         self.uuid = uuid
         self.version = version
         self.steamBuild = steamBuild
+        self.build = build
         originalSHA256 = hash.lowercased()
         #if canImport(Darwin)
         verifier = LiesOfPExecutableVerifier(uuid: uuid)
@@ -172,6 +174,11 @@ struct LiesOfPInstallation {
         }
         if foundApp == appID, foundBuild == build { return [] }
         return ["Steam build metadata unavailable; executable UUID and bundle version verified."]
+    }
+
+    /// The installed game when it is not the supported build.
+    func unsupportedBuild(_ install: SteamBundleInstall) -> String? {
+        (try? verify(install.executable)) == nil ? install.build(like: build) : nil
     }
 
     func preparationState(for install: SteamBundleInstall) -> LiesOfPPreparationState {
