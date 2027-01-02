@@ -158,6 +158,9 @@
 "host.save.hotBackup" = "Live Backup";
 "host.save.fileCountOne" = "{0} file";
 "host.save.fileCount" = "{0} files";
+"host.save.summaryOmittedOne" = "{0} additional summary omitted";
+"host.save.summaryOmitted" = "{0} additional summaries omitted";
+"host.save.summaryAvailability" = "Only available summaries are shown. Not every saved file has a summary.";
 "host.save.invalidBackup" = "Backup verification failed; restore is unavailable";
 "host.save.newerBackup" = "Newer backup format {0}. Restore, edit or delete this backup in a Trainer version that supports its format.";
 "host.restore" = "Restore";
