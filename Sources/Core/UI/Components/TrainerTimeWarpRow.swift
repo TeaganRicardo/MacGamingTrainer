@@ -56,8 +56,9 @@ struct TrainerTimeWarpRow: View {
         let hint = row.help.map { localization.string($0) }
         let help = reason ?? [hint, model.speedReadback(row).label(localization)].compactMap { $0 }.joined(separator: " · ")
         let id = "trainer.speed.\(row.id)"
+        let title = localization.string(row.title)
         TrainerLabeledControlRow(
-            title: localization.string(row.title), icon: .declared(row.icon),
+            title: title, icon: .declared(row.icon),
             tint: reason == nil ? theme.accent : theme.inactive,
             emphasized: reason == nil, helpText: help
         ) {
@@ -71,6 +72,7 @@ struct TrainerTimeWarpRow: View {
                     }),
                     placeholder: current.isEmpty ? "—" : field.editable(1),
                     accessibilityIdentifier: id + ".field",
+                    accessibilityLabel: title,
                     width: max(74, theme.inlineFieldWidth),
                     enabled: reason == nil || (editing && preserveDraft),
                     onEditingChanged: { active in

@@ -98,6 +98,18 @@ class CurrentPackDeclarations(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"reference_pack: {control} needs {field}.", result.stderr)
             plan = json.loads(original)
+            del next(metric for metric in plan["sections"][0]["groups"][0]["metrics"] if metric["id"] == "health")["maximumEdit"]["title"]
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("reference_pack: maxHealth needs title.", result.stderr)
+            plan = json.loads(original)
+            next(metric for metric in plan["sections"][0]["groups"][0]["metrics"] if metric["id"] == "gifts")["title"] = "referencePack.gold"
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('duplicate metric title "Gold" in en (gold, gifts).', result.stderr)
+            plan = json.loads(original)
             plan["sections"][0]["groups"][0]["metrics"][0]["title"] = "referencePack.missing"
             workbench.write_text(json.dumps(plan))
             result = check()

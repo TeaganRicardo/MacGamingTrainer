@@ -433,7 +433,7 @@ private struct TrainerPackInput: View {
                 text: Binding(get: { placeholderOnly ? "" : model.drafts[input.id] ?? start }, set: {
                     model.type($0, for: input, in: row, generation: generation)
                 }),
-                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: !placeholderOnly && model.canEdit(input, in: row),
+                placeholder: "—", accessibilityIdentifier: identifier, accessibilityLabel: title, width: theme.inlineFieldWidth, enabled: !placeholderOnly && model.canEdit(input, in: row),
                 onCommit: { edit in
                     guard edit.changed else { return edit.text }
                     guard generation == model.inputGeneration(input, in: row) else { return model.startText(input, in: row) }
@@ -799,7 +799,7 @@ private struct TrainerPackMultiplierRow: View {
                                                indicatorColor: toggle.indicatorColor, helpText: toggle.helpText, isWarning: toggle.isWarning)
         TrainerFeatureMultiplierRow(title: localization.string(row.title), icon: .declared(row.icon), state: state,
             helpText: helpText, text: Binding(get: { draft ?? text }, set: { draft = $0 }),
-            valueID: multiplier.id, toggleID: row.id,
+            valueID: multiplier.id, valueAccessibilityLabel: multiplier.title.map { localization.string($0) }, toggleID: row.id,
             percentPreset: multiplier.percent.field.editable(multiplier.preset),
             reset: multiplier.resetTitle.flatMap { label in multiplier.percent.reset.map { reset in
                 (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.newestNumeric(multiplier.id)?.number != reset, {

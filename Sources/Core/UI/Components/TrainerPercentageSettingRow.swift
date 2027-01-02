@@ -88,6 +88,7 @@ package struct TrainerPercentageSettingRow: View {
                     text: $input,
                     placeholder: nativeLabel,
                     accessibilityIdentifier: identifier + ".field",
+                    accessibilityLabel: title,
                     width: theme.occurrenceFieldWidth,
                     enabled: enabled,
                     onEditingChanged: onEditingChanged,
@@ -102,7 +103,8 @@ package struct TrainerPercentageSettingRow: View {
                     .frame(width: 14)
             }
             if hasOverride {
-                TrainerResetButton(title: resetLabel, enabled: enabled, action: onReset)
+                let resetAccessibilityLabel = resetLabel.localizedCaseInsensitiveContains(title) ? resetLabel : "\(resetLabel) · \(title)"
+                TrainerResetButton(title: resetLabel, enabled: enabled, accessibilityLabel: resetAccessibilityLabel, action: onReset)
             } else {
                 TrainerLockSlot()
             }

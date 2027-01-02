@@ -110,6 +110,29 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             card["edit"]["percent"] = dict(meaning=meaning, minimum=0, maximum=100, factor=factor)
         product_case("workbench.json", without_reset, reason)
 
+    def stat_scale_without_reset(plan):
+        card = power(plan)
+        card["style"] = "stat"
+        card.pop("resetTitle")
+        card["edit"]["percent"] = dict(meaning="relativeScale", minimum=10, maximum=1000, factor=False)
+    product_case("workbench.json", stat_scale_without_reset, "multiplier reset")
+
+    def stat_scale_without_reset_title(plan):
+        card = power(plan)
+        card["style"] = "stat"
+        card.pop("resetTitle")
+        card["edit"]["percent"] = dict(meaning="relativeScale", minimum=10, maximum=1000, factor=False, reset=100)
+    product_case("workbench.json", stat_scale_without_reset_title, "power needs resetTitle")
+
+    def stat_scale_with_relative(plan):
+        card = power(plan)
+        card["style"] = "stat"
+        card.pop("resetTitle")
+        card["edit"]["percent"] = dict(meaning="relativeScale", minimum=10, maximum=1000, factor=False, reset=100)
+        card["relative"] = dict(measurement="referencePack.power.help", resetTitle="host.control.reset",
+                                clearTitle="referencePack.power", clear=dict(id="clearPower", action=dict(command="disable_all")))
+    product_case("workbench.json", stat_scale_with_relative, None)
+
     for relative, reason in (("data_tools/generate.py", "tools/"), ("scripts/catalog.sh", "tools/"),
                              ("reference_pack.en.json", "presentation/Localization")):
         unexpected = first / relative

@@ -26,6 +26,8 @@ func workbenchNavigation(labelsURL: URL) throws {
     }
     XCTAssertTrue(matches(" INFINITE  GOLD ").contains { $0.id == "infiniteMoney" })
     assertSearch("host.control.infiniteGold","infiniteMoney","common")
+    assertSearch("hades2.vital.maxHealth","maxHealth","values")
+    assertSearch("hades2.vital.maxMana","maxMana","values")
     assertSearch("hades2.stat.grasp","grasp","values")
     for id in ["castRadius","castDuration","attackRange","specialRange","dashInterval","manaCost"] {
         assertSearch("hades2.stat." + id,id,"values")
@@ -58,7 +60,7 @@ func workbenchNavigation(labelsURL: URL) throws {
     XCTAssertTrue(matches("无法匹配的功能").isEmpty)
     XCTAssertEqual(Set(entries.map(\.id)).count,entries.count)
     XCTAssertEqual(entries.filter{$0.section.id == "values"}.map(\.id),[
-        "health","mana","money","armor","primedMana","damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange","specialRange",
+        "health","maxHealth","mana","maxMana","money","armor","primedMana","damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange","specialRange",
         "castRadius","castDuration","moveSpeed","sprintSpeed","dashSpeed","dashInterval","manaCost","manaRegen","spellCharge",
         "grasp","dodge","enemyProjectileSpeed","enemyDamage","enemyHealth","rerolls","biomeTime"
     ])

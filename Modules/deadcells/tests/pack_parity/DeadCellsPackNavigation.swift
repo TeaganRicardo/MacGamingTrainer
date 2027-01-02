@@ -10,7 +10,7 @@ enum DeadCellsPackNavigation {
         let model = context.model
         let search = context.resolvedWorkbenchSearch(localization: localization)!
         let expected: [(String, [String])] = [
-            ("values", ["health", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse", "malaise", "ammo", "ammoSecondary", "scrollFragments", "levelTime", "areaKills", "activeBossCells", "extraJumps", "damageMultiplier", "cellsMultiplier", "movementSpeed"]),
+            ("values", ["health", "maxHealth", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse", "malaise", "ammo", "ammoSecondary", "scrollFragments", "levelTime", "areaKills", "activeBossCells", "extraJumps", "damageMultiplier", "cellsMultiplier", "movementSpeed"]),
             ("common", ["invincibility", "infiniteHealth", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer", "gameSpeed"]),
             ("runActions", ["infiniteFlasks", "unlimitedJumps", "revealHidden", "oneHitKills", "noKnockback", "freeMovement", "ignoreDoorConditions", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop", "teleportToExit", "restockShop", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance", "blueprintDropChance"]),
             ("mutations", ["removeMutation", "resetMutations", "acquireMutation"]),
@@ -42,13 +42,14 @@ enum DeadCellsPackNavigation {
                 let sectionTitle = model.workbench.sections.first { $0.id == section }!.title
                 for (id, result) in zip(ids, actual) {
                     let metric = rules.first { $0.id == id }
+                    let maximumOwner = rules.first { $0.maximumEdit?.id == id }
                     let row = model.workbench.rows.first { $0.id == id }
                     let editor = model.workbench.editors.first {
                         $0.id == id || $0.inputs.contains { $0.id == id } || $0.rows.contains { $0.id == id }
                     }
                     let input = editor?.inputs.first { $0.id == id }
-                    let title = metric?.title ?? row?.title ?? input?.title ?? editor!.title
-                    let icon = metric?.icon ?? row?.icon ?? editor!.icon
+                    let title = metric?.title ?? maximumOwner?.maximumEdit?.title ?? row?.title ?? input?.title ?? editor!.title
+                    let icon = metric?.icon ?? maximumOwner?.icon ?? row?.icon ?? editor!.icon
                     let isEditorEntry = editor?.id == id || input != nil
                     let qualifier = [
                         "gearLevel": "deadcells.feature.gearLevel",
@@ -64,7 +65,9 @@ enum DeadCellsPackNavigation {
                     let editorText = editor.map { localization.string($0.title) }
                     let expectedDetail = editor?.id != id && editorText != nil && editorText != sectionText
                         ? sectionText + " · " + editorText! : sectionText
-                    let reason = metric.map(model.unavailableReason) ?? row.map(model.unavailableReason) ?? nil
+                    let reason = metric.map(model.unavailableReason)
+                        ?? maximumOwner?.maximumEdit.flatMap(model.maximumIssue)
+                        ?? row.map(model.unavailableReason) ?? nil
                     precondition(result.title == expectedTitle && result.icon == .declared(icon)
                                  && result.detail == expectedDetail && result.canNavigate
                                  && result.isAvailable == (reason == nil) && result.isAvailable == (isEditorEntry || offline.contains(id))

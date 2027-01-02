@@ -146,6 +146,7 @@
               },
               "maximumEdit": {
                 "id": "maxHealth",
+                "title": "hades2.vital.maxHealth",
                 "count": {
                   "minimum": 1,
                   "maximum": 999999,
@@ -194,6 +195,7 @@
               },
               "maximumEdit": {
                 "id": "maxMana",
+                "title": "hades2.vital.maxMana",
                 "count": {
                   "minimum": 0,
                   "maximum": 999999,
@@ -433,6 +435,7 @@
               "icon": "bolt",
               "tint": "tempo",
               "style": "stat",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_stat",
@@ -446,7 +449,8 @@
                   "maximum": 1000,
                   "step": null,
                   "factor": false,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 100
                 }
               },
               "lock": {
@@ -466,6 +470,7 @@
               "icon": "sector",
               "tint": "reach",
               "style": "stat",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_stat",
@@ -479,7 +484,8 @@
                   "maximum": 1000,
                   "step": null,
                   "factor": false,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 100
                 }
               },
               "lock": {
@@ -499,6 +505,7 @@
               "icon": "waves",
               "tint": "reach",
               "style": "stat",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_stat",
@@ -512,7 +519,8 @@
                   "maximum": 1000,
                   "step": null,
                   "factor": false,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 100
                 }
               },
               "lock": {
@@ -796,6 +804,7 @@
               "icon": "notchedDrop",
               "tint": "economy",
               "style": "stat",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_stat",
@@ -809,7 +818,8 @@
                   "maximum": 1000,
                   "step": null,
                   "factor": false,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 100
                 }
               },
               "lock": {
@@ -981,6 +991,7 @@
               "icon": "enemyBurst",
               "tint": "impact",
               "style": "stat",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_stat",
@@ -994,7 +1005,8 @@
                   "maximum": 1000,
                   "step": null,
                   "factor": false,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 100
                 }
               },
               "lock": {
@@ -1014,6 +1026,7 @@
               "icon": "enemyHeart",
               "tint": "resistance",
               "style": "stat",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_stat",
@@ -1027,7 +1040,8 @@
                   "maximum": 1000,
                   "step": null,
                   "factor": false,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 100
                 }
               },
               "lock": {

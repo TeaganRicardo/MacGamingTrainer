@@ -13,6 +13,7 @@
     "deadcells.diagnostics.profileStore.multiplierTargets": "已发现 {0} 个已保存配置 · 目标：移动 {1}、伤害 {2}、敌人掉落细胞 {3}",
     "deadcells.diagnostics.connection.speedTarget": "{0} · 游戏速度目标 {1}",
     "deadcells.metric.cells": "细胞",
+    "deadcells.metric.maxHealth": "生命值上限",
     "deadcells.feature.gameSpeed.help": "输入 25–300% 的整数百分比；每次拖动步进 5 个百分点。清空后恢复 100%（正常速度）。",
     "deadcells.status.connectionUnavailable": "启动《死亡细胞》或连接运行中的游戏，然后进入一局。",
     "deadcells.status.backendBusy": "请等待后端完成当前操作。",
