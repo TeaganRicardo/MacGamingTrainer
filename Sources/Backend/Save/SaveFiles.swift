@@ -51,6 +51,15 @@ func saveDisplayTimestamp(_ createdAt: String) -> String {
     String(createdAt.prefix(16)).replacingOccurrences(of: "T", with: " ")
 }
 
+/// Canonical single summary-line validation, shared by providers and persisted
+/// snapshot metadata. Keep it in SaveFiles for standalone provider probes.
+func saveSummaryDetail(_ value: String) -> String? {
+    let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (1...64).contains(clean.unicodeScalars.count),
+          !clean.unicodeScalars.contains(where: { $0.value < 32 }) else { return nil }
+    return clean
+}
+
 /// What the saves in a backup hold, one line for each, under the backup's time. A save that cannot
 /// be read has no line, and is still in the backup. Keep at most four complete lines, reserving
 /// the last one for an omission count whenever a supplied summary cannot be shown in full.
@@ -59,7 +68,7 @@ func saveDescription(createdAt: String, lines: (_ language: String) -> [String])
         let all = lines(language)
         // A cut within a number could turn a correct summary into a different value.
         // Apply the snapshot's actual Unicode-scalar and content limit to each whole line.
-        let valid = all.compactMap { (try? SaveSnapshot.details([$0]))?.first }
+        let valid = all.compactMap(saveSummaryDetail)
         let name = saveDisplayTimestamp(createdAt)
         if valid.count == all.count, valid.count <= 4 { return (name, valid, valid) }
 
