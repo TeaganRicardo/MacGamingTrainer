@@ -51,9 +51,27 @@ Handshake (both `SDL_GL_SwapWindow` and `Boot.update` run on the game's main thr
 
 Operation 173 selects an editable field by its operation number. The 83rd token starts with `L,` and contains the eight targets in the order declared by `RUN_LOCKS` and `FACTOR_LOCKS`. Zero releases the lock. Other values encode the wire value plus one. Legacy receipts remain readable without confirming locks or a metric owner.
 
-The 84th token is `O,<generation>`. The generation identifies the current Hero, GameData, inventory, profile, and run, compared at request handling using the existing bridge sequence. The eleven ordinary value operations send this generation in the existing target word; the five run lock operations send it as an additional little-endian int32 payload (operation 173 still uses the field operation in the target word). A mismatched scope emits `stale_metric_owner` without a write. If a native setter replaces the owner before readback, the completed-but-unreadable path preserves uncertainty. No additional readiness poll or bridge global is introduced.
+The 84th token is `O,<generation>`. The generation identifies the current Hero, GameData, inventory, profile, and run, compared at request handling using the existing bridge sequence. The ordinary value operations in `METRIC_OWNER_FIELDS` send this generation in the existing target word; the five run lock operations send it as an additional little-endian int32 payload (operation 173 still uses the field operation in the target word). A mismatched scope emits `stale_metric_owner` without a write. If a native setter replaces the owner before readback, the completed-but-unreadable path preserves uncertainty. No additional readiness poll or bridge global is introduced.
 
 The three base tiers, curse and fragments belong to the current run and inventory. A change of owner, Disconnect or Disable All clears them. Multiplier targets and their enabled flags belong to profile schema 3. Earlier profiles arm non-neutral factors. Releasing a multiplier restores native behavior and retains its target. Explicitly pinned neutral factors use bits 21–23 of the preferences loot word.
+
+### Progress, maximum health and area kills (#2493)
+
+These values were look-only. Operations 5, 28–33 and 49 are the field numbers of `maxLife`, `bossStemCells`, the three forge tiers, `recyclingLevel`, `goldReservesLevel` and `activeBossCells`; they use the metric owner above, which includes the loaded profile. Operation 174 writes the area kills and uses the scene as its target, because an area can change within one owner.
+
+| Value | What the game reads | What is written |
+| --- | --- | --- |
+| `bossStemCells` | `User.br_numGot` (222): `itemMeta.permanentItems` with the BossRune tag | `BossRune1`–`BossRune5`, in order, with `addPermanentItem` (5560) and `ArrayObj.remove` (61); refused below the stored difficulty |
+| `activeBossCells` | `User.br_numActivated` (223): `User.bossRuneActivated`, unless Custom Mode or scoring replaces it | `User.br_setActivated` (219); refused when replaced, or above `br_numGot` |
+| `forgeInvested*` | `f_getInvestedCells` (5578): `forgeInvestedCells[tier]`, limited to `f_getMaxCells` (5576) | `IntMap.set` (338) with that limit |
+| `recyclingLevel` | `getRecycleCount` (5567): unlocked `Recycling1`, `Recycling2` | `unlockItem` (5547), `relockItem` (5548) |
+| `goldReservesLevel` | `getMetaMoneyCount` (5565): unlocked `Money1`–`Money5` | the same two methods |
+| `maxLife` | `Hero.maxLife` | `Hero.overrideMaxLife` (1957), then `setLifeAndRally` (1991) to redraw the bar |
+| `areaKills` | `Level.get_totalMobCount` (2312) minus `get_mobsLeftCount` (2313), both of the root level | `Level.set_mobsLeftCount` (2314) with the total minus the target |
+
+Profile writes set `Main.waitToSave`, like the rune and blueprint operations. `Hero.updateMaxLife` recalculates the maximum from the tiers for each new Hero, scroll and equipment change, so an edited maximum is not kept through them. Kills after an edit can take the remaining counter below zero.
+
+Sources: the Save Editor codec edits the same `permanentItems`, `bossRuneActivated` and `forgeInvestedCells` fields. The method bodies and item IDs come from the public [v35 decompilation](https://github.com/ChiuYi0912/DeadCellsDecomp) (`User.hx`, `tool/ItemMetaManager.hx`, `en/Hero.hx`, `pr/Level.hx`). Its method order agrees with the function numbers known here, and the signature types kept in the shipped recipe agree with its signatures. Nobody has read these bodies in the pinned macOS `hlboot.dat`; the generator therefore refuses to build unless each newly used writing method has the expected name there.
 
 ## 4. Offline HashLink 1.10 (`bcbaadd`) verification results
 

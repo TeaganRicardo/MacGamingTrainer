@@ -101,8 +101,8 @@ enum DeadCellsPackNavigation {
         localization.language = .en
         precondition(model.state == baseline && !context.session.currentStatus.busy && !model.shortcutSettingsPresented)
 
-        // All 17 editable cards have header buttons. Both ammunition
-        // cards share one feature. Eight telemetry cards stay read-only.
+        // All 17 cards with a feature or lock have header buttons. Both
+        // ammunition cards share one feature.
         let host = NSHostingView(rootView: TrainerPackView(model: model)
             .frame(width: 1050).environmentObject(localization).trainerTheme(.standard))
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1250),

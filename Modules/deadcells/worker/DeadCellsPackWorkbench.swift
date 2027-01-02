@@ -8,10 +8,7 @@ struct DeadCellsPackWorkbench {
     struct Metric {
         let id: String
         let field: String
-        let editable: Bool
-        init(_ id: String, _ field: String, editable: Bool = true) {
-            self.id = id; self.field = field; self.editable = editable
-        }
+        init(_ id: String, _ field: String) { self.id = id; self.field = field }
     }
 
     struct Setting {
@@ -25,14 +22,15 @@ struct DeadCellsPackWorkbench {
     }
 
     static let metrics = [
-        Metric("health", "life"), Metric("cells", "cells"), Metric("gold", "money"), Metric("flasks", "healings"),
+        Metric("health", "life"), Metric("maxHealth", "maxLife"), Metric("cells", "cells"), Metric("gold", "money"),
+        Metric("flasks", "healings"),
         Metric("brutality", "brutalityTier"), Metric("tactics", "tacticTier"), Metric("survival", "survivalTier"),
         Metric("curse", "curseCounter"), Metric("malaise", "heroInfection"), Metric("scrollFragments", "scrollFragments"),
-        Metric("levelTime", "gameTimeS"), Metric("areaKills", "areaKills", editable: false),
-        Metric("activeBossCells", "activeBossCells", editable: false), Metric("extraJumps", "extraJumps"),
-        Metric("bossStemCells", "bossStemCells", editable: false), Metric("forgeLevel", "forgeInvestedPlus", editable: false),
-        Metric("forgeInvestedPlusPlus", "forgeInvestedPlusPlus", editable: false), Metric("forgeInvestedS", "forgeInvestedS", editable: false),
-        Metric("recyclingLevel", "recyclingLevel", editable: false), Metric("goldReservesLevel", "goldReservesLevel", editable: false),
+        Metric("levelTime", "gameTimeS"), Metric("areaKills", "areaKills"),
+        Metric("activeBossCells", "activeBossCells"), Metric("extraJumps", "extraJumps"),
+        Metric("bossStemCells", "bossStemCells"), Metric("forgeLevel", "forgeInvestedPlus"),
+        Metric("forgeInvestedPlusPlus", "forgeInvestedPlusPlus"), Metric("forgeInvestedS", "forgeInvestedS"),
+        Metric("recyclingLevel", "recyclingLevel"), Metric("goldReservesLevel", "goldReservesLevel"),
     ]
     static let settings = [
         Setting("invincibility", field: "invincible"), Setting("infiniteHealth", field: "lifeLock", desired: "infiniteHealth"),
@@ -167,11 +165,20 @@ struct DeadCellsPackWorkbench {
             if DeadCellsLiveFields.metricOwnerFields.contains(metric.field) {
                 // Malaise needs the exact observed Hero, but cannot be
                 // entered before that mechanic exists in a particular run.
-                controls[metric.id] = metricControl(value: reading, preEntryEligible: metric.field != "heroInfection")
+                // Saved progress cannot be entered before its profile is known.
+                controls[metric.id] = metricControl(value: reading, preEntryEligible: metric.field != "heroInfection"
+                                                        && !DeadCellsLiveFields.profileEdits.contains(metric.field))
             } else {
-                controls[metric.id] = control(value: reading, binding: metric.editable && reading != nil ? runOwner : nil,
+                // Kills belong to one area, which can change within the run.
+                controls[metric.id] = control(value: reading, binding: reading != nil ? sceneOwner : nil,
                                               issue: reading == nil ? unavailable : nil)
             }
+        }
+        if ready {
+            controls["areaKills"]?["ceiling"] = observation?.encounter.totalEnemies
+            // The difficulty in use never exceeds the Boss Stem Cells owned.
+            controls["activeBossCells"]?["ceiling"] = observed["bossStemCells"]
+            controls["bossStemCells"]?["minimum"] = observed["activeBossCells"]
         }
         for (id, field) in Self.lockFields {
             let factor = DeadCellsMetricLocks.factors.contains(field)
@@ -186,7 +193,6 @@ struct DeadCellsPackWorkbench {
                 && actual == wanted && actual.map({ $0 + 1 }) == target
             controls[id] = lock
         }
-        controls["health"]?["maximum"] = ready ? observed["maxLife"] : nil
         for (id, slot) in [("ammo", "weapon1"), ("ammoSecondary", "weapon2")] {
             let ammo = observation?.ammunition[slot]
             var owner = runOwner

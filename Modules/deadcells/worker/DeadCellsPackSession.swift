@@ -345,7 +345,10 @@ final class DeadCellsPackSession {
         if let setting = DeadCellsPackWorkbench.settings.first(where: { $0.id == id }) {
             return try only(["value"], .set, ["field": setting.field])
         }
-        if let metric = DeadCellsPackWorkbench.metrics.first(where: { $0.id == id && $0.editable }) {
+        if id == "areaKills" {
+            return try only(["value"], .encounter, ["action": "kills"], ownerKeys: ["runId", "sceneId"])
+        }
+        if let metric = DeadCellsPackWorkbench.metrics.first(where: { $0.id == id }) {
             return try only(["value"], .set, ["field": metric.field],
                             ownerKeys: DeadCellsLiveFields.metricOwnerFields.contains(metric.field) ? ["runId", "metricOwner"] : [])
         }

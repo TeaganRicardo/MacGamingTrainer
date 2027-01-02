@@ -31,7 +31,11 @@ from build_live_boot import (  # noqa: E402
     LiveUpdate,
 )
 from opcode_patch import splice  # noqa: E402
-from overlay_fields import EDITABLE, FACTOR_LOCKS, REQUEST_HEADER, RUN_LOCKS, SESSION_PLACEHOLDER, SET_METRIC_LOCK  # noqa: E402
+from overlay_fields import (  # noqa: E402
+    BOSS_RUNES, EDITABLE, FACTOR_LOCKS, FORGE_TIERS, PROFILE_EDITS, PROFILE_UPGRADES, REQUEST_HEADER, RUN_LOCKS,
+    SESSION_PLACEHOLDER, SET_METRIC_LOCK,
+)
+from profile_edits import edit_profile  # noqa: E402
 from hl_bytecode import (  # noqa: E402
     Bytecode,
     DebugInfo,
@@ -130,14 +134,21 @@ def _make_synthetic_bytecode() -> Bytecode:
     t_null_bool = add_type(Type(HREF, ParamTypeDef(tIndex(7))))
     t_bytes = add_obj("haxe.io.Bytes", [("length", 3), ("b", 14)])
     add_obj("libs.heaps.slib.HSprite", [])
-    t_profile = add_obj("tool.ItemMetaManager", [])
+    def methods(owner: int, **findexes: int) -> None:
+        code.types[owner].definition.proto = [
+            ProtoDef(add_str(name), VarInt(findex), VarInt(-1)) for name, findex in findexes.items()
+        ]
+
+    t_array = add_obj("hl.types.ArrayObj", [("length", 3), ("array", 9)])
+    t_int_map = add_obj("haxe.ds.IntMap", [])
+    t_profile = add_obj("tool.ItemMetaManager", [("permanentItems", t_array), ("forgeInvestedCells", t_int_map)])
     add_obj("tool.ItemProgress", [])
     t_booth = add_obj("en.inter.ShopBooth", [])
     t_item = add_obj("tool.InventItem", [])
     t_inventory = add_obj("tool.Inventory", [])
     t_map = add_obj("tool.LevelMap", [("id", 13)])
     t_level = add_obj("pr.Level", [("map", t_map)])
-    t_user = add_obj("User", [("itemMeta", t_profile)])
+    t_user = add_obj("User", [("itemMeta", t_profile), ("bossRuneActivated", 3)])
     t_cd = add_obj("Cooldown", [("fastCheck", 3)])
     t_affect = add_obj("Affect", [("t", 6)])
     t_data = add_obj("tool.GameData", [("money", 3), ("curRunId", 3)])
@@ -151,10 +162,19 @@ def _make_synthetic_bytecode() -> Bytecode:
             ("_level", t_level),
             ("inventory", t_inventory),
             ("curseCounter", 3),
+            ("destroyed", 7),
         ],
     )
-    t_game = add_obj("pr.Game", [("hero", t_hero), ("data", t_data), ("user", t_user)])
+    t_game = add_obj("pr.Game", [("hero", t_hero), ("data", t_data), ("user", t_user), ("subLevels", t_array)])
     t_game_cls = add_obj("pr.$Game", [("ME", t_game)])
+    t_main = add_obj("Main", [("user", t_user), ("waitToSave", 7)])
+    t_main_cls = add_obj("$Main", [("ME", t_main)])
+    methods(t_array, remove=61)
+    methods(t_int_map, set=338)
+    methods(t_user, br_setActivated=219)
+    methods(t_hero, overrideMaxLife=1957)
+    methods(t_level, set_mobsLeftCount=2314)
+    methods(t_profile, unlockItem=5547, relockItem=5548, f_getMaxCells=5576)
 
     # Add an enum type to exercise enum round-tripping in hl_bytecode.py.
     add_type(
@@ -168,9 +188,10 @@ def _make_synthetic_bytecode() -> Bytecode:
         )
     )
 
-    # Stock globals up to 430 so global 429 = pr.$Game.
-    code.global_types = [tIndex(3) for _ in range(430)]
+    # Enough stock globals for 429 = pr.$Game and 458 = $Main.
+    code.global_types = [tIndex(3) for _ in range(459)]
     code.global_types[429] = tIndex(t_game_cls)
+    code.global_types[458] = tIndex(t_main_cls)
 
     def add_fn(findex: int, arg_types: list[int], ret_type: int, ops: list[Opcode] | None = None, regs: list[int] | None = None) -> Function:
         ft = add_type(Type(HFUN, Fun([tIndex(a) for a in arg_types], tIndex(ret_type))))
@@ -201,6 +222,13 @@ def _make_synthetic_bytecode() -> Bytecode:
     add_fn(2083, [t_hero, 3, 6, t_ref_f64, 9], 0)  # Entity.setAffectS
     add_fn(1976, [t_hero, 3, t_null_bool], 0)  # Hero.addMoney
     add_fn(1977, [t_hero, 3, t_null_bool], 0)  # Hero.removeMoney
+    for findex, arguments, result in (
+        (61, [t_array, 9], 7), (219, [t_user, 3], 0), (222, [t_user], 3), (223, [t_user], 3), (233, [t_user], 7),
+        (338, [t_int_map, 3, 9], 0), (1957, [t_hero, 3], 0), (2312, [t_level], 3), (2313, [t_level], 3),
+        (2314, [t_level, 3], 3), (5546, [t_profile, 13], 7), (5547, [t_profile, 13], 7), (5548, [t_profile, 13], 0),
+        (5559, [t_profile, 13], 7), (5560, [t_profile, 13], 7), (5576, [t_profile, 3], 6),
+    ):
+        add_fn(findex, arguments, result)
     add_fn(9999, [3], 3, [Opcode("Nop", {}), Opcode("Ret", {"ret": Reg(0)})], [3])  # Unchanged fn to test stubbing
 
     # Add one native to test native table round-trip.
@@ -314,6 +342,7 @@ class _MiniVM:
         self.calls: list[tuple[int, tuple[object, ...]]] = []
         self.raise_on_call = raise_on_call
         self.callbacks = []
+        self.natives: dict[int, object] = {}
 
     def run(self, ops: list[Opcode], reg_types: list[tIndex], *, start=0, args=None, stop=None):
         regs = dict(args or {})
@@ -422,7 +451,9 @@ class _MiniVM:
                 self.calls.append((fid, args))
                 if self.raise_on_call == fid:
                     raise RuntimeError(f"Simulated HL exception in fn {fid}")
-                if fid == 6007:  # Stock class membership; fixtures list actual virtual classes.
+                if fid in self.natives:
+                    regs[df["dst"]] = self.natives[fid](*args)
+                elif fid == 6007:  # Stock class membership; fixtures list actual virtual classes.
                     regs[df["dst"]] = args[1] in args[0].get("classes", ())
                 elif fid == 1814:
                     regs[df["dst"]] = args[0].get("success", True)
@@ -525,10 +556,9 @@ class DirectOverlayTests(unittest.TestCase):
         for entry in entries[1:]:
             step = function.ops[entry]
             self.assertEqual((step.op, step.df["field"].value), ("GetThis", 51))
-        # No frame heal; retain the one explicit numeric life edit.
-        life_calls = [op for op in functions[6130].ops if op.df.get("fun") is not None
-                      and op.df["fun"].value == 1991]
-        self.assertEqual(len(life_calls), 1)
+        # No frame heal; only the explicit health edit and the redraw of each maximum health edit.
+        calls = [op.df["fun"].value for op in functions[6130].ops if op.df.get("fun") is not None]
+        self.assertEqual(calls.count(1991), 1 + calls.count(1957))
 
         code = _make_synthetic_bytecode()
         # Existing stock constant indices used in the native settlement body.
@@ -744,6 +774,118 @@ class DirectOverlayTests(unittest.TestCase):
             vm.run(u.instructions, u.function.regs, args={operation: infection, target: supplied,
                 owner: 22, length: REQUEST_HEADER.size, packet: None, heal: 1})
             self.assertEqual(tuple(vm.globals[x] for x in outputs), expected)
+
+    def test_shipped_overlay_handles_every_editable_field(self):
+        # A field the generator edits but the shipped recipe does not is an editor that does nothing.
+        # Regenerate data/direct_overlay_patch.json from the installed game to fix a failure.
+        functions, _ = _shipped_overlay_functions()
+        handled = {op.df["fun"].value for op in functions[6130].ops if "fun" in op.df}
+        self.assertLessEqual({61, 219, 338, 1957, 2314, 5547, 5548, 5576}, handled)
+
+    def test_maximum_health_uses_the_stock_override(self):
+        code = _make_synthetic_bytecode()
+        u = LiveUpdate(code)
+        hero, value, hud = u.register("en.Hero"), u.register(3), u.register(9)
+        u.apply_field("maxLife", value, hero, None, None, hud, None)
+        vm = _MiniVM(code, u)
+        player = {0: 50, 1: 100}
+
+        def override(target, maximum):
+            target[0], target[1] = target[0] * maximum // target[1], maximum
+
+        vm.natives[1957] = override
+        vm.run(u.instructions, u.function.regs, args={hero: player, value: 400, hud: None})
+        self.assertEqual((player, vm.calls), ({0: 50, 1: 100}, []), "the stock method needs the HUD")
+        vm.run(u.instructions, u.function.regs, args={hero: player, value: 400, hud: {}})
+        self.assertEqual(player, {0: 200, 1: 400})
+        self.assertEqual(vm.calls, [(1957, (player, 400)), (1991, (player, 200, 0))])
+
+    def test_profile_edits_follow_the_game_rules_and_request_a_save(self):
+        # The stand-ins follow the stock methods: counts come from owned items,
+        # the forge caps its counter, and Custom Mode replaces the difficulty.
+        def scene(name, value, *, permanent=(), upgrades=(), active=0, custom=None, life=10, cost=150.0, cells=None):
+            code = _make_synthetic_bytecode()
+            u = LiveUpdate(code)
+            user, profile, hero = u.register("User"), u.register("tool.ItemMetaManager"), u.register("en.Hero")
+            target, infection = u.register(3), u.register(7)
+            edit_profile(u, name, target, user, profile, hero, infection)
+            shown = u.new_global(7)
+            u.emit("SetGlobal", **{"global": shown, "src": infection})
+            vm = _MiniVM(code, u)
+            text = lambda item: item[0] if isinstance(item, dict) else item  # noqa: E731
+            owned, unlocked, forge = list(permanent), list(upgrades), dict(cells or {})
+            record = {0: owned, 1: forge}
+            account = {0: record, 1: active}
+            main = {0: account, 1: False}
+            vm.globals[458] = {0: main}
+            numbers = lambda items: sum(item.startswith("BossRune") for item in items)  # noqa: E731
+            vm.natives = {
+                222: lambda _: numbers(owned),
+                223: lambda u_: u_[1] if custom is None else custom,
+                219: lambda u_, v: u_.__setitem__(1, v),
+                233: lambda u_: u_[1] == 5,
+                5559: lambda _, item: text(item) in owned,
+                5560: lambda _, item: owned.append(text(item)) or True,
+                61: lambda items, item: items.remove(text(item)) or True,
+                5546: lambda _, item: text(item) in unlocked,
+                5547: lambda _, item: unlocked.append(text(item)) or True,
+                5548: lambda _, item: unlocked.remove(text(item)),
+                5576: lambda _, tier: cost,
+                338: lambda table, tier, amount: table.__setitem__(tier, amount),
+            }
+            vm.run(u.instructions, u.function.regs, args={
+                user: account, profile: record, hero: {0: life, 7: False}, target: value, infection: False})
+            return owned, unlocked, forge, account[1], main[1], vm.globals[shown]
+
+        self.assertEqual(scene("activeBossCells", 2, permanent=BOSS_RUNES[:3])[3:], (2, True, False))
+        self.assertEqual(scene("activeBossCells", 5, permanent=BOSS_RUNES, active=1)[3:], (5, True, True))
+        for refused in (dict(permanent=BOSS_RUNES[:1]), dict(permanent=BOSS_RUNES, custom=4),
+                        dict(permanent=BOSS_RUNES, life=0)):
+            self.assertEqual(scene("activeBossCells", 2, **refused)[3:], (0, False, False))
+
+        self.assertEqual(scene("bossStemCells", 3, permanent=("LadderKey", "BossRune2"))[0],
+                         ["LadderKey", "BossRune2", "BossRune1", "BossRune3"])
+        self.assertEqual(scene("bossStemCells", 1, permanent=(*BOSS_RUNES, "TeleportKey"), active=1)[0],
+                         ["BossRune1", "TeleportKey"])
+        self.assertEqual(scene("bossStemCells", 0, permanent=BOSS_RUNES)[4], True)
+        kept = scene("bossStemCells", 1, permanent=BOSS_RUNES[:3], active=2)
+        self.assertEqual((kept[0], kept[4]), (list(BOSS_RUNES[:3]), False), "the difficulty in use stays owned")
+
+        for name, items in PROFILE_UPGRADES.items():
+            for before in range(len(items) + 1):
+                for value in range(len(items) + 1):
+                    result = scene(name, value, upgrades=("Flask1", *items[:before]))
+                    self.assertEqual((result[1], result[4]), (["Flask1", *items[:value]], True))
+
+        for name, tier in FORGE_TIERS.items():
+            self.assertEqual(scene(name, 40, cells={tier: 90, 9: 1})[2], {tier: 40, 9: 1})
+            self.assertEqual(scene(name, 99_999)[2], {tier: 150}, "never save more than the tier costs")
+        self.assertEqual({*PROFILE_UPGRADES, *FORGE_TIERS, "activeBossCells", "bossStemCells"}, {*PROFILE_EDITS})
+
+    def test_area_kills_write_the_remaining_counter_within_the_total(self):
+        code = _make_synthetic_bytecode()
+        u = LiveUpdate(code)
+        game, stage, kills = u.register("pr.Game"), u.register("pr.Level"), u.register(3)
+        refused = u.set_area_kills(game, stage, kills)
+        written = u.new_global(7)
+        done = u.register(7)
+        u.emit("Bool", dst=done, value=True)
+        u.emit("SetGlobal", **{"global": written, "src": done})
+        for jump in refused:
+            u.jump_to(jump, len(u.instructions))
+        for value, levels, expected in ((0, 1, 43), (40, 1, 3), (43, 1, 0), (44, 1, None), (-1, 1, None), (5, 0, None)):
+            vm = _MiniVM(code, u)
+            left = []
+            vm.natives = {2312: lambda _: 43, 2314: lambda _, count: left.append(count) or count}
+            vm.run(u.instructions, u.function.regs, args={
+                game: {3: {0: levels, 1: [{}] * levels}}, stage: {}, kills: value})
+            self.assertEqual((left, vm.globals[written]), ([] if expected is None else [expected], expected is not None))
+
+    def test_writes_refuse_a_method_with_another_name(self):
+        update = LiveUpdate(_make_synthetic_bytecode())
+        self.assertEqual(update.native(1957, "en.Hero.overrideMaxLife"), 1957)
+        with self.assertRaises(ValueError):
+            update.native(1991, "en.Hero.overrideMaxLife")
 
     def test_metric_lock_commands_and_idle_frames(self):
         code = _make_synthetic_bytecode()
