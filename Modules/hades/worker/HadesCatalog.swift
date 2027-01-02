@@ -358,6 +358,11 @@ struct HadesPackTraitCatalog {
             result[operation]!["allowedSubjects"] = ready ? subjects : []
             result[operation]!["subjectActions"] = acquisitionActions[operation]
         }
+        // The House and the Courtyard equip Aspects themselves; only a run needs this.
+        if ready, receipt["scene"] as? String != "run" {
+            result["applyAspect"]!["issue"] = Self.text("hades.error.forceEquipmentUnavailable")
+            result["applyAspect"]!["allowedSubjects"] = [String]()
+        }
 
         let reported = ready ? receipt["traits"] as? [Row] ?? [] : []
         // The resident's instance IDs, not display names, must identify each

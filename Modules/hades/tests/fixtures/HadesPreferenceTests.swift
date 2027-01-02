@@ -205,6 +205,14 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["heroReady"] = true
         receipt["pid"] = 42
         receipt["target"] = ["heroId": "hero-A"]
+        for scene in ["house", "courtyard"] {
+            receipt["scene"] = scene
+            packTraits.add(to: &report, receipt: receipt, observedPID: 42)
+            let hub = try XCTUnwrap((report["controls"] as? [String: [String: Any]])?["applyAspect"])
+            XCTAssertEqual((hub["issue"] as? [String: Any])?["key"] as? String, "hades.error.forceEquipmentUnavailable", scene)
+            XCTAssertEqual(hub["allowedSubjects"] as? [String], [], scene)
+        }
+        receipt["scene"] = "run"
         // The mark follows what the Hero holds, and no mark takes a choice away.
         func held(_ name: String) -> [String: Any] {
             ["instanceId": name, "name": name, "rarity": "Common", "level": 1, "canRemove": true, "limitation": ""]
@@ -220,6 +228,7 @@ final class HadesPreferenceTests: XCTestCase {
             try checkReceipt(report)
             XCTAssertEqual(try aspectState(report, name).warned, expected, name)
             let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+            XCTAssertNil(controls["applyAspect"]?["issue"], name)
             XCTAssertEqual((controls["applyAspect"]?["allowedSubjects"] as? [String])?.count, 24, name)
             XCTAssertEqual(controls["applyAspect"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "hero-A"]])
             XCTAssertFalse((controls["acquireExact"]?["allowedSubjects"] as? [String] ?? []).contains("SwordConsecrationTrait"))
