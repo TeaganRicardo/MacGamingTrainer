@@ -158,8 +158,6 @@
 "host.save.hotBackup" = "热备份";
 "host.save.fileCountOne" = "{0} 个文件";
 "host.save.fileCount" = "{0} 个文件";
-"host.save.summaryOmittedOne" = "另有 {0} 条摘要未显示";
-"host.save.summaryOmitted" = "另有 {0} 条摘要未显示";
 "host.save.summaryAvailability" = "仅显示可用的摘要，并非每个备份文件都有摘要。";
 "host.save.invalidBackup" = "备份校验失败，无法恢复";
 "host.save.newerBackup" = "较新的备份格式 {0}。请使用支持此格式的修改器版本恢复、编辑或删除此备份。";
