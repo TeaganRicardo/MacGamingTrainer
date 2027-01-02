@@ -157,7 +157,7 @@ static inline bool lop_progression_read(const LOPCombatAPI *api, void *player, L
             equip < -LOP_ATTRIBUTE_LIMIT || equip > LOP_ATTRIBUTE_LIMIT ||
             buff < -LOP_ATTRIBUTE_LIMIT || buff > LOP_ATTRIBUTE_LIMIT) return false;
         out->added[i] = equip + buff;
-        if (layers[LOP_FIRST_TOTAL] != out->base[i] + out->invested[i] + out->added[i]) return false;
+        if (layers[LOP_FIRST_TOTAL] < 1 || layers[LOP_FIRST_TOTAL] != out->base[i] + out->invested[i] + out->added[i]) return false;
     }
     return lop_progression_start(out) >= 1;
 }

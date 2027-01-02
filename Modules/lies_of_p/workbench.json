@@ -168,32 +168,32 @@
             {
               "id": "vitality", "title": "liesOfP.stat.vitality", "icon": "heart", "tint": "vitality",
               "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.vitality.search"],
-              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "vitality"}, "valueParam": "value"}}
+              "edit": {"count": {"minimum": 1, "maximum": 300}, "action": {"command": "set_metric", "params": {"metric": "vitality"}, "valueParam": "value"}}
             },
             {
               "id": "vigor", "title": "liesOfP.stat.vigor", "icon": "bolt", "tint": "energy",
               "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.vigor.search"],
-              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "vigor"}, "valueParam": "value"}}
+              "edit": {"count": {"minimum": 1, "maximum": 300}, "action": {"command": "set_metric", "params": {"metric": "vigor"}, "valueParam": "value"}}
             },
             {
               "id": "capacity", "title": "liesOfP.stat.capacity", "icon": "armor", "tint": "capacity",
               "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.capacity.search"],
-              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "capacity"}, "valueParam": "value"}}
+              "edit": {"count": {"minimum": 1, "maximum": 300}, "action": {"command": "set_metric", "params": {"metric": "capacity"}, "valueParam": "value"}}
             },
             {
               "id": "motivity", "title": "liesOfP.stat.motivity", "icon": "hit", "tint": "impact",
               "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.motivity.search"],
-              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "motivity"}, "valueParam": "value"}}
+              "edit": {"count": {"minimum": 1, "maximum": 300}, "action": {"command": "set_metric", "params": {"metric": "motivity"}, "valueParam": "value"}}
             },
             {
               "id": "technique", "title": "liesOfP.stat.technique", "icon": "focus", "tint": "precision",
               "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.technique.search"],
-              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "technique"}, "valueParam": "value"}}
+              "edit": {"count": {"minimum": 1, "maximum": 300}, "action": {"command": "set_metric", "params": {"metric": "technique"}, "valueParam": "value"}}
             },
             {
               "id": "advance", "title": "liesOfP.stat.advance", "icon": "spark", "tint": "charge",
               "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.advance.search"],
-              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "advance"}, "valueParam": "value"}}
+              "edit": {"count": {"minimum": 1, "maximum": 300}, "action": {"command": "set_metric", "params": {"metric": "advance"}, "valueParam": "value"}}
             }
           ]
         }

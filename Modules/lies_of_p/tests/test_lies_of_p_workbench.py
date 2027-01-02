@@ -81,7 +81,7 @@ def progression(value, lowest=9, highest=100):
 # Every number of the character that one absolute command sets.
 ABSOLUTE = {"health": (1, 999999999), "stamina": (0, 999999999), "fable": (0, 999999999), "legion": (0, 999999999),
             "durability": (1, 999999999), "humanity": (0, 1800), "humanityLevel": (1, 10), "level": (10, 561),
-            **dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), (1, 100))}
+            **dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), (1, 300))}
 MAXIMUMS = {"health": "maxHealth", "stamina": "maxStamina", "fable": "maxFable", "legion": "maxLegion", "durability": "maxDurability"}
 
 
@@ -1399,6 +1399,15 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(vigor)["controls"]["level"]["value"], 18)
         self.assertEqual(page(level)["controls"]["level"]["value"], 30)
         for receipt in (zero, over, low, high, gear): refused(receipt, "invalid_value")
+
+        # Gear- and buff-boosted attributes can exceed 100 up to their reported ceiling (at most 300).
+        boost_home = self.base / "gear-boosted-attributes"
+        (*_, boosted_ready, boosted_ok, boosted_over) = self.exchange(
+            *self.connect(), metric("vitality", 103, "boost-ok"), metric("vitality", 105, "boost-over"),
+            home=boost_home, scenario="acq-ordinary-mounted")
+        self.assertEqual(page(boosted_ready)["controls"]["vitality"], progression(11, 11, 104))
+        self.assertEqual(page(boosted_ok)["controls"]["vitality"], progression(103, 11, 104))
+        refused(boosted_over, "invalid_value")
 
         # In a mode that does not save invested points the numbers stay readable, without an edit.
         home = self.base / "unsaved-progression"
