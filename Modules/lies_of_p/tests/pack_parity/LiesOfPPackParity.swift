@@ -33,6 +33,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         journey.require(!model.connected && context.canOpenSaveManagementFromHost,
                         "stopped Save management depends on the live game")
         let liveMetrics = ["health", "stamina", "fable", "legion", "durability",
+                           "maxHealth", "maxStamina", "maxFable", "maxLegion", "maxDurability",
                            "ergo", "level", "humanity", "humanityLevel",
                            "vitality", "vigor", "capacity", "motivity", "technique", "advance"]
         journey.require(liveMetrics.allSatisfy { model.reading($0) == nil },

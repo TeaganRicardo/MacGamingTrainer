@@ -112,7 +112,7 @@ static LOPAcqResult fixture_humanity_increase(LOPAcqResidentScope*r,const LOPAcq
     if(!claim(ctx,p->request,p->token))return LOP_ACQ_ALREADY_CLAIMED;
     assert(!claim(ctx,p->request,p->token)); // existing actual slot claim cannot be repeated
     if(acquisition_refused)return LOP_ACQ_REFUSED;
-    ++humanity_writes;humanity_live.points+=p->delta;humanity_live.band=p->target_band;++humanity_live.timer;
+    ++humanity_writes;humanity_live.points+=p->delta;humanity_live.band=p->target_band;if(p->delta>0)++humanity_live.timer;
     if(acquisition_unknown)return LOP_ACQ_UNKNOWN;
     *out=humanity_live;
     if(acquisition_owner_lost)lop_lifecycle_reset(true);
@@ -797,13 +797,18 @@ bool fixtureLopDurabilityObserve(LOPScene *scene) {
 static bool fixture_durability_memory(void *item,int32_t *point,int32_t *maximum) {
     assert(item==lop_fighter.weapon);
     memcpy(point,lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
-    *maximum=fixture_durability_max;
+    *maximum=api.combat.weapon_capacity(item,true,0,true);
     return true;
 }
 int fixtureLopDurabilitySet(LOPScene *scene,int32_t desired) {
     LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
         fixture_durability_read},fixture_durability_kind};
     return lop_durability_set_with(scene,&bindings,fixture_durability_memory,desired);
+}
+int fixtureLopDurabilitySetMaximum(LOPScene *scene,int32_t desired) {
+    LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
+        fixture_durability_read},fixture_durability_kind};
+    return lop_durability_set_maximum_with(scene,&bindings,fixture_durability_memory,desired);
 }
 static unsigned fixture_durability_calls;
 static int32_t fixture_durability_cost;
@@ -1303,7 +1308,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(mgt_mailbox_submit(slot, hi, lo, 4, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 4, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
-    assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_EVENT_UNAVAILABLE && lop_fighter.buff[1] == 3);
+    assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_EVENT_UNAVAILABLE && lop_fighter.layers[1][3] == 3);
     assert(mgtMailboxStatusProvesUnevaluated(receipt.status));
     assert(mgt_mailbox_ack(slot, hi, lo, 4) == MGT_MAILBOX_OK);
     unsigned prior_reads=lop_fixture.reads[0];
@@ -1516,7 +1521,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(!fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
     assert(consume_original_calls==before+1);
     gameFrame();
-    assert(!atomic_load(&lop_stat_effects) && !atomic_load(&leased) && !process_tainted && lop_fighter.buff[1] == 3 && dilation==1 && !lop_world_speed.owned);
+    assert(!atomic_load(&lop_stat_effects) && !atomic_load(&leased) && !process_tainted && lop_fighter.layers[1][3] == 3 && dilation==1 && !lop_world_speed.owned);
     fixture_retire_mapping(slot, producer_fd);
     player = &objects[1];
 }
@@ -2263,8 +2268,11 @@ static LOPPacket metric_packet(uint32_t metric,uint64_t token,int32_t value){
 }
 static void metric_wire_cases(void){
     LOPPacket decoded;
-    const int32_t lowest[LOP_METRIC_COUNT]={1,0,0,0,1,0,1};
-    const int32_t highest[LOP_METRIC_COUNT]={INT32_MAX,INT32_MAX,INT32_MAX,INT32_MAX,INT32_MAX,1800,10};
+    int32_t lowest[LOP_METRIC_COUNT]={1,0,0,0,1,0,1},highest[LOP_METRIC_COUNT];
+    for(uint32_t i=0;i<LOP_METRIC_COUNT;++i){
+        if(i>=LOP_METRIC_MAX_HEALTH)lowest[i]=1;
+        highest[i]=i==LOP_METRIC_HUMANITY?1800:i==LOP_METRIC_HUMANITY_LEVEL?10:INT32_MAX;
+    }
     for(uint32_t i=0;i<LOP_METRIC_COUNT;++i){
         LOPPacket p=metric_packet(i,17,lowest[i]);assert(lop_decode(&p,sizeof p,&decoded));
         p.value=highest[i];assert(lop_decode(&p,sizeof p,&decoded));
@@ -2311,22 +2319,54 @@ static void metric_mailbox(MGTUnrealAPI *ue){
     token^=1;SET_ENDS(0,50,LOP_CHANGED);SET_ENDS(LOP_METRIC_HUMANITY,200,LOP_CHANGED);token^=1;
     assert(lop_fixture.values[0].current==1&&lop_fixture.values[3].current==150);
 
+    // A maximum is heard once and takes a higher current value down with it.
+    SET_OK(LOP_METRIC_MAX_HEALTH,250);SET_OK(LOP_METRIC_MAX_HEALTH+3,40);
+    assert(strstr(report,"\"vitals\":[[1,250],[80,80],[0,300],[40,40]]")&&lop_fixture.heard_adds==2);
+    lop_fixture.multiplier=15000;SET_OK(LOP_METRIC_MAX_HEALTH+1,101);lop_fixture.multiplier=10000;
+    assert(strstr(report,"[80,100]")); // 101 does not exist at 150%
+    token^=1;SET_ENDS(LOP_METRIC_MAX_HEALTH,50,LOP_CHANGED);token^=1;assert(lop_fixture.values[0].maximum==250);
+
     int32_t points=25;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
-    SET_OK(LOP_METRIC_DURABILITY,90);assert(fixture_weapon_points()==90&&strstr(report,"\"sharpness\":90,\"maxSharpness\":100"));
+    SET_OK(LOP_METRIC_DURABILITY,90);assert(fixture_weapon_points()==90&&strstr(report,"\"sharpness\":90,\"maxSharpness\":100")&&
+        lop_fighter.sharpness_writes==1);
     SET_ENDS(LOP_METRIC_DURABILITY,101,LOP_INVALID);assert(fixture_weapon_points()==90);
+    SET_OK(LOP_METRIC_MAX_DURABILITY,50);assert(fixture_weapon_points()==50&&strstr(report,"\"sharpness\":50,\"maxSharpness\":50"));
+    SET_OK(LOP_METRIC_MAX_DURABILITY,250);assert(fixture_weapon_points()==50&&strstr(report,"\"sharpness\":50,\"maxSharpness\":250"));
+    lop_fighter.zones[0]=lop_fighter.zones[1]=lop_fighter.zones[2]=40; // equal zones only move together
+    SET_OK(LOP_METRIC_MAX_DURABILITY,200);assert(strstr(report,"\"sharpness\":50,\"maxSharpness\":198"));
     points=0;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
     SET_ENDS(LOP_METRIC_DURABILITY,50,LOP_NOT_READY);assert(!fixture_weapon_points()); // a broken weapon is not repaired
+    int32_t sharpness=lop_fixture.sharpness;
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,300,LOP_NOT_READY);assert(lop_fixture.sharpness==sharpness);
+
+    SET_OK(0,1);assert(strstr(report,"\"level\":18")&&strstr(report,"\"attributes\":[13,11,12,13,14,15]"));
+    SET_OK(LOP_METRIC_VITALITY,20);
+    assert(strstr(report,"\"level\":25")&&strstr(report,"\"attributes\":[20,11,12,13,14,15]")&&lop_fighter.recalculations==1);
+    assert(strstr(report,"\"levelRange\":[10,543],\"attributeRanges\":[[12,103],[10,100],[11,100],[11,100],[12,100],[14,100]]"));
+    SET_ENDS(LOP_METRIC_VITALITY,11,LOP_INVALID);SET_ENDS(LOP_METRIC_VITALITY,104,LOP_INVALID);
+    SET_OK(LOP_METRIC_LEVEL,18);
+    assert(strstr(report,"\"level\":18")&&strstr(report,"\"attributes\":[15,11,12,13,13,14]")&&lop_fighter.recalculations==2);
+    SET_ENDS(LOP_METRIC_LEVEL,9,LOP_INVALID);SET_ENDS(LOP_METRIC_LEVEL,544,LOP_INVALID);
+    unsigned attribute_writes=lop_fighter.attribute_writes;
+    lop_fighter.instance[LOP_GAME_INSTANCE_STATE_OFFSET]=7; // the game would save the level without its points
+    SET_ENDS(LOP_METRIC_LEVEL,30,LOP_NOT_READY);SET_ENDS(LOP_METRIC_VITALITY+5,30,LOP_NOT_READY);
+    SET_OK(0,2);assert(strstr(report,"\"level\":18")&&!strstr(report,"levelRange")&&lop_fighter.attribute_writes==attribute_writes);
+    lop_fighter.instance[LOP_GAME_INSTANCE_STATE_OFFSET]=6;
 
     unsigned added=humanity_writes;
     SET_OK(LOP_METRIC_HUMANITY,120);
     assert(humanity_writes==added+1&&strstr(report,"\"humanity\":120")&&strstr(report,"\"humanityLevel\":2")&&!strstr(report,"\"acqHumanityPoints\""));
     SET_OK(LOP_METRIC_HUMANITY,120);SET_OK(LOP_METRIC_HUMANITY_LEVEL,2);
-    SET_ENDS(LOP_METRIC_HUMANITY,119,LOP_INVALID);SET_ENDS(LOP_METRIC_HUMANITY_LEVEL,1,LOP_INVALID);
     assert(humanity_writes==added+1&&humanity_live.points==120);
-    SET_OK(LOP_METRIC_HUMANITY_LEVEL,4);assert(humanity_writes==added+2&&humanity_live.points==371&&strstr(report,"\"humanityLevel\":4"));
+    uint64_t timer=humanity_live.timer;
+    SET_OK(LOP_METRIC_HUMANITY,119);assert(strstr(report,"\"humanity\":119")&&strstr(report,"\"humanityLevel\":1"));
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,1);assert(humanity_writes==added+2&&humanity_live.points==119&&humanity_live.timer==timer);
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,4);SET_OK(LOP_METRIC_HUMANITY_LEVEL,2);assert(humanity_writes==added+4&&humanity_live.points==120);
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,4);assert(humanity_writes==added+5&&humanity_live.points==371&&strstr(report,"\"humanityLevel\":4"));
     acquisition_visible=false;SET_ENDS(LOP_METRIC_HUMANITY,400,LOP_NOT_READY);acquisition_visible=true;
     acquisition_unknown=true;SET_ENDS(LOP_METRIC_HUMANITY,400,LOP_UNCONFIRMED);acquisition_unknown=false;
-    assert(humanity_writes==added+3);
+    assert(humanity_writes==added+6);
+    lop_fighter.lose_owner=true;SET_ENDS(LOP_METRIC_LEVEL,30,LOP_UNCONFIRMED); // the character died while the game recalculated
 #undef SET
 #undef SET_OK
 #undef SET_ENDS

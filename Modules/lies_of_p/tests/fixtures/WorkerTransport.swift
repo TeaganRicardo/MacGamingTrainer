@@ -110,6 +110,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.ergo = 4321
         session.level = 10
         session.nextLevelErgo = 500
+        session.attributes = Array(11...16)
+        session.progression = scenario == "unsaved-progression" ? nil
+            : .init(level: 10...543, attributes: Array(repeating: 9...100, count: 6))
         session.humanity = scenario.hasPrefix("acq-") ? humanityPoints : 2
         session.humanityLevel = scenario.hasPrefix("acq-") ? LiesOfPHumanityCapture.band(for: humanityPoints) : 1
         // The fixture's verified scene retirement releases the old exact
@@ -143,7 +146,6 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.attackSpeedFactor = bound.contains(.attackSpeed) ? desired.attackSpeedFactor : nil
         session.enemyAnimationFactor = bound.contains(.enemyAnimation) ? desired.enemyAnimationFactor : nil
         session.activeAttributes = 0
-        session.attributes = Array(11...16)
     }
 
     func status(passive: Bool) throws -> LiesOfPObservation {
@@ -534,6 +536,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
         func moved(_ vital: LiesOfPVital?) -> LiesOfPVital? {
             vital.map { LiesOfPVital(current: value, maximum: $0.maximum) }
         }
+        // The game's rounding can skip a maximum. A lower one takes the current value along.
+        func capped(_ vital: LiesOfPVital?) -> LiesOfPVital? {
+            let maximum = requestID == "metric-skipped" ? value - 1 : value
+            return vital.map { LiesOfPVital(current: min($0.current, maximum), maximum: maximum) }
+        }
+        func invest(_ index: Int, _ points: Int) {
+            session.attributes?[index] += points
+            session.level = session.level.map { $0 + points }
+        }
         switch metric {
         case .health: session.health = moved(session.health)
         case .stamina: session.stamina = moved(session.stamina)
@@ -544,6 +555,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
         case .humanityLevel:
             // The native side keeps the points of the band that is already reached.
             if session.humanityLevel != value { humanityPoints = LiesOfPHumanityCapture.thresholds[value - 1] }
+        case .maxHealth: session.health = capped(session.health)
+        case .maxStamina: session.stamina = capped(session.stamina)
+        case .maxFable: session.fable = capped(session.fable)
+        case .maxLegion: session.legion = capped(session.legion)
+        case .maxDurability: session.durability = capped(session.durability)
+        case .level: invest(0, value - (session.level ?? value))
+        case .vitality, .vigor, .capacity, .motivity, .technique, .advance:
+            let index = LiesOfPSettings.attributeIDs.firstIndex(of: metric.id)!
+            invest(index, value - (session.attributes?[index] ?? value))
         }
         if metric.isHumanity {
             session.humanity = humanityPoints

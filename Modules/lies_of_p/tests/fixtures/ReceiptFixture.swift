@@ -182,7 +182,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(LiesOfPWire.Operation(rawValue: 3) == nil && LiesOfPWire.Operation.ergo.rawValue == 4)
         // The metric words are the native LOP_METRIC order.
         try require(LiesOfPWire.Operation.setMetric.rawValue == 14 && LiesOfPMetric.allCases.map(\.id) ==
-                    ["health", "stamina", "fable", "legion", "durability", "humanity", "humanityLevel"])
+                    ["health", "stamina", "fable", "legion", "durability", "humanity", "humanityLevel",
+                     "maxHealth", "maxStamina", "maxFable", "maxLegion", "maxDurability",
+                     "level", "vitality", "vigor", "capacity", "motivity", "technique", "advance"])
         for (index, metric) in LiesOfPMetric.allCases.enumerated() {
             let packet = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: metric)
             let words = packet.withUnsafeBytes { raw in
@@ -191,6 +193,21 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(packet.count == 88 && words[0] == 14 && words[1] == UInt32(index) && words[3] == 7 && words[4] == 17)
         }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17") }
+        // The limits come whole with the level and the attributes, or not at all.
+        let ranges = ",\"levelRange\":[10,543],\"attributeRanges\":[[12,103],[10,100],[11,100],[11,100],[12,100],[14,100]]"
+        let owner = ",\"level\":18,\"attributes\":[13,11,12,13,14,15]"
+        let editable = try report(12, extra: owner + ranges)
+        try require(editable.progression?.level == 10...543 && LiesOfPMetric.vitality.range(in: editable) == 12...103 &&
+                    LiesOfPMetric.advance.range(in: editable) == 14...100 && LiesOfPMetric.advance.reading(in: editable) == 15)
+        let fixed = try report(12, extra: owner)
+        try require(fixed.progression == nil && LiesOfPMetric.level.range(in: fixed) == nil &&
+                    LiesOfPMetric.level.issueKey(in: fixed) == "liesOfP.error.progression")
+        for invalid in [ranges, owner + ",\"levelRange\":[10,543]",
+                        owner + ranges.replacingOccurrences(of: "[10,543]", with: "[543,10]"),
+                        owner + ranges.replacingOccurrences(of: ",[14,100]", with: ""),
+                        owner + ranges.replacingOccurrences(of: "[14,100]", with: "[0,100]")] {
+            try malformed { try report(12, extra: invalid) }
+        }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, metric: .health) }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: -1, binding: "17", metric: .fable) }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.ergo, value: 7, binding: "17", metric: .health) }
@@ -664,6 +681,18 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
         if mode.hasPrefix("event-metric") {
             let set = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: .legion, requestID: "metric-1", current: current) }
+            if mode.hasPrefix("event-metric-maximum") {
+                // The game's rounding can skip a maximum. Only the closest one below is the edit.
+                let cap = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: .maxLegion, requestID: "metric-1", current: current) }
+                if mode == "event-metric-maximum" {
+                    let after = try cap()
+                    try require(after.legion == .init(current: 35, maximum: 89) && clear())
+                    return WorkerReply(["confirmed": true]).wireResponse
+                }
+                try expect("outcome_unknown", completed: true) { _ = try cap() }
+                try unconfirmedRow("metric-1")
+                return WorkerReply(["unconfirmed": true]).wireResponse
+            }
             if mode == "event-metric" {
                 let after = try set()
                 try require(after.legion == .init(current: 90, maximum: 100) && after.health?.current == 20 && clear())

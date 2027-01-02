@@ -70,12 +70,19 @@ def legacy_settings(**changes):
 
 def vital(value, maximum):
     """An editable vital of the first character, with the limit the game has now."""
-    return {"value": value, "maximum": maximum, "ceiling": maximum, "binding": {"player": "1"}}
+    return {"value": value, "ceiling": maximum, "binding": {"player": "1"}}
+
+
+def progression(value, lowest=9, highest=100):
+    """The level or an attribute, with the limits its invested points leave."""
+    return {"value": value, "minimum": lowest, "ceiling": highest, "binding": {"player": "1"}}
 
 
 # Every number of the character that one absolute command sets.
 ABSOLUTE = {"health": (1, 999999999), "stamina": (0, 999999999), "fable": (0, 999999999), "legion": (0, 999999999),
-            "durability": (1, 999999999), "humanity": (0, 1800), "humanityLevel": (1, 10)}
+            "durability": (1, 999999999), "humanity": (0, 1800), "humanityLevel": (1, 10), "level": (10, 561),
+            **dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), (1, 100))}
+MAXIMUMS = {"health": "maxHealth", "stamina": "maxStamina", "fable": "maxFable", "legion": "maxLegion", "durability": "maxDurability"}
 
 
 def refused(receipt, code, *, earlier=False):
@@ -334,7 +341,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(available)["waiting"], True)
         self.assertNotIn("value", page(menu)["controls"]["stamina"])
         self.assertEqual(page(ready)["controls"]["stamina"], vital(-2, 80))
-        self.assertEqual(page(ready)["controls"]["vitality"], {"value": 11})
+        self.assertEqual(page(ready)["controls"]["vitality"], progression(11))
         self.assertEqual(page(ready)["controls"]["ergo"], {"value": 4321, "binding": {"player": "1"}})
         self.assertNotIn("refill", page(ready)["controls"])
         effect = dict(page(active))
@@ -518,13 +525,12 @@ class Workbench(unittest.TestCase):
             self.assertIn("issue", ctl)
         controls = page(ready)["controls"]
         self.assertEqual(controls["health"]["value"], 20)
-        self.assertEqual(controls["health"]["maximum"], 100)
+        self.assertEqual(controls["maxHealth"], {"value": 100, "binding": {"player": "1"}})
         self.assertEqual(controls["stamina"]["value"], -2)
         self.assertEqual(controls["fable"]["value"], 0)
-        self.assertEqual(controls["vitality"], {"value": 11})
+        self.assertEqual(controls["vitality"], progression(11))
         self.assertNotIn("refill", controls)
         self.assertEqual(controls["ergo"]["binding"], {"player": "1"})
-        self.assertNotIn("binding", controls["level"])
         self.assertEqual(page(enabled)["shortcutFeedback"], "enabled")
         self.assertTrue(page(enabled)["controls"]["keepHealth"]["active"])
         self.assertEqual(page(unconfirmed)["shortcutFeedback"], "unconfirmed")
@@ -539,9 +545,9 @@ class Workbench(unittest.TestCase):
         refused(invalid_speed, "invalid_value")
         for result in (speed, wallet):
             attrs = page(result)["controls"]
-            self.assertEqual(attrs["vitality"], {"value": 11})
-            self.assertEqual(attrs["vigor"], {"value": 12})
-            self.assertEqual(attrs["capacity"], {"value": 13})
+            self.assertEqual(attrs["vitality"], progression(11))
+            self.assertEqual(attrs["vigor"], progression(12))
+            self.assertEqual(attrs["capacity"], progression(13))
         self.assertEqual(page(wallet)["shortcutFeedback"], "completed")
         self.assertEqual(page(wallet)["controls"]["ergo"]["value"], 123)
         self.assertEqual(page(enabled)["controls"]["health"], vital(20, 100))
@@ -555,7 +561,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(disabled)["shortcutFeedback"], "disabled")
         self.assertEqual(page(disabled)["controls"]["gameSpeed"]["readback"]["value"], 1)
         self.assertEqual(page(disabled)["controls"]["ergo"]["value"], 0)
-        self.assertEqual(page(disabled)["controls"]["vitality"], {"value": 11})
+        self.assertEqual(page(disabled)["controls"]["vitality"], progression(11))
         self.assertTrue(all(v == 0 for v in page(disabled)["settings"]["attributes"].values()))
         trace = self.trace()
         self.assertEqual(trace.count("ergo:wallet:1:123"), 1)
@@ -621,7 +627,7 @@ class Workbench(unittest.TestCase):
                                ("perfectGuardMultiplier", 2), ("attackSpeedMultiplier", .75), ("enemyAnimationMultiplier", .5)):
             self.assertEqual(ready["controls"][control]["value"], value)
             self.assertEqual(ready["controls"][control]["readback"], {"kind": "setting"})
-        self.assertEqual(ready["controls"]["vitality"], {"value": 11})  # retained legacy target is not a reading
+        self.assertEqual(ready["controls"]["vitality"], progression(11))  # retained legacy target is not a reading
         for receipt in replies[9:9+n]:
             refused(receipt, "not_ready")
             self.assertEqual(receipt["error"]["presentation"], issue_key)
@@ -1311,7 +1317,7 @@ class Workbench(unittest.TestCase):
             *self.connect(), call("set_feature", "keep", feature="health", enabled=True),
             *(metric(name, value, "set-" + name) for name, value in edits),
             metric("health", 0, "bad-low"), metric("legion", 101, "bad-high"), metric("durability", 0, "bad-floor"),
-            metric("fable", 2.0, "bad-fraction"), metric("level", 20, "bad-unknown"),
+            metric("fable", 2.0, "bad-fraction"), metric("nextLevelErgo", 20, "bad-unknown"),
             call("set_metric", "bad-loose", metric="health", value=5),
             metric("health", 50, "bad-owner", player="2"), metric("humanity", 200, "bad-capability"),
             scenario="eligible-durability")
@@ -1329,29 +1335,65 @@ class Workbench(unittest.TestCase):
         refused(humanity_low, "not_ready")
         controls = page(ready)["controls"]
         self.assertEqual(controls["humanity"], {"value": 2, "issue": {"key": "liesOfP.error.eventUnavailable"}})
-        self.assertEqual(controls["level"], {"value": 10, "detail": {"key": "liesOfP.metric.level.next", "arguments": ["500"]}})
+        self.assertEqual(controls["level"], {**progression(10, 10, 543),
+                                             "detail": {"key": "liesOfP.metric.level.next", "arguments": ["500"]}})
         self.assertNotIn("nextLevelErgo", controls)
         self.assertEqual([line for line in self.trace() if line.startswith("metric:")],
                          [f"metric:set-{name}:1:{name}:{value}" for name, value in edits])
 
         home = self.base / "humanity-edit"
-        (*_, ready, points, same_band, lower, higher, over, lost, blocked) = self.exchange(
+        (*_, ready, points, same_band, lower, higher, lower_band, over, lost, blocked) = self.exchange(
             *self.connect(), metric("humanity", 130, "points"), metric("humanityLevel", 2, "same-band"),
-            metric("humanity", 129, "lower"), metric("humanityLevel", 4, "higher"), metric("humanity", 1801, "over"),
+            metric("humanity", 100, "lower"), metric("humanityLevel", 4, "higher"), metric("humanityLevel", 3, "lower-band"),
+            metric("humanity", 1801, "over"),
             metric("humanity", 400, "metric-lost"), metric("humanity", 500, "blocked"), home=home, scenario="acq-ordinary")
         self.assertEqual(page(ready)["controls"]["humanity"],
-                         {"value": 119, "minimum": 119, "ceiling": 1800, "binding": {"player": "1"}})
+                         {"value": 119, "binding": {"player": "1"}})
         self.assertEqual(page(ready)["controls"]["humanityLevel"],
-                         {"value": 1, "minimum": 1, "ceiling": 10, "binding": {"player": "1"}})
-        for receipt, value, band in ((points, 130, 2), (same_band, 130, 2), (higher, 371, 4)):
+                         {"value": 1, "binding": {"player": "1"}})
+        for receipt, value, band in ((points, 130, 2), (same_band, 130, 2), (lower, 100, 1), (higher, 371, 4), (lower_band, 243, 3)):
             self.assertEqual(page(receipt)["controls"]["humanity"]["value"], value)
             self.assertEqual(page(receipt)["controls"]["humanityLevel"]["value"], band)
         self.assertEqual(page(points)["notice"]["text"]["key"], "liesOfP.feature.acquisition.humanityPending")
         self.assertNotIn("notice", page(same_band))
-        for receipt in (lower, over): refused(receipt, "invalid_value")
+        refused(over, "invalid_value")
         refused(lost, "outcome_unknown")
         refused(blocked, "outcome_unknown", earlier=True)
         self.assertEqual(sum(line.startswith("metric:metric-lost:") for line in self.trace(home)), 1)
+
+    def test_maximums_and_coupled_progression(self):
+        def metric(name, value, token):
+            return call("set_metric", token, metric=name, value=value, player="1")
+
+        (*_, raised, lowered, skipped, zero, over, vigor, level, low, high, gear) = self.exchange(
+            *self.connect(), metric("maxHealth", 500, "raise"), metric("maxLegion", 10, "lower"),
+            metric("maxDurability", 200, "metric-skipped"),
+            metric("maxFable", 0, "zero"), metric("maxStamina", 1000000, "over"),
+            metric("vigor", 20, "vigor"), metric("level", 30, "level"),
+            metric("level", 9, "low"), metric("level", 544, "high"), metric("vitality", 8, "gear"),
+            scenario="eligible-durability")
+        self.assertEqual(page(raised)["controls"]["maxHealth"], {"value": 500, "binding": {"player": "1"}})
+        self.assertEqual(page(raised)["controls"]["health"], vital(20, 500))
+        self.assertEqual(page(lowered)["controls"]["legion"], vital(10, 10))
+        # The card shows what the game reads, not what was typed.
+        self.assertEqual(page(skipped)["controls"]["maxDurability"]["value"], 199)
+        self.assertEqual(page(skipped)["controls"]["durability"], vital(30, 199))
+        self.assertEqual(page(skipped)["shortcutFeedback"], "completed")
+        self.assertEqual(page(vigor)["controls"]["vigor"], progression(20))
+        self.assertEqual(page(vigor)["controls"]["level"]["value"], 18)
+        self.assertEqual(page(level)["controls"]["level"]["value"], 30)
+        for receipt in (zero, over, low, high, gear): refused(receipt, "invalid_value")
+
+        # In a mode that does not save invested points the numbers stay readable, without an edit.
+        home = self.base / "unsaved-progression"
+        (*_, ready, refusal) = self.exchange(*self.connect(), metric("level", 30, "unsaved"), home=home,
+                                             scenario="unsaved-progression")
+        for name, value in (("level", 10), ("vitality", 11), ("advance", 16)):
+            control = page(ready)["controls"][name]
+            self.assertEqual((control["value"], control["issue"]), (value, {"key": "liesOfP.error.progression"}))
+            self.assertNotIn("binding", control)
+        refused(refusal, "not_ready")
+        self.assertFalse(any(line.startswith("metric:") for line in self.trace(home)))
 
     def test_declared_numeric_boundaries_and_invalid_tokens(self):
         good = [call("set_game_speed", "speed-normal", speed=1.5),
@@ -1380,7 +1422,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(min_ergo["controls"]["ergoGainMultiplier"]["readback"]["value"], 10)
         for result in replies[13:-1]: refused(result, "invalid_value")
         self.assertEqual(page(replies[-1])["controls"]["ergo"]["value"], 0)
-        self.assertEqual(page(replies[-1])["controls"]["advance"], {"value": 16})
+        self.assertEqual(page(replies[-1])["controls"]["advance"], progression(16))
         self.assertFalse(any("bad-" in line for line in self.trace()))
 
     def test_consumption_and_pulse_choices_have_only_policy_readiness_not_gauges(self):
@@ -1719,7 +1761,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(pure)["controls"]["removeWeightPenalty"], page(armed)["controls"]["removeWeightPenalty"])
         self.assertTrue(page(pure)["controls"]["keepStamina"]["active"])
         # Actual Capacity is untouched by toggling the penalty row.
-        self.assertEqual(page(armed)["controls"]["capacity"], {"value": 13})
+        self.assertEqual(page(armed)["controls"]["capacity"], progression(13))
         refused(retired, "stale_action")
         for report in (retired["state"]["workbench"], page(after), page(loaded_again)):
             self.assertTrue(report["settings"]["weightPenalty"])
@@ -1835,11 +1877,11 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(control["active"], active)
                 self.assertEqual(control["dormant"], not active)
                 self.assertEqual(page(chosen)["shortcutFeedback"], "enabled" if active else "deferred")
-                expected = vital(point, 50) if active else {"value": 0, "maximum": 50, "issue": {"key": "liesOfP.error.weaponBroken"}}
+                expected = vital(point, 50) if active else {"value": 0, "issue": {"key": "liesOfP.error.weaponBroken"}}
                 self.assertEqual(page(before)["controls"]["durability"], expected)
                 self.assertEqual(page(chosen)["controls"]["durability"], page(before)["controls"]["durability"])
 
-    def test_declared_new_actions_and_readonly_permanent_attributes(self):
+    def test_declared_actions_and_editable_numbers(self):
         workbench = read(MODULE / "workbench.json")
         sections = workbench["sections"]
         rows = {row["id"]: row for section in sections for group in section["groups"] for row in group.get("rows", [])}
@@ -1939,14 +1981,16 @@ class Workbench(unittest.TestCase):
             self.assertEqual(everything[name]["edit"], {
                 "count": {"minimum": minimum, "maximum": maximum},
                 "action": {"command": "set_metric", "params": {"metric": name}, "valueParam": "value"}})
+        for name, maximum in MAXIMUMS.items():
+            edit = everything[name]["maximumEdit"]
+            self.assertEqual((edit["id"], edit["count"], edit["action"]["params"]),
+                             (maximum, {"minimum": 1, "maximum": 999999}, {"metric": maximum}))
         self.assertTrue(commands["set_metric"]["requiresTrustedTarget"] and commands["set_metric"]["requiresTargetOwnership"])
         self.assertFalse(commands["set_metric"]["supportsOfflineIntent"])
         readings = value_groups[1]["metrics"][-9:]
-        attrs = readings[-6:]
         self.assertEqual([metric["id"] for metric in readings], [
             "level", "humanity", "humanityLevel",
             "vitality", "vigor", "capacity", "motivity", "technique", "advance"])
-        self.assertTrue(all("edit" not in metric for metric in attrs))
 
     def test_default_connect_skips_mutating_apply_only_for_proven_fresh_lease(self):
         for scenario in ("menu", "ready-on-connect"):

@@ -83,6 +83,8 @@ enum LiesOfPWire {
         let attributes: [Int32]?
         let activeAttributes: UInt32
         let level: Int32?
+        let levelRange: [Int32]?
+        let attributeRanges: [[Int32]]?
         let nextLevel: Int32?
         let humanity: Int32?
         let humanityLevel: Int32?
@@ -188,6 +190,16 @@ enum LiesOfPWire {
             result.humanity = humanity.map(Int.init)
             result.humanityLevel = humanityLevel.map(Int.init)
             result.attributes = attributes?.map(Int.init)
+            if levelRange != nil || attributeRanges != nil {
+                func range(_ bounds: [Int32]) throws -> ClosedRange<Int> {
+                    guard bounds.count == 2, bounds[0] >= 1, bounds[0] <= bounds[1] else { throw BackendStorageError.malformed }
+                    return Int(bounds[0])...Int(bounds[1])
+                }
+                guard level != nil, attributes != nil, let levelRange, let attributeRanges, attributeRanges.count == 6 else {
+                    throw BackendStorageError.malformed
+                }
+                result.progression = try .init(level: range(levelRange), attributes: attributeRanges.map(range))
+            }
             result.hasWeapon = weapon
             if selectedRule != nil || selectedCount != nil || selectedCap != nil || selectedStored != nil ||
                selectedNonce != nil || selectedSavePending != nil {

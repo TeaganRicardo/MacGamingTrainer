@@ -509,6 +509,7 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
 #ifdef MGT_LOP_RUNTIME_FIXTURE
 extern bool fixtureLopDurabilityObserve(LOPScene *);
 extern int fixtureLopDurabilitySet(LOPScene *,int32_t);
+extern int fixtureLopDurabilitySetMaximum(LOPScene *,int32_t);
 #endif
 // Use the SDK's existing single EXECUTING request claim. This is the
 // selected transaction's final one-shot admission after nonce consumption,
@@ -607,7 +608,7 @@ static inline int lop_acq_refusal(LOPAcqResult result){
         default:return LOP_UNCONFIRMED;
     }
 }
-// One positive native addition from a verified reading, shared by the previewed
+// One signed native addition from a verified reading, shared by the previewed
 // increase and the absolute edit. Its readback is the scene's new Humanity.
 static inline int lop_acq_humanity_add(MailboxLease *lease,const MGTMailboxRequest *request,
     const LOPAcqCommandOps *ops,LOPAcqResidentScope *r,const LOPAcqResidentHumanityQuery *expected,
@@ -622,7 +623,7 @@ static inline int lop_acq_humanity_add(MailboxLease *lease,const MGTMailboxReque
     if(result!=LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING)return lop_acq_refusal(result);
     LOPHumanityValue target_value=expected->value;
     target_value.points=target;target_value.band=band;target_value.timer=reading.timer;
-    if(!claim.claimed||!reading.timer||reading.timer==expected->value.timer||
+    if(!claim.claimed||(amount>0?!reading.timer||reading.timer==expected->value.timer:reading.timer!=expected->value.timer)||
        !lop_acq_humanity_value_same(target_value,reading)||
        !lop_acq_command_current(ops,r,expected->owner,epoch,token,scene))return LOP_UNCONFIRMED;
     if(scene->combat.data_valid){scene->combat.humanity=reading.points;scene->combat.humanity_level=reading.band;}
@@ -705,9 +706,8 @@ static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *r
 }
 
 // Absolute edits of the numbers that lop_command does not own: the selected
-// weapon's durability and Humanity. Humanity only has a verified native
-// addition, so a lower target is refused before anything is written. A level
-// is only the band of the points, and means the first point of that band.
+// weapon's durability and Humanity. A Humanity level is only the band of the
+// points, and means the first point of that band.
 static inline int lop_metric_command(MailboxLease *lease,const MGTMailboxRequest *request,
     const LOPPacket *p,uint64_t epoch,LOPScene *scene){
     if(!lop_selected_bound_current(epoch,p->binding,scene))return LOP_CHANGED;
@@ -716,6 +716,13 @@ static inline int lop_metric_command(MailboxLease *lease,const MGTMailboxRequest
         return fixtureLopDurabilitySet(scene,p->value);
 #else
         return lop_durability_set(scene,p->value);
+#endif
+    }
+    if(p->mask==LOP_METRIC_MAX_DURABILITY){
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+        return fixtureLopDurabilitySetMaximum(scene,p->value);
+#else
+        return lop_durability_set_maximum(scene,p->value);
 #endif
     }
     if(!(scene->capabilities&LOP_CAP_HUMANITY))return LOP_EVENT_UNAVAILABLE;
@@ -733,8 +740,7 @@ static inline int lop_metric_command(MailboxLease *lease,const MGTMailboxRequest
     const int32_t points=expected.value.points;
     const int32_t target=p->mask==LOP_METRIC_HUMANITY?p->value:
         p->value==expected.value.band?points:lop_acq_humanity_min[p->value-1];
-    if(target<points)return LOP_INVALID;
-    if(target>points)return lop_acq_humanity_add(lease,request,ops,&r,&expected,target-points,epoch,p->binding,scene);
+    if(target!=points)return lop_acq_humanity_add(lease,request,ops,&r,&expected,target-points,epoch,p->binding,scene);
     if(scene->combat.data_valid){scene->combat.humanity=points;scene->combat.humanity_level=expected.value.band;}
     return 0;
 }
@@ -756,8 +762,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         const bool selected=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_SELECTED_SET;
         const bool acquisition=packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_HUMANITY_INCREASE||
             packet.operation==LOP_WHEEL_QUERY||packet.operation==LOP_WHEEL_GRANT;
-        // The gauges are written in lop_command, like the Ergo balance.
-        const bool metric=packet.operation==LOP_METRIC&&packet.mask>=LOP_STAT_COUNT;
+        // The other numbers are written in lop_command, like the Ergo balance.
+        const bool metric=packet.operation==LOP_METRIC&&!lop_metric_is_command(packet.mask);
         const bool query=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_WHEEL_QUERY;
         // Only decoded reads and query captures lack a mutation ticket.
         // Captures and nonces are lease-local and expire on replacement.

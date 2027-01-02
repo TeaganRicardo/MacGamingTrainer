@@ -137,6 +137,65 @@ static void test_absolute_gauges(void) {
     assert(!lop_set_gauge_checked(&api, owner, 0, 60, open, &attempted) && attempted);
 }
 
+static bool owner_replaced_after_add(void *context) {
+    return lop_fixture.quiet_adds + lop_fixture.heard_adds < *(unsigned *)context;
+}
+
+static void test_maximums(void) {
+    const LOPOwnerFence open = {0};
+    LOPStatsOwner owner;
+    LOPStatsAPI api;
+    int32_t reached = 0;
+    bool attempted = true;
+#define MAXIMUM(i, value) lop_set_maximum_checked(&api, owner, i, value, open, &reached, &attempted)
+    for (unsigned i = 0; i < LOP_STAT_COUNT; ++i) {
+        api = lop_fixture_stats(&player);
+        assert(lop_stats_owner(&api, &player, &owner));
+        const LOPStatValue before = lop_fixture.values[i];
+        // At 100% the difference is exact, heard once, and a raise keeps the current value.
+        assert(MAXIMUM(i, 999999) && attempted && reached == 999999);
+        assert(lop_fixture.values[i].maximum == 999999 && lop_fixture.values[i].current == before.current);
+        assert(lop_fixture.heard_adds == 1 && lop_fixture.heard.amount == 999999 - before.maximum && !lop_fixture.debits[i]);
+        // A smaller maximum takes the current value down with it.
+        assert(MAXIMUM(i, before.current - 5) && lop_fixture.values[i].current == before.current - 5);
+        assert(lop_fixture.values[i].maximum == before.current - 5 && lop_fixture.debits[i] == 1 && !lop_fixture.recoveries[i]);
+        assert(MAXIMUM(i, 1) && lop_fixture.values[i].current == 1 && lop_fixture.values[i].maximum == 1);
+        const unsigned heard = lop_fixture.heard_adds;
+        assert(MAXIMUM(i, 1) && !attempted && lop_fixture.heard_adds == heard);
+        assert(!MAXIMUM(i, 0) && !attempted && lop_fixture.heard_adds == heard);
+    }
+    // With another multiplier the reading decides. 150% skips every third
+    // number, and 20% needs five points for each one.
+    const int32_t multipliers[] = {15000, 2000, 12345, 9999};
+    for (unsigned m = 0; m < 4; ++m) for (int32_t target = 1; target < 400; target += 7) for (unsigned i = 0; i < LOP_STAT_COUNT; ++i) {
+        api = lop_fixture_stats(&player);
+        lop_fixture.multiplier = multipliers[m];
+        lop_fixture.values[i].current = 1;
+        const int32_t from = lop_fixture.values[i].maximum;
+        assert(MAXIMUM(i, target) && lop_fixture_maximum(i) == reached && reached <= target && reached >= 1);
+        assert(lop_fixture.values[i].current == 1);
+        assert(lop_fixture.heard_adds == (lop_fixture.values[i].maximum != from) && lop_fixture.quiet_adds < 80);
+        ++lop_fixture.values[i].maximum;
+        assert(reached == target || lop_fixture_maximum(i) > target);
+    }
+    // 1 is skipped at 250%: never leave a maximum of zero.
+    api = lop_fixture_stats(&player);
+    lop_fixture.multiplier = 25000;
+    assert(MAXIMUM(0, 1) && reached == 2 && lop_fixture.values[0].current == 2);
+    // A target out of reach keeps the original contribution.
+    api = lop_fixture_stats(&player);
+    lop_fixture.multiplier = 1;
+    lop_fixture.values[0] = (LOPStatValue){1, 50000};
+    assert(!MAXIMUM(0, 500000) && !attempted && lop_fixture.values[0].maximum == 50000 && !lop_fixture.heard_adds);
+#undef MAXIMUM
+    // Losing the owner at any addition leaves the result unconfirmed.
+    for (unsigned lost = 1; lost <= 3; ++lost) {
+        api = lop_fixture_stats(&player);
+        assert(!lop_set_maximum_checked(&api, owner, 0, 40, (LOPOwnerFence){owner_replaced_after_add, &lost}, &reached, &attempted));
+        assert(attempted && lop_fixture.quiet_adds + lop_fixture.heard_adds == lost);
+    }
+}
+
 int main(void) {
     LOPStatsAPI api;
     assert(!lop_stats_bind(0, &api) && !api.is_dead);
@@ -145,10 +204,12 @@ int main(void) {
     assert((uintptr_t)api.get_stat_info == (uintptr_t)&player + LOP_STAT_INFO);
     assert((uintptr_t)api.recover_stat == (uintptr_t)&player + LOP_RECOVERY_STAT);
     assert((uintptr_t)api.consume_stat == (uintptr_t)&player + LOP_CONSUME_RVA);
+    assert((uintptr_t)api.add_stat == (uintptr_t)&player + LOP_ADD_STAT);
     test_readiness();
     test_bounds();
     test_absolute_gauges();
+    test_maximums();
     test_explicit_event_policy();
-    puts("Lies of P vital readings, owner checks, gauge edits, readback and debit prevention passed");
+    puts("Lies of P vital readings, owner checks, gauge and maximum edits, readback and debit prevention passed");
     return 0;
 }

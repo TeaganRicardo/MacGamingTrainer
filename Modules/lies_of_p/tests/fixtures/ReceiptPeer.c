@@ -241,24 +241,26 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,result,(size_t)n,started);return;
     }
     if(!strncmp(mode,"event-metric",12)) {
-        // One absolute edit of Legion (metric 3), word by word.
-        static int legion=35;
+        // One absolute edit of Legion (metric 3) or its maximum (metric 10), word by word.
+        static int legion=35,maximum=100;
+        const bool capped=!strncmp(mode,"event-metric-maximum",20);
         if(words[2]!=UINT32_C(1065353216)||words[5]||words[19]||words[20]||words[21])_exit(76);
         for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
         for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
         if(words[0]==1) {
             if(words[1]||words[3]||words[4]||hasActiveReservation())_exit(77);
             mark("read");
-        } else if(words[0]==14&&words[1]==3&&words[3]==90&&words[4]==17) {
+        } else if(words[0]==14&&words[1]==(capped?10u:3u)&&words[3]==90&&words[4]==17) {
             reservation("setMetric","metric-1");mark("metric");
-            legion=strcmp(mode,"event-metric-wrong")?90:89;
+            if(capped)maximum=strcmp(mode,"event-metric-maximum-above")?89:91;
+            else legion=strcmp(mode,"event-metric-wrong")?90:89;
         } else _exit(78);
         char result[768];
         int n=snprintf(result,sizeof result,
-          "{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[%d,100]],\"valid\":15,\"active\":0,"
+          "{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[%d,%d]],\"valid\":15,\"active\":0,"
           "\"capabilities\":15,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,"
           "\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,"
-          "\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"durabilityOrdinaryVerified\":false,\"weightArmed\":false,\"weightPending\":false}",legion);
+          "\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"durabilityOrdinaryVerified\":false,\"weightArmed\":false,\"weightPending\":false}",legion,maximum);
         if(n<0||(size_t)n>=sizeof result)_exit(79);
         finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,result,(size_t)n,started);return;
     }

@@ -291,7 +291,7 @@ final class LiesOfPReceiptChannel {
                 throw BackendStorageError.malformed
             }
             if operation == .ergo, result.ergo != value { throw BackendStorageError.malformed }
-            if let metric, metric.reading(in: result) != value { throw BackendStorageError.malformed }
+            if let metric, !metric.confirms(value, in: result) { throw BackendStorageError.malformed }
             // The terminal envelope is authenticated, but only a current
             // target can authorize a fresh observation.
             guard try current() else { throw RecoveryFailure.lifetime }

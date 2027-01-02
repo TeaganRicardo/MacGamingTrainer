@@ -3,5 +3,6 @@
   "LOP_IS_DEAD": "__ZN11ALCharacter6IsDeadEv",
   "LOP_STAT_COMPONENT": "__ZN21ULCalcStatFuncLibrary16GetStatComponentEP6AActor",
   "LOP_STAT_INFO": "__ZN15ULStatComponent11GetStatInfoE12ELSecondStatRiS1_Rf",
-  "LOP_RECOVERY_STAT": "__ZN15ULStatComponent12RecoveryStatE12ELSecondStati"
+  "LOP_RECOVERY_STAT": "__ZN15ULStatComponent12RecoveryStatE12ELSecondStati",
+  "LOP_ADD_STAT": "__ZN15ULStatComponent7AddStatE14ELStatDataType12ELSecondStatibb"
 }

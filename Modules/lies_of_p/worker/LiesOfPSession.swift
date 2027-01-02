@@ -390,47 +390,83 @@ struct LiesOfPVital: Equatable {
 /// value is the metric word in LiesOfPWire.h, and the case name its control ID.
 enum LiesOfPMetric: UInt32, CaseIterable {
     case health, stamina, fable, legion, durability, humanity, humanityLevel
+    case maxHealth, maxStamina, maxFable, maxLegion, maxDurability
+    case level, vitality, vigor, capacity, motivity, technique, advance
+
+    static let maximumRange = 1...999_999
 
     var id: String { String(describing: self) }
     var isHumanity: Bool { self == .humanity || self == .humanityLevel }
 
-    func reading(in observation: LiesOfPObservation) -> Int? {
+    /// The gauge behind a current value or a maximum.
+    private func vital(in observation: LiesOfPObservation) -> LiesOfPVital? {
         switch self {
-        case .humanity: observation.humanity
-        case .humanityLevel: observation.humanityLevel
-        default: vital(in: observation)?.current
+        case .health, .maxHealth: observation.health
+        case .stamina, .maxStamina: observation.stamina
+        case .fable, .maxFable: observation.fable
+        case .legion, .maxLegion: observation.legion
+        case .durability, .maxDurability: observation.durability
+        default: nil
         }
     }
 
-    func vital(in observation: LiesOfPObservation) -> LiesOfPVital? {
+    var isMaximum: Bool {
         switch self {
-        case .health: observation.health
-        case .stamina: observation.stamina
-        case .fable: observation.fable
-        case .legion: observation.legion
-        case .durability: observation.durability
-        case .humanity, .humanityLevel: nil
+        case .maxHealth, .maxStamina, .maxFable, .maxLegion, .maxDurability: true
+        default: false
         }
+    }
+
+    private var attribute: Int? { LiesOfPSettings.attributeIDs.firstIndex(of: id) }
+    var isProgression: Bool { self == .level || attribute != nil }
+
+    func reading(in observation: LiesOfPObservation) -> Int? {
+        switch self {
+        case .humanity: return observation.humanity
+        case .humanityLevel: return observation.humanityLevel
+        case .level: return observation.level
+        default:
+            if let attribute { return observation.attributes?[attribute] }
+            return isMaximum ? vital(in: observation)?.maximum : vital(in: observation)?.current
+        }
+    }
+
+    /// Whether a receipt proves the edit. The game's own multiplier can skip a
+    /// maximum. It then reads the closest one below, or the lowest there is.
+    func confirms(_ value: Int, in observation: LiesOfPObservation) -> Bool {
+        guard let reading = reading(in: observation) else { return false }
+        return reading == value || (isMaximum && (reading < value || value == 1))
     }
 
     /// Why a current reading cannot be edited.
     func issueKey(in observation: LiesOfPObservation) -> String? {
         if isHumanity { return observation.eventCapabilities.contains(.humanityIncrease) ? nil : "liesOfP.error.eventUnavailable" }
-        return self == .durability && observation.durability?.current == 0 ? "liesOfP.error.weaponBroken" : nil
+        if isProgression { return observation.progression == nil ? "liesOfP.error.progression" : nil }
+        return (self == .durability || self == .maxDurability) && observation.durability?.current == 0 ? "liesOfP.error.weaponBroken" : nil
     }
 
-    /// The values the game accepts now. Health never reaches zero, and the
-    /// game only has a verified way to add Humanity, not to take it away.
+    /// The values the game accepts now. Health and durability never reach zero.
     func range(in observation: LiesOfPObservation) -> ClosedRange<Int>? {
-        guard issueKey(in: observation) == nil, let current = reading(in: observation) else { return nil }
-        var lowest = self == .health || self == .durability ? 1 : 0
-        var highest = vital(in: observation)?.maximum ?? 0
-        if isHumanity {
-            lowest = current
-            highest = self == .humanity ? LiesOfPHumanityCapture.maximum : LiesOfPHumanityCapture.thresholds.count
+        guard issueKey(in: observation) == nil, reading(in: observation) != nil else { return nil }
+        if isMaximum { return Self.maximumRange }
+        if let attribute { return observation.progression?.attributes[attribute] }
+        switch self {
+        case .humanity: return 0...LiesOfPHumanityCapture.maximum
+        case .humanityLevel: return 1...LiesOfPHumanityCapture.thresholds.count
+        case .level: return observation.progression?.level
+        default:
+            let lowest = self == .health || self == .durability ? 1 : 0
+            guard let highest = vital(in: observation)?.maximum, lowest <= highest else { return nil }
+            return lowest...highest
         }
-        return lowest <= highest ? lowest...highest : nil
     }
+}
+
+/// What the level and the six attributes can be edited to. The game reports it
+/// only while it would save such an edit.
+struct LiesOfPProgression: Equatable {
+    let level: ClosedRange<Int>
+    let attributes: [ClosedRange<Int>]
 }
 
 /// A connected process can be at the main menu. Only native observations
@@ -488,6 +524,7 @@ struct LiesOfPObservation {
     var ergo: Int? = nil
     var attributes: [Int]? = nil
     var level: Int? = nil
+    var progression: LiesOfPProgression? = nil
     var nextLevelErgo: Int? = nil
     var humanity: Int? = nil
     var humanityLevel: Int? = nil

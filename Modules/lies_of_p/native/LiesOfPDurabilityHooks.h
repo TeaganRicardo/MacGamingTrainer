@@ -214,22 +214,49 @@ static inline bool lop_durability_observe_with(LOPScene *scene,const LOPDurabili
     scene->combat.weapon_full=point==maximum;
     return true;
 }
-// Set the selected weapon's own points. RestoreSharpnessMax stores a plain
-// signed integer in the same field, so an edit does too. Zero carries the
-// game's separate broken state: never write it or edit a broken weapon.
+// Store the selected weapon's points with the game's own setter, which also
+// refreshes the sharpness zone and the HUD. Zero carries the game's separate
+// broken state: never write it or edit a broken weapon.
+static inline int lop_durability_store(LOPScene *scene,LOPDurabilityScope *scope,LOPDurabilityReadBounds read_bounds,
+                                       int32_t point,int32_t maximum) {
+    int32_t after=-1,capacity=0;
+    api.combat.set_sharpness(scope->item,point,false);
+    if(!lop_durability_scope_current(scope) || !read_bounds(scope->item,&after,&capacity) || after!=point ||
+       capacity!=maximum || !lop_durability_scope_current(scope)) return LOP_UNCONFIRMED;
+    scene->combat.sharpness=point;
+    scene->combat.max_sharpness=maximum;
+    scene->combat.weapon_full=point==maximum;
+    return 0;
+}
 static inline int lop_durability_set_with(LOPScene *scene,const LOPDurabilityBindings *bindings,
                                           LOPDurabilityReadBounds read_bounds,int32_t desired) {
     LOPDurabilityScope scope;
     LOPDurabilityOwner owner;
-    int32_t point=-1,maximum=0,after=-1,capacity=0;
+    int32_t point=-1,maximum=0;
     if(!lop_durability_sample(scene,bindings,read_bounds,&scope,&owner,&point,&maximum) || !point) return LOP_NOT_READY;
     if(desired<1 || desired>maximum) return LOP_INVALID;
-    if(desired!=point) memcpy((unsigned char *)owner.item+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&desired,sizeof desired);
-    if(!read_bounds(owner.item,&after,&capacity) || after!=desired || capacity!=maximum ||
-       !lop_durability_scope_current(&scope)) return desired!=point?LOP_UNCONFIRMED:LOP_NOT_READY;
-    scene->combat.sharpness=desired;
-    scene->combat.weapon_full=desired==maximum;
-    return 0;
+    return desired==point?0:lop_durability_store(scene,&scope,read_bounds,desired,maximum);
+}
+// A weapon's maximum is its own zones times the player's second stat 83, each
+// zone truncated. Only that stat can be edited, so every weapon follows it.
+enum { LOP_STAT_SHARPNESS = 83 };
+static inline bool lop_durability_maximum_read(void *item,int32_t *reading) {
+    *reading=api.combat.weapon_capacity(item,true,0,true);
+    return true;
+}
+static inline int lop_durability_set_maximum_with(LOPScene *scene,const LOPDurabilityBindings *bindings,
+                                                  LOPDurabilityReadBounds read_bounds,int32_t desired) {
+    LOPDurabilityScope scope;
+    LOPDurabilityOwner owner;
+    int32_t point=-1,maximum=0,reached=0;
+    bool attempted=false;
+    if(!lop_durability_sample(scene,bindings,read_bounds,&scope,&owner,&point,&maximum) || !point) return LOP_NOT_READY;
+    LOPStatBuff buff={.api=&api.stats,.owner=scope.stats.scope.stat_owner,.stat=LOP_STAT_SHARPNESS,
+        .read=lop_durability_maximum_read,.context=owner.item,.fence=owner.current};
+    if(!lop_buff_settle(&buff,desired,&reached,&attempted)) return attempted?LOP_UNCONFIRMED:LOP_NOT_READY;
+    if(!buff.amount) return 0;
+    if(!lop_buff_announce(&buff,reached)) return LOP_UNCONFIRMED;
+    return lop_durability_store(scene,&scope,read_bounds,point<reached?point:reached,reached);
 }
 
 #if defined(__arm64__) || defined(__aarch64__)
@@ -306,6 +333,9 @@ static inline bool lop_durability_observe(LOPScene *scene) {
 }
 static inline int lop_durability_set(LOPScene *scene,int32_t desired) {
     return lop_durability_set_with(scene,&lop_durability_bindings,lop_durability_read_bounds,desired);
+}
+static inline int lop_durability_set_maximum(LOPScene *scene,int32_t desired) {
+    return lop_durability_set_maximum_with(scene,&lop_durability_bindings,lop_durability_read_bounds,desired);
 }
 __attribute__((used,naked,noinline)) static void lop_durability_normal_trampoline(void *item,int32_t cost,bool can_break,bool *consumed,void *weapon) {
     __asm__ volatile(".long 0xd10143ff\n" ".long 0xa9015ff8\n" ".long 0xa90257f6\n" ".long 0xa9034ff4\n"
@@ -584,6 +614,7 @@ static inline bool lop_durability_bp_hook_ready(void) {return false;}
 static inline bool lop_durability_direct_hook_ready(void) {return false;}
 static inline bool lop_durability_observe(LOPScene *scene) {(void)scene;return false;}
 static inline int lop_durability_set(LOPScene *scene,int32_t desired) {(void)scene;(void)desired;return LOP_NOT_READY;}
+static inline int lop_durability_set_maximum(LOPScene *scene,int32_t desired) {(void)scene;(void)desired;return LOP_NOT_READY;}
 #endif
 #endif // !MGT_LOP_DURABILITY_BP_FIXTURE
 #endif

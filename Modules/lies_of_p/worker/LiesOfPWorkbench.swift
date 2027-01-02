@@ -13,7 +13,7 @@ private extension WorkbenchState.Text {
 
 private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: Bool? = nil,
                      issue: WorkbenchState.Text? = nil, binding: BackendFields? = nil,
-                     maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: WorkbenchState.Text? = nil,
+                     minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: WorkbenchState.Text? = nil,
                      readback: WorkbenchState.Readback? = nil, subject: BackendFields? = nil,
                      inputEnabled: Bool? = nil, button: WorkbenchState.Text? = nil,
                      selected: BackendValue? = nil, latched: Bool? = nil) -> BackendValue {
@@ -23,7 +23,6 @@ private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: B
     fields["dormant"] = dormant.map(BackendValue.bool)
     fields["issue"] = issue?.field
     fields["binding"] = binding.map(BackendValue.object)
-    fields["maximum"] = maximum
     fields["minimum"] = minimum
     fields["ceiling"] = ceiling
     fields["detail"] = detail?.field
@@ -93,6 +92,8 @@ extension LiesOfPObservation {
             !connected || policyCapabilities.contains(capability) ? nil : awaitingObservation ? detail : unavailable
         }
         let owner: BackendFields? = player.map { ["player": .string($0)] }
+        // The next level's cost follows the level. It has no value of its own.
+        let nextLevel = nextLevelErgo.map { WorkbenchState.Text("liesOfP.metric.level.next", arguments: [String($0)]) }
         // An editable number carries the limits the game has now, and its
         // owner only while an edit can actually be sent.
         func number(_ metric: LiesOfPMetric) -> BackendValue {
@@ -103,9 +104,9 @@ extension LiesOfPObservation {
             // Stamina can go below zero after an attack. Preserve the native integer.
             return control(value: .integer(Int64(current)), issue: metric.issueKey(in: self).map { WorkbenchState.Text($0) },
                            binding: range == nil ? nil : owner,
-                           maximum: metric.vital(in: self).map { .integer(Int64($0.maximum)) },
-                           minimum: metric.isHumanity ? range.map { .integer(Int64($0.lowerBound)) } : nil,
-                           ceiling: range.map { .integer(Int64($0.upperBound)) })
+                           minimum: metric.isProgression ? range.map { .integer(Int64($0.lowerBound)) } : nil,
+                           ceiling: metric.isMaximum || metric.isHumanity ? nil : range.map { .integer(Int64($0.upperBound)) },
+                           detail: metric == .level ? nextLevel : nil)
         }
         for metric in LiesOfPMetric.allCases { controls[metric.id] = number(metric) }
         // A non-gauge event toggle reports the currently admitted policy;
@@ -185,24 +186,10 @@ extension LiesOfPObservation {
         controls["removeWeightPenalty"] = control(value: .bool(weightArmed), active: weightActive,
             dormant: weightArmed && weightActive == false && !weightPending,
             issue: weightIssue, binding: weightIssue == nil ? owner : nil)
-        // The next level's cost follows the level. It has no value of its own.
-        let nextLevel = nextLevelErgo.map { WorkbenchState.Text("liesOfP.metric.level.next", arguments: [String($0)]) }
-        for (id, reading) in [("ergo", ergo), ("level", level)] {
-            if player != nil, let reading {
-                controls[id] = control(value: .integer(Int64(reading)), binding: id == "ergo" ? owner : nil,
-                                       detail: id == "level" ? nextLevel : nil)
-            } else {
-                controls[id] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
-            }
-        }
-        // Historical targets can round-trip through old settings and profiles,
-        // but the live attributes are read-only observations, never those targets.
-        for (index, id) in LiesOfPSettings.attributeIDs.enumerated() {
-            if player != nil, let observed = attributes, observed.count == LiesOfPSettings.attributeIDs.count {
-                controls[id] = control(value: .integer(Int64(observed[index])))
-            } else {
-                controls[id] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
-            }
+        if player != nil, let ergo {
+            controls["ergo"] = control(value: .integer(Int64(ergo)), binding: owner)
+        } else {
+            controls["ergo"] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
         }
         let coefficient = connected ? speed.flatMap { $0.isFinite ? $0 : nil } : nil
         // Without an observed coefficient this is only a durable setting.

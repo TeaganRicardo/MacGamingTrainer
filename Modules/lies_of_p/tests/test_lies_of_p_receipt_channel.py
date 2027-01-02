@@ -366,6 +366,8 @@ class ReceiptTests(unittest.TestCase):
         for mode, result, pending in (
             ("event-metric", {"confirmed": True}, False),
             ("event-metric-wrong", {"unconfirmed": True}, True),
+            ("event-metric-maximum", {"confirmed": True}, False),
+            ("event-metric-maximum-above", {"unconfirmed": True}, True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode

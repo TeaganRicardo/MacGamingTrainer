@@ -7,6 +7,8 @@
 #include "LiesOfPWire.h"
 #include "LiesOfPCombat.h"
 
+_Static_assert(LOP_METRIC_COUNT - LOP_METRIC_VITALITY == LOP_ATTRIBUTE_COUNT, "one metric per attribute");
+
 typedef struct LOPFunctions LOPFunctions;
 typedef bool (*LOPAdmitOwner)(const LOPFunctions *,void *,void *,LOPStatsOwner *);
 struct LOPFunctions {
@@ -222,8 +224,30 @@ static inline bool lop_update(const LOPFunctions *api,LOPSession *session,LOPSce
     if(!lop_scope_current(&scope))return false;
     (void)lop_combat_attributes(&api->combat,scene->player,scope.stat_owner,out);
     if(!lop_scope_current(&scope))return false;
+    LOPProgression progression;
+    out->progression_valid=out->data_valid && out->attributes_valid &&
+        lop_progression_read(&api->combat,scene->player,scope.stat_owner,out->level,&progression);
+    if(out->progression_valid) lop_progression_ranges(&progression,out);
+    if(!lop_scope_current(&scope))return false;
     scene->ergo=api->economy.balance(scene->data);
     return lop_scope_current(&scope);
+}
+
+// Weapon durability and Humanity have their own owners in the mailbox.
+static inline bool lop_metric_is_command(uint32_t metric) {
+    return metric<LOP_METRIC_COUNT && (metric<LOP_STAT_COUNT || metric>LOP_METRIC_HUMANITY_LEVEL) &&
+        metric!=LOP_METRIC_MAX_DURABILITY;
+}
+// What one of the other metrics reads in a fresh scene, or -1.
+static inline int32_t lop_metric_reading(const LOPScene *scene,uint32_t metric) {
+    const bool maximum=metric>=LOP_METRIC_MAX_HEALTH && metric<LOP_METRIC_MAX_DURABILITY;
+    if(maximum || metric<LOP_STAT_COUNT) {
+        const unsigned index=maximum?metric-LOP_METRIC_MAX_HEALTH:metric;
+        if(!(scene->stats.valid&(1u<<index)))return -1;
+        return maximum?scene->stats.values[index].maximum:scene->stats.values[index].current;
+    }
+    if(!scene->combat.data_valid || !scene->combat.attributes_valid)return -1;
+    return metric==LOP_METRIC_LEVEL?scene->combat.level:scene->combat.attributes[metric-LOP_METRIC_VITALITY];
 }
 
 static inline int lop_command(const LOPFunctions *api, LOPSession *session,
@@ -236,8 +260,9 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     // Losing an observation before a setter runs is a known refusal.
     // Once a mutation starts, every missing readback is uncertain.
     bool attempted = false;
-    const bool gauge = packet->operation == LOP_METRIC && packet->mask < LOP_STAT_COUNT;
-    if(packet->binding && (packet->operation==LOP_ERGO || gauge) &&
+    const bool metric = packet->operation == LOP_METRIC && lop_metric_is_command(packet->mask);
+    int32_t reached = packet->value; // a maximum can settle just below its target
+    if(packet->binding && (packet->operation==LOP_ERGO || metric) &&
         (!lop_scope_stats(&scope) || scope.component_identity!=session->component ||
          scope.list_identity!=session->list)) return LOP_NOT_READY;
     switch (packet->operation) {
@@ -249,7 +274,25 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
                 return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
             break;
         case LOP_METRIC: {
-            if (!gauge) return LOP_INVALID; // weapon and Humanity have their own owners in the mailbox
+            if (!metric) return LOP_INVALID;
+            if (packet->mask >= LOP_METRIC_LEVEL) {
+                LOPProgression now, next;
+                if (!lop_progression_read(&api->combat, scene->player, scope.stat_owner,
+                                          api->combat.level(scene->data), &now)) return LOP_NOT_READY;
+                next = now;
+                if (!(packet->mask == LOP_METRIC_LEVEL ? lop_plan_level(&next, packet->value) :
+                      lop_plan_attribute(&next, packet->mask - LOP_METRIC_VITALITY, packet->value))) return LOP_INVALID;
+                if (!lop_set_progression_checked(&api->combat, scene->player, scene->data, scope.stat_owner,
+                                                 &now, &next, fence, &attempted))
+                    return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
+                break;
+            }
+            if (packet->mask >= LOP_METRIC_MAX_HEALTH) {
+                if (!lop_set_maximum_checked(&api->stats, scope.stat_owner, packet->mask - LOP_METRIC_MAX_HEALTH,
+                                             packet->value, fence, &reached, &attempted))
+                    return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
+                break;
+            }
             const uint32_t bit = 1u << packet->mask;
             if (!(scene->stats.valid & bit)) return LOP_NOT_READY;
             if (packet->value > scene->stats.values[packet->mask].maximum) return LOP_INVALID;
@@ -266,8 +309,7 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     }
     if (!lop_update(api, session, scene, false, true) ||
         (packet->operation == LOP_ERGO && scene->ergo != packet->value) ||
-        (gauge && (!(scene->stats.valid & (1u << packet->mask)) ||
-                   scene->stats.values[packet->mask].current != packet->value)))
+        (metric && lop_metric_reading(scene, packet->mask) != reached))
         return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
     return 0;
 }

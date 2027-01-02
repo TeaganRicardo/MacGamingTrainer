@@ -117,6 +117,17 @@ enum LiesOfPPackLiveJourney {
             model.reading("health")?.number == 55 && count("metric:") == 1 &&
                 journey.field(healthField, in: host, showing: "55") != nil
         }
+        let maximumField = journey.localization.string("host.control.health") + ".maximum"
+        journey.type("40", in: maximumField, root: host, showing: "100")
+        settled("a lower maximum takes the current health with it") {
+            model.reading("maxHealth")?.number == 40 && model.reading("health")?.number == 40 && count("metric:") == 2 &&
+                journey.field(maximumField, in: host, showing: "40") != nil
+        }
+        let vigor = journey.localization.string("liesOfP.stat.vigor")
+        journey.type("20", in: vigor, root: host, showing: "12")
+        settled("an attribute moves the level with it") {
+            model.reading("vigor")?.number == 20 && model.reading("level")?.number == 18 && count("metric:") == 3
+        }
         model.expandedSections.remove("values")
         let before = count("apply:")
         model.set(speed, to: 1.75, generation: model.controlGeneration(speed.id))
