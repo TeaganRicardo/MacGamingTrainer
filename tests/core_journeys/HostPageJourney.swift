@@ -5,6 +5,66 @@ private protocol PageProbeID { static var id: String { get } }
 private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
+// A changing capacity annotation must not exchange the native numeric editor.
+@MainActor
+private func verifyCounterCapacityTransition() {
+    final class Values: ObservableObject {
+        @Published var capacity: Int?
+        @Published var draft = "100"
+        var commits = 0
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @State private var focus: Int?
+        var body: some View {
+            TrainerCounterMetricCard(
+                title: "Fixture Count", icon: .gauge, tint: TrainerTheme.standard.accent,
+                text: $values.draft, focus: $focus, focusValue: 0,
+                accessory: .readOnly(detail: nil), detail: "Fixture detail", capacity: values.capacity,
+                onCommit: { values.commits += 1; return $0.text }, editable: true
+            )
+            .frame(width: 280)
+        }
+    }
+    let values = Values()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values).environmentObject(strings).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 360, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func field(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == "Fixture Count" { return field }
+        return view.subviews.lazy.compactMap { field(in: $0) }.first
+    }
+    func shows(_ text: String) -> Bool {
+        nativeAccessibilityControls(host).contains { $0.text == text }
+    }
+    waitWindow(host, message: "the count has its original annotation") {
+        field(in: host) != nil && shows("Fixture detail")
+    }
+    guard let original = field(in: host), window.makeFirstResponder(original),
+          let editor = original.currentEditor() as? NSTextView else { fail("missing count editor") }
+    editor.selectAll(nil)
+    editor.insertText("007", replacementRange: editor.selectedRange())
+    waitWindow(host, message: "count draft") { values.draft == "007" }
+    let caret = editor.selectedRange()
+    for capacity: Int? in [400, nil] {
+        values.capacity = capacity
+        let annotation = capacity.map { "/ \($0)" } ?? "Fixture detail"
+        waitWindow(host, message: "the count annotation changed") { shows(annotation) }
+        check(field(in: host) === original && original.currentEditor() === editor && window.firstResponder === editor
+              && editor.string == "007" && editor.selectedRange() == caret && values.draft == "007" && values.commits == 0,
+              "a capacity annotation replaced the editor, changed its draft or submitted it")
+    }
+    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    waitWindow(host, message: "cancel count edit") { original.currentEditor() == nil }
+    check(values.commits == 0, "an annotation change completed the count edit")
+}
+
 @MainActor
 private func verifyShortcutColumns() {
     prepareNativeFixture()
@@ -2045,6 +2105,7 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
     verifyShortcutColumns()
     verifyLocalizedNumberRejection()
+    verifyCounterCapacityTransition()
     verifyMetricReflow()
     verifyCollapsedMetrics()
     verifyLocalizedMetricLayout()
