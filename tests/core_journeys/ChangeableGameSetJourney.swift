@@ -34,6 +34,7 @@ private final class SetModel: TrainerHostModel {
     var connectionStatus: TrainerConnectionStatus = .disconnected
     var connectionDetailText = TrainerTextToken(key: "")
     var hostActionsEnabled = true
+    var hasPendingPagePresentation = false
     /// What its quit step sends, one after the other, as a real module resets and detaches.
     var quitCommands = ["reset"]
     lazy var hotkeys = services.makeHotkeys { _ in }
@@ -519,9 +520,22 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
           "the page and keys did not follow the game in front")
     waitPage("the page of the game in front") { field(Beta.id) != nil }
     // What the player has open stays open. The keys must still never reach the other game.
-    func stays(_ held: String, _ release: () -> Void) {
+    func stays(_ held: String, packChanges: Bool = false, _ release: () -> Void) {
         comesToFront(Alpha.self, pid: 41302)
-        check(application.selectedGameID == Beta.id && !holdsKeys(Beta.self), "\(held) lost its page or kept the other game's keys")
+        check(application.selectedGameID == Beta.id && holdsKeys(Alpha.self) && !holdsKeys(Beta.self),
+              "\(held) lost its page or kept the other game's keys")
+        if packChanges {
+            // Installing or retiring an unrelated Pack can re-publish the
+            // selected page while the foreground game still owns the keys.
+            check(application.addGame(game(Gamma.self, "1")) == nil && application.selectedGameID == Beta.id
+                  && holdsKeys(Alpha.self) && !holdsKeys(Beta.self), "a background Pack installation stole the foreground keys")
+            change(Gamma.self, to: game(Gamma.self, "2"))
+            check(application.selectedGameID == Beta.id && holdsKeys(Alpha.self) && !holdsKeys(Beta.self),
+                  "a background Pack replacement stole the foreground keys")
+            change(Gamma.self)
+            check(application.selectedGameID == Beta.id && holdsKeys(Alpha.self) && !holdsKeys(Beta.self),
+                  "a background Pack removal stole the foreground keys")
+        }
         returnToApp()
         release()
         check(application.selectedGameID == Beta.id && holdsKeys(Beta.self), "the page shown in the App did not get its keys back")
@@ -530,26 +544,49 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
         let page = field(Beta.id)!
         check(window.makeFirstResponder(page), "could not edit the page in front")
         (page.currentEditor() as! NSTextView).insertText("draft", replacementRange: NSRange(location: 0, length: 0))
-        stays("an edit") {
+        stays("an edit", packChanges: true) {
             check(page.currentEditor() != nil && page.stringValue == "draft", "a game in front ended an edit")
             window.makeFirstResponder(nil)
         }
     }
-    // Its own window: AppKit keeps the fields of a page that had a sheet, and
-    // the release checks below would see them.
-    let sheets = (0..<2).map { _ in
-        NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
-    }
-    sheets.forEach { $0.isReleasedWhenClosed = false }
-    sheets[0].orderFront(nil)
-    sheets[0].beginSheet(sheets[1])
-    waitUntil(message: "the sheet opens") { sheets[0].attachedSheet === sheets[1] }
+    // The selected model can request a sheet before SwiftUI mounts it.
+    // A game activation in that gap must not dismiss the pending question.
+    check(window.attachedSheet == nil, "the pending-presentation fixture already has a native sheet")
+    context(Beta.self).model.hasPendingPagePresentation = true
+    stays("a not yet attached presentation") { context(Beta.self).model.hasPendingPagePresentation = false }
+
+    // Use the selected workbench's actual native window, never a synthetic
+    // spare window that happens to be in NSApp.windows.
+    check(context(Beta.self).navigation.viewport?.workbenchWindow === window, "the selected page does not own its mounted window")
+    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    sheet.isReleasedWhenClosed = false
+    window.beginSheet(sheet)
+    waitUntil(message: "the selected page's actual sheet opens") { window.attachedSheet === sheet }
     stays("a sheet") {
-        sheets[0].endSheet(sheets[1])
-        sheets[1].orderOut(nil)
-        waitUntil(message: "the sheet closes") { sheets[0].attachedSheet == nil }
-        sheets[0].orderOut(nil)
+        window.endSheet(sheet)
+        sheet.orderOut(nil)
+        waitUntil(message: "the sheet closes") { window.attachedSheet == nil }
     }
+    sheet.close()
+
+    // A retained unrelated window's sheet is not a presentation of either
+    // selected page and must not pin their foreground switching.
+    let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    let otherSheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    otherSheet.isReleasedWhenClosed = false
+    other.orderFront(nil)
+    other.beginSheet(otherSheet)
+    waitUntil(message: "the unrelated window's sheet opens") { other.attachedSheet === otherSheet }
+    comesToFront(Alpha.self, pid: 41302)
+    check(application.selectedGameID == Alpha.id && holdsKeys(Alpha.self), "an unrelated sheet pinned the selected page")
+    other.endSheet(otherSheet)
+    otherSheet.orderOut(nil)
+    waitUntil(message: "the unrelated sheet closes") { other.attachedSheet == nil }
+    otherSheet.close(); other.close()
+    comesToFront(Beta.self, pid: 41301)
+    check(application.selectedGameID == Beta.id && holdsKeys(Beta.self), "the selected workbench did not follow the next foreground game")
+
     let recording = GlobalHotkeys.beginShortcutCapture()
     comesToFront(Alpha.self, pid: 41302)
     check(application.selectedGameID == Beta.id, "a shortcut recording lost its page")
@@ -558,9 +595,12 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     comesToFront(Alpha.self, pid: 41302)
     check(application.selectedGameID == Alpha.id && holdsKeys(Alpha.self), "a released page did not follow the next game")
     change(Alpha.self)
+    check(application.selectedGameID == Beta.id && !holdsKeys(Beta.self),
+          "removing the foreground game rebound its keys to the retained page")
     change(Beta.self)
     comesToFront(Beta.self, pid: 41301)
     check(application.selectedGameID == nil, "a removed game came back with its process")
+    returnToApp()
     followsWorkspace = false
 
     recordPhase("game-set.quit")

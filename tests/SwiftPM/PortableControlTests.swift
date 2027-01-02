@@ -207,6 +207,30 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
     }
 
+    func testDisableAllFeedbackUsesConfirmedLiveReceipt() {
+        let reset = WorkbenchState.ReceiptExpectation.disableAll
+        func confirm(_ tag: String?, connected: Any? = true, independent: Bool = false,
+                     awaiting: Bool = false) -> WorkbenchState.ShortcutFeedback {
+            var report: [String: Any] = [:]
+            report["connected"] = connected
+            report["shortcutFeedback"] = tag
+            return reset.confirm(report, independent: independent, awaitingRuntime: awaiting)
+        }
+        // The released Dead Cells and Dave Packs use completed for a live reset.
+        for tag in ["completed", "disabled"] {
+            XCTAssertEqual(confirm(tag), .disabled)
+            XCTAssertEqual(confirm(tag, connected: false), .deferred)
+            XCTAssertEqual(confirm(tag, independent: true), .deferred)
+            XCTAssertEqual(confirm(tag, awaiting: true), .unconfirmed)
+            XCTAssertEqual(confirm(tag, connected: nil), .unconfirmed)
+            XCTAssertEqual(confirm(tag, connected: "true"), .unconfirmed)
+        }
+        XCTAssertEqual(confirm("deferred"), .deferred)
+        XCTAssertEqual(confirm("unconfirmed", independent: true), .unconfirmed)
+        XCTAssertEqual(confirm("enabled"), .unconfirmed)
+        XCTAssertEqual(confirm(nil), .unconfirmed)
+    }
+
     func testOperationFeedbackRequiresItsOwnEffectEvidence() {
         typealias Expectation = WorkbenchState.ReceiptExpectation
         let value = Expectation.value("factor", expected: .init(number: 1.5))

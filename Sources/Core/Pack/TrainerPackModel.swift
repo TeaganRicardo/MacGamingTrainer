@@ -342,6 +342,7 @@ final class TrainerPackModel: TrainerHostModel {
     var shortcuts: TrainerPackShortcuts
     let shortcutDraft: TrainerShortcutDraft
     var shortcutSettingsPresented = false
+    @ObservationIgnored let inlineShortcutCapture = TrainerShortcutCaptureController()
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored private(set) lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] in
         if self?.shortcutRegistrationFailure != $0 { self?.shortcutRegistrationFailure = $0 }
@@ -465,6 +466,11 @@ final class TrainerPackModel: TrainerHostModel {
         guard workbench.session.observedReadiness else { return true }
         return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
     }
+    var hasPendingPagePresentation: Bool {
+        shortcutSettingsPresented || management.profilesPresented || management.diagnosticsPresented
+            || management.confirming != nil || actionQuestion != nil
+    }
+
     var hostCurrentIssues: [TrainerCurrentIssue] {
         let keys = shortcutRegistrationFailure.map { [TrainerCurrentIssue(id: "host.shortcuts", text: $0.currentIssue)] } ?? []
         if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] + keys }
@@ -739,7 +745,7 @@ final class TrainerPackModel: TrainerHostModel {
         localDisableAllAttempts = local == nil ? 0 : 1
         localDisableAllAttemptedWorker = local == nil ? nil : services.session.lifecycleID
         send(action, operation: "host.disableAll", announceSuccess: local == nil,
-             reply: reply, failed: failed, completion: { [weak self] success in
+             receiptExpectation: .disableAll, reply: reply, failed: failed, completion: { [weak self] success in
                  guard let self else { completion?(success); return }
                  if success { self.pendingLocalDisableAll = false }
                  else if !self.finishPendingLocalDisableAll(), !self.status.busy {
@@ -1042,7 +1048,7 @@ final class TrainerPackModel: TrainerHostModel {
             // success (a compatible older Pack may report another action).
             if outcome != .unconfirmed || notice.tone == .warning { return }
             switch expectation {
-            case .action, .observation: return
+            case .action, .observation, .disableAll: return
             case .value, .resource, .toggle, .speed, .profile: break
             }
         }
@@ -1052,7 +1058,7 @@ final class TrainerPackModel: TrainerHostModel {
             switch expectation {
             case .speed: guard outcome == .deferred || outcome == .unconfirmed else { return }
             case .value, .resource, .toggle: guard outcome == .unconfirmed else { return }
-            case .action, .observation, .profile: return
+            case .action, .observation, .profile, .disableAll: return
             }
         }
         if case .profile = expectation, outcome == .completed || outcome == .deferred {

@@ -104,6 +104,12 @@ enum DeadCellsPackAssertions {
 
         DeadCellsPackOfflineNumeric.run(model: model, context: context, localization: localization)
         DeadCellsPackNativeLayout.run(home: home, model: model, context: context, localization: localization)
-        try DeadCellsPackLiveJourney.run(home: home, signed: context, localization: localization)
+        // The secondary peer exercises the real Core/Worker boundary but
+        // is not a second physical hotkey owner for this same game.
+        GlobalHotkeys.selectGame(nil)
+        defer { GlobalHotkeys.selectGame(context.id) }
+        try autoreleasepool {
+            try DeadCellsPackLiveJourney.run(home: home, signed: context, localization: localization)
+        }
     }
 }

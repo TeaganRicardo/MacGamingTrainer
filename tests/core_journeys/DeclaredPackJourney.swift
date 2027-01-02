@@ -726,6 +726,19 @@ struct DeclaredPackJourney {
         }
 
         let model = context.model
+        // Before any native window is mounted, the declared Pack already
+        // owns its pending sheet intent; this is the coordinator's hold.
+        guard !model.hasPendingPagePresentation else { fail("the unopened Pack pinned its page") }
+        model.shortcutSettingsPresented = true
+        guard model.hasPendingPagePresentation else { fail("the unmounted shortcut sheet did not hold its page") }
+        model.shortcutSettingsPresented = false
+        model.management.profilesPresented = true
+        guard model.hasPendingPagePresentation else { fail("the unmounted profile sheet did not hold its page") }
+        model.management.profilesPresented = false
+        model.management.diagnosticsPresented = true
+        guard model.hasPendingPagePresentation else { fail("the unmounted diagnostics sheet did not hold its page") }
+        model.management.diagnosticsPresented = false
+        guard !model.hasPendingPagePresentation else { fail("retired presentations pinned their page") }
         // Selection starts two real requests for this offline pack. Neither
         // is a connection change, even while the Worker reserves input.
         let indicator = TrainerGameStatusIndicator(context: context)
@@ -850,7 +863,7 @@ struct DeclaredPackJourney {
             let taken = HotkeyChord(keyCode: 105, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier
                                     | HotkeyChord.shiftModifier | HotkeyChord.commandModifier, keyLabel: "F13")
             GlobalHotkeys.selectGame(model.services.descriptor.id)
-            defer { GlobalHotkeys.selectGame(nil) }
+            defer { GlobalHotkeys.selectGame(model.services.descriptor.id) }
             let owner = GlobalHotkeys(gameID: model.services.descriptor.id) { _ in }
             guard owner.register([HotkeyBinding(actionID: "taken", chord: taken)]) == nil, refused().isEmpty,
                   model.setShortcut(entry.action.rawValue, chord: taken) == .applied,
@@ -860,6 +873,105 @@ struct DeclaredPackJourney {
             model.resetShortcuts()
             guard refused().isEmpty else { fail("free shortcuts stayed a current issue: \(refused())") }
         }
+
+        // Assign from the actual Workbench badge, without entering its settings
+        // sheet or triggering the game action while global keys are suspended.
+        let shortcutBefore = model.shortcuts.store.payload()
+        let beforeToggle = model.state?.controls["enabled"]?.value
+        func badge(_ id: String) -> NativeAccessibilityControl? { control("trainer.shortcut.badge." + id) }
+        func record(_ id: String) {
+            let originalFrame = badge(id)?.frame
+            press("trainer.shortcut.badge." + id)
+            wait("the clicked shortcut records directly") {
+                badge(id)?.text == localization.localized("host.hotkeys.pressNew")
+            }
+            guard !model.shortcutSettingsPresented, let originalFrame, let frame = badge(id)?.frame,
+                  abs(frame.width - originalFrame.width) < 1 else { fail("recording opened settings or changed the badge width") }
+        }
+        func sendKey(_ keyCode: UInt16, _ characters: String = "", modifiers: NSEvent.ModifierFlags = [], to owner: NSWindow? = nil) {
+            let target = owner ?? window
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
+            guard event.window === target else { fail("the test key has no actual target window") }
+            NSApp.sendEvent(event)
+        }
+        wait("both editable badges and both speed shortcut owners") {
+            ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed"].allSatisfy {
+                badge($0)?.role == "AXButton" && badge($0)?.enabled == true && badge($0)?.text == model.shortcutText($0)
+            }
+        }
+        guard badge("disableAll") == nil, !model.canAssignShortcut("disableAll") else { fail("the panic key is editable") }
+        let enabledBefore = model.shortcutText("enabled"), addBefore = model.shortcutText("addGold")
+        // Subscribe to the same per-action presentation stream as the actual
+        // badges: clicking one recorder must not invalidate its siblings.
+        let recording = model.inlineShortcutCapture
+        var firstChanges: [Bool] = [], secondChanges: [Bool] = [], otherChanges: [Bool] = []
+        let firstRecording = recording.recording(for: "enabled").sink { firstChanges.append($0) }
+        let secondRecording = recording.recording(for: "addGold").sink { secondChanges.append($0) }
+        let otherRecording = recording.recording(for: "increaseGameSpeed").sink { otherChanges.append($0) }
+        record("enabled")
+        sendKey(19, "2", modifiers: [.control, .option])
+        wait("the two actual Workbench shortcut keys swap") {
+            model.shortcutText("enabled") == addBefore && model.shortcutText("addGold") == enabledBefore
+                && badge("enabled")?.text == addBefore && badge("addGold")?.text == enabledBefore
+        }
+        guard model.state?.controls["enabled"]?.value == beforeToggle, shows(gold: "100", gifts: "0"),
+              context.session.hasNothingPending else { fail("assigning a shortcut performed a game action") }
+        guard firstChanges == [false, true, false], secondChanges == [false], otherChanges == [false] else {
+            fail("a badge assignment invalidated unrelated recording presentation")
+        }
+        record("enabled")
+        record("addGold")
+        sendKey(53)
+        wait("the new target cancels without recording a chord") { badge("addGold")?.text == enabledBefore }
+        guard firstChanges == [false, true, false, true, false], secondChanges == [false, true, false],
+              otherChanges == [false] else { fail("changing or cancelling the target invalidated unrelated badges") }
+        firstRecording.cancel(); secondRecording.cancel(); otherRecording.cancel()
+
+        let decreaseBefore = model.shortcutText("decreaseGameSpeed")
+        record("decreaseGameSpeed")
+        sendKey(53)
+        wait("Escape restores the speed badge") { badge("decreaseGameSpeed")?.text == decreaseBefore }
+        guard model.shortcutText("decreaseGameSpeed") == decreaseBefore else { fail("Escape assigned a shortcut") }
+        record("decreaseGameSpeed")
+        sendKey(105)
+        wait("the decrease-speed badge records its exact chord") { badge("decreaseGameSpeed")?.text == "F13" && model.shortcutText("decreaseGameSpeed") == "F13" }
+        record("increaseGameSpeed")
+        sendKey(107)
+        wait("the increase-speed badge records independently") {
+            badge("increaseGameSpeed")?.text == "F14" && model.shortcutText("increaseGameSpeed") == "F14"
+                && model.shortcutText("decreaseGameSpeed") == "F13"
+        }
+
+        let current = model.shortcutText("addGold")
+        record("addGold")
+        sendKey(51, "\u{7F}", modifiers: [.control, .option])
+        wait("the fixed panic chord is refused") {
+            badge("addGold")?.text == current && model.services.feedback.notice?.text.key == "host.hotkeys.conflict"
+        }
+        guard model.shortcutText("addGold") == current, model.shortcutText("disableAll") == "⌃⌥⌫" else {
+            fail("the badge reassigned a fixed shortcut")
+        }
+        let otherWindow = NSWindow(contentRect: NSRect(x: -14000, y: -14000, width: 300, height: 180),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        otherWindow.isReleasedWhenClosed = false
+        otherWindow.orderBack(nil)
+        record("addGold")
+        sendKey(113, to: otherWindow)
+        wait("a key in another actual window cancels without assignment") { badge("addGold")?.text == current }
+        guard model.shortcutText("addGold") == current else { fail("another window assigned the shortcut") }
+        otherWindow.close()
+
+        record("addGold")
+        context.pageVisibilityChanged(false)
+        sendKey(113)
+        context.pageVisibilityChanged(true)
+        wait("a retired page cannot capture a new shortcut") { badge("addGold")?.text == current }
+        guard model.shortcutText("addGold") == current else { fail("a hidden page reassigned a shortcut") }
+        guard model.shortcuts.applyProfile(shortcutBefore) == .applied else { fail("could not restore the shortcut fixture") }
+        model.shortcutsChanged()
+        model.services.feedback.clearNotice()
 
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields
@@ -1272,9 +1384,13 @@ struct DeclaredPackJourney {
         try verifyMetricHelp(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)
+        record("enabled")
+        let retiringChord = model.shortcutText("enabled")
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true && !context.session.isStarted }
+        guard model.inlineShortcutCapture.capturingActionID == nil, !model.canAssignShortcut("enabled"),
+              model.shortcutText("enabled") == retiringChord else { fail("a retiring Pack kept its shortcut recording") }
         window.contentView = nil
         window.close()
         context.release(localization)

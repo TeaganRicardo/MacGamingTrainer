@@ -861,6 +861,9 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
     }
     private let sidebarOrder: TrainerSidebarOrder
     @ObservationIgnored private var openingInitialGames = false
+    // A foreground game can own shortcuts even when another page is held.
+    // Only returning to the App gives that authority back to its selection.
+    @ObservationIgnored private var playingGameID: String?
     var sidebarGames: [TrainerGameContext] { sidebarOrder.games }
     var hasCustomSidebarOrder: Bool { sidebarOrder.isCustom }
 
@@ -872,7 +875,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
             contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
             if let selectedGameID, !mountedGameIDs.contains(selectedGameID) { mountedGameIDs.insert(selectedGameID) }
             context(id: selectedGameID)?.startBackendIfNeeded()
-            if !terminationRequested { GlobalHotkeys.selectGame(selectedGameID) }
+            updateShortcutOwner()
         }
     }
     /// Games whose page has been selected since launch. A page is built on its
@@ -919,7 +922,8 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         // In the App, the keys belong to the page it shows.
         applicationActivation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
             guard let self, !self.terminationRequested else { return }
-            GlobalHotkeys.selectGame(self.selectedGameID)
+            self.playingGameID = nil
+            self.updateShortcutOwner()
         }
     }
 
@@ -940,27 +944,35 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
     /// follow the game all the same, so they never reach another one.
     private func gameCameToFront(_ game: TrainerGameContext) {
         guard !terminationRequested, !openingInitialGames, context(id: game.id) === game else { return }
+        playingGameID = game.id
         if selectedGameID != game.id, !selectedPageIsHeld { selectedGameID = game.id }
-        GlobalHotkeys.selectGame(game.id)
+        updateShortcutOwner()
+    }
+
+    private func updateShortcutOwner() {
+        guard !terminationRequested else { return }
+        // A removed foreground owner must not rebind the keys to a
+        // different game simply because the library chose another page.
+        GlobalHotkeys.selectGame(context(id: playingGameID ?? selectedGameID)?.id)
     }
 
     private var selectedPageIsHeld: Bool {
-        GlobalHotkeys.isCapturingShortcut || NSApplication.shared.modalWindow != nil || editsSelectedPage
-            || pageWindows.contains { $0.attachedSheet != nil }
+        guard let selected = context(id: selectedGameID) else { return false }
+        // The model's own intent precedes SwiftUI's native sheet attachment.
+        if selected.hostModel.hasPendingPagePresentation || GlobalHotkeys.isCapturingShortcut { return true }
+        guard let window = selected.navigation.viewport?.workbenchWindow else { return false }
+        return window.attachedSheet != nil || NSApplication.shared.modalWindow === window || editsSelectedPage
     }
 
-    /// The Host window and its sheets, which show the selected game's page. A tool
-    /// window belongs to its own game, whichever page is selected.
-    private var pageWindows: [NSWindow] {
-        NSApplication.shared.windows.filter { window in
-            (window.isVisible || window.isMiniaturized || NSApplication.shared.isHidden)
-                && !contexts.contains { $0.toolWindows.owns(window) }
-        }
-    }
-
-    /// A closed window can stay in the App's list with its field still active.
+    /// A native field or attached sheet must belong to the selected retained
+    /// workbench, not another tool window or a closed window in NSApp.windows.
     private var editsSelectedPage: Bool {
-        pageWindows.contains { ($0.firstResponder as? NSTextView)?.isFieldEditor == true }
+        var owner = context(id: selectedGameID)?.navigation.viewport?.workbenchWindow
+        while let window = owner {
+            if (window.firstResponder as? NSTextView)?.isFieldEditor == true { return true }
+            owner = window.attachedSheet
+        }
+        return false
     }
 
     /// A game that is shutting down takes no new work.

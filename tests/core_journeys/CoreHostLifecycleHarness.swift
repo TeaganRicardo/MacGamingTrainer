@@ -2112,6 +2112,19 @@ struct Runner {
                 check(assignedCalls.count == 1 && assignedCalls[0].0 == "first" && assignedCalls[0].1 == "⌃⌥⌫",
                       "shortcut assign callback received wrong values: \(assignedCalls)")
 
+                check(nativeAccessibilityControls(shortcutHost).first {
+                    $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first"
+                }?.press() == true, "shortcut recorder refused to reopen")
+                waitWindow(shortcutHost, message: "capture suspends the global keys") {
+                    hasAXText(expectedPressNew, in: shortcutHost) && GlobalHotkeys.isCapturingShortcut
+                }
+                NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: app)
+                waitWindow(shortcutHost, message: "leaving the App releases the recorder but keeps its sheet") {
+                    !GlobalHotkeys.isCapturingShortcut && !hasAXText(expectedPressNew, in: shortcutHost)
+                        && namedNativeControl(shortcutHost, role: "AXButton", name: expectedDone)?.enabled == true
+                }
+                check(assignedCalls.count == 1, "losing App focus assigned another chord")
+
                 shortcutWindow.contentView = nil
                 shortcutWindow.close()
                 pump(0.05)

@@ -348,6 +348,8 @@ package protocol TrainerHostModel: ObservableObject {
     /// Module-owned unresolved current issues projected into the Host's
     /// persistent feedback center; Core appends active backend failures.
     var hostCurrentIssues: [TrainerCurrentIssue] { get }
+    /// A question or sheet may already belong to the page before AppKit attaches it.
+    var hasPendingPagePresentation: Bool { get }
     /// Optional module-owned launch operation; the Host owns its card placement.
     var launchActionFromHost: (@MainActor () -> Void)? { get }
 
@@ -379,6 +381,7 @@ extension TrainerHostModel {
     package func beginTerminationFromHost() {}
     package func prepareForTermination(completion: @escaping () -> Void) { completion() }
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }
+    package var hasPendingPagePresentation: Bool { false }
     package var canAcceptManagementActionsFromHost: Bool { true }
     package var canRefreshFromHost: Bool { hostActionsEnabled }
     package var connectionMode: TrainerHostConnectionMode { .attachable }
