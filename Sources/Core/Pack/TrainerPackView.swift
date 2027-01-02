@@ -258,18 +258,11 @@ private struct TrainerPackMetric: View {
                 stat
             }
         case .count:
-            if let capacity = control?.capacity {
-                TrainerStatMetricCard(
-                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
-                    unit: .capacity(capacity), supported: true, available: observed, editable: editable,
-                    accessory: cardAccessory, onCommit: commit
-                )
-            } else {
-                TrainerCounterMetricCard(
-                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
-                    accessory: cardAccessory, detail: lockedDetail, onCommit: commit, editable: editable
-                )
-            }
+            // A newly observed capacity is only a suffix, not a replacement editor.
+            TrainerCounterMetricCard(
+                title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
+                accessory: cardAccessory, detail: lockedDetail, capacity: control?.capacity, onCommit: commit, editable: editable
+            )
         }
     }
 
