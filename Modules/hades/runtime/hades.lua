@@ -296,7 +296,10 @@ function infiniteCast.caster()
   local unit = hero()
   if playable(unit) and type(unit.Weapons) == "table" and unit.Weapons.RangedWeapon then return unit end
 end
-function infiniteCast.unit() return runtime.features.infiniteCast and infiniteCast.caster() or nil end
+-- No new stone may be created without every required settlement hook.
+function infiniteCast.unit()
+  return runtime.features.infiniteCast and infiniteCast.owned() and infiniteCast.caster() or nil
+end
 -- Only a map where a Bloodstone was given can hold more than the game's own.
 function infiniteCast.surplus() return infiniteCast.map ~= nil and infiniteCast.map == MapState and infiniteCast.caster() or nil end
 function infiniteCast.ammo(unit)
@@ -309,9 +312,15 @@ function infiniteCast.loaded()
   return type(room) == "table" and finite(room.LoadedAmmo) and room.LoadedAmmo or 0
 end
 function infiniteCast.refill(unit)
-  if infiniteCast.loaded() > 0 then return false end
+  if infiniteCast.ammo(unit) ~= 0 or infiniteCast.loaded() > 0 then return false end
+  local capacity = GetWeaponMaxAmmo({ Id = unit.ObjectId, WeaponName = "RangedWeapon" })
+  if not finite(capacity) or capacity < 1 then return false end
   RunWeaponMethod({ Id = unit.ObjectId, Weapon = "RangedWeapon", Method = "AddAmmo", Parameters = { 1 } })
-  infiniteCast.map = MapState
+  local actual = infiniteCast.ammo(unit)
+  -- Settlement must still cover a possible addition, but only a confirmed
+  -- one-stone refill may suppress the native empty warning.
+  if actual ~= 0 then infiniteCast.map = MapState end
+  if actual ~= 1 then return false end
   thread(UpdateAmmoUI)
   return true
 end
@@ -554,7 +563,7 @@ local function mount(unit, rebuilt)
   mountIncomingDamage(unit)
   mountInfiniteAmmo(unit, mounted, desired.infiniteAmmo)
   -- A rebuilt hero gets its Bloodstones from the game after this.
-  if not rebuilt and infiniteCast.unit() == unit and infiniteCast.owned() and infiniteCast.ammo(unit) == 0 then
+  if not rebuilt and infiniteCast.unit() == unit then
     infiniteCast.refill(unit)
   end
   if healthLockValid(runtime.healthLock) and playable(unit) then
@@ -1545,7 +1554,7 @@ function runtime.status()
     and mounted.objectId == unit.ObjectId and mounted.ammoMap == MapState
     and mounted.gunMaxAmmo ~= nil
     and GetWeaponDataValue({ Id = unit.ObjectId, WeaponName = "GunWeapon", Property = "MaxAmmo" }) == -1 or false
-  activeFeatures.infiniteCast = activeFeatures.infiniteCast and infiniteCast.unit() ~= nil and infiniteCast.owned()
+  activeFeatures.infiniteCast = activeFeatures.infiniteCast and infiniteCast.unit() ~= nil
   activeFeatures.fullGodGauge = activeFeatures.fullGodGauge and runtime.hooks.DecrementSuperMeter ~= nil and runtime.hooks.DecrementSuperMeter == DecrementSuperMeter
     and runtime.hooks.PostEncounterDrainSuper ~= nil and runtime.hooks.PostEncounterDrainSuper == PostEncounterDrainSuper and type(IsSuperValid) == "function" and IsSuperValid() or false
   activeFeatures.moneyMultiplierEnabled = activeFeatures.moneyMultiplierEnabled and runtime.hooks.AddMoney ~= nil or false
