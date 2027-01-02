@@ -138,7 +138,31 @@ assert(#packs == 0)
 runtime.set_feature("infiniteCast", false)
 elapse()
 assert(ammo == 2)
+-- Several of them must not overfill the Cast either.
+runtime.set_feature("infiniteCast", true)
+for _ = 1, 6 do fire() end
+runtime.set_feature("infiniteCast", false)
+elapse()
+assert(ammo == 2 and #waiting == 0, "switching off left the Cast overfilled")
+-- Nor may reloads that began before the switch went on, on a new map.
+MapState = {}
+fire(); fire()
+runtime.set_feature("infiniteCast", true)
+assert(ammo == 1)
+elapse()
+assert(ammo == 2 and #waiting == 0, "switching on left the Cast overfilled")
+runtime.set_feature("infiniteCast", false)
 stygian, capacity, ammo = false, 3, 3
+
+-- Casts already lodged when the switch goes off still drop only what fits.
+runtime.set_feature("infiniteCast", true)
+local lodged = {}
+for _ = 1, 20 do lodged[#lodged + 1] = fire() end
+runtime.set_feature("infiniteCast", false)
+for _, stone in ipairs(lodged) do drop(stone) end
+assert(ammo == 1 and #packs == 2, "switching off left Bloodstones that cannot be collected")
+collect()
+assert(ammo == 3 and #packs == 0)
 
 -- Hera and Beowulf: loaded Bloodstones are not lost, so none is added for them.
 runtime.set_feature("infiniteCast", true)

@@ -289,14 +289,16 @@ end
 -- Infinite Cast gives one Bloodstone back when the last one is fired, with the
 -- call LoadAmmo itself uses to refund a Cast. Firing, lodging, drops and
 -- pickups stay native. Drops beyond the hero's capacity are withheld, or free
--- Casts would leave Bloodstones that nobody can pick up (#230).
+-- Casts would leave Bloodstones that nobody can pick up (#230). A switch does
+-- not recall Casts already fired, so this holds for the rest of the map.
 local infiniteCast = { hooks = { "RangedLastAmmoPresentation", "UpdateAmmoUI", "CheckAmmoDrop", "ReloadRangedAmmo" } }
-function infiniteCast.unit()
+function infiniteCast.caster()
   local unit = hero()
-  if runtime.features.infiniteCast and playable(unit) and type(unit.Weapons) == "table" and unit.Weapons.RangedWeapon then
-    return unit
-  end
+  if playable(unit) and type(unit.Weapons) == "table" and unit.Weapons.RangedWeapon then return unit end
 end
+function infiniteCast.unit() return runtime.features.infiniteCast and infiniteCast.caster() or nil end
+-- Only a map where a Bloodstone was given can hold more than the game's own.
+function infiniteCast.surplus() return infiniteCast.map ~= nil and infiniteCast.map == MapState and infiniteCast.caster() or nil end
 function infiniteCast.ammo(unit)
   return GetWeaponProperty({ Id = unit.ObjectId, WeaponName = "RangedWeapon", Property = "Ammo" })
 end
@@ -309,6 +311,7 @@ end
 function infiniteCast.refill(unit)
   if infiniteCast.loaded() > 0 then return false end
   RunWeaponMethod({ Id = unit.ObjectId, Weapon = "RangedWeapon", Method = "AddAmmo", Parameters = { 1 } })
+  infiniteCast.map = MapState
   thread(UpdateAmmoUI)
   return true
 end
@@ -830,7 +833,7 @@ local function installHooks()
   end)
   hook("CheckAmmoDrop", function(original)
     return function(run, targetId, data, numDrops, ...)
-      local unit = infiniteCast.unit()
+      local unit = infiniteCast.surplus()
       local count = type(data) == "table" and (numDrops or data.Count)
       if unit and finite(count) and count > 0 and finite(data.Count) and data.Count > 0 then
         local space = infiniteCast.space(unit)
@@ -845,12 +848,12 @@ local function installHooks()
     end
   end)
   -- With Stygian Soul every Cast also schedules its own Bloodstone. One that
-  -- the refill already replaced must not exceed the hero's capacity.
+  -- the refill already replaced must not exceed the hero's capacity, whether
+  -- the switch was on when its native delay began or not.
   hook("ReloadRangedAmmo", function(original)
     return function(delay, ...)
-      if not infiniteCast.unit() then return original(delay, ...) end
       wait(delay, RoomThreadName)
-      local unit = infiniteCast.unit()
+      local unit = infiniteCast.surplus()
       if unit and IsWeaponAmmoFull({ Id = unit.ObjectId, WeaponName = "RangedWeapon" }) then
         if IsMetaUpgradeActive("ReloadAmmoMetaUpgrade") then EndAmmoReloadPresentation() end
         return

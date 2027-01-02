@@ -261,7 +261,8 @@ near(timeout({ Id = hero.ObjectId + 1, WeaponName = "SpearWeaponSpin", Timeout =
 -- changed and must not be reported as such. Other weapons do not depend on it.
 local ownedCharge = NotifyOnWeaponCharge
 assert(runtime.status().activeFeatures.chargeSpeedMultiplier)
-NotifyOnWeaponCharge = function(args) return ownedCharge(args) end
+NotifyOnWeaponCharge = function(args) chargeWait = args.Timeout end
+near(timeout({ Id = hero.ObjectId, WeaponName = "SpearWeaponSpin", Timeout = 0.5 }), 0.5)
 local lost = runtime.status()
 assert(not lost.activeFeatures.chargeSpeedMultiplier and lost.dormantFeatures.chargeSpeedMultiplier)
 EquipPlayerWeapon("BowWeapon")
