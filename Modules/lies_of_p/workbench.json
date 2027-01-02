@@ -35,21 +35,25 @@
             {
               "id": "health", "style": "vital", "title": "host.control.health", "icon": "heart", "tint": "vitality",
               "feature": "keepHealth", "help": "liesOfP.feature.keepHealth.help",
-              "searchTerms": ["liesOfP.vital.health.search"]
+              "searchTerms": ["liesOfP.vital.health.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "health"}, "valueParam": "value"}}
             },
             {
               "id": "stamina", "style": "vital", "title": "liesOfP.vital.stamina", "icon": "bolt", "tint": "energy",
               "feature": "keepStamina", "help": "liesOfP.feature.keepStamina.help",
-              "searchTerms": ["liesOfP.vital.stamina.search"]
+              "searchTerms": ["liesOfP.vital.stamina.search"],
+              "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "stamina"}, "valueParam": "value"}}
             },
             {
               "id": "fable", "style": "vital", "title": "liesOfP.vital.fable", "help": "liesOfP.vital.fable.help",
-              "icon": "crystals", "tint": "charge", "feature": "keepFable", "searchTerms": ["liesOfP.vital.fable.search"]
+              "icon": "crystals", "tint": "charge", "feature": "keepFable", "searchTerms": ["liesOfP.vital.fable.search"],
+              "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "fable"}, "valueParam": "value"}}
             },
             {
               "id": "legion", "style": "vital", "title": "liesOfP.vital.legion", "icon": "gauge", "tint": "capacity",
               "feature": "keepLegion", "help": "liesOfP.feature.keepLegion.help",
-              "searchTerms": ["liesOfP.vital.legion.search"]
+              "searchTerms": ["liesOfP.vital.legion.search"],
+              "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "legion"}, "valueParam": "value"}}
             }
           ]
         },
@@ -132,7 +136,8 @@
             {
               "id": "durability", "style": "vital", "title": "liesOfP.metric.durability", "icon": "anvil",
               "tint": "stability", "feature": "keepDurability", "help": "liesOfP.feature.keepDurability.help",
-              "searchTerms": ["liesOfP.metric.durability.search"]
+              "searchTerms": ["liesOfP.metric.durability.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "durability"}, "valueParam": "value"}}
             },
             {
               "id": "ergo", "title": "liesOfP.metric.ergo", "icon": "coin", "tint": "currency",
@@ -140,14 +145,20 @@
               "lock": {"id": "ergoLock", "action": {"command": "lock_ergo", "valueParam": "locked"}},
               "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_ergo", "valueParam": "value"}}
             },
-            {"id": "level", "title": "host.control.level",
-             "help": "liesOfP.metric.level.help", "icon": "level", "tint": "tempo"},
-            {"id": "nextLevelErgo", "title": "liesOfP.metric.nextLevelErgo",
-             "help": "liesOfP.metric.nextLevelErgo.help", "icon": "coinStacks", "tint": "economy"},
-            {"id": "humanity", "title": "liesOfP.metric.humanity",
-             "help": "liesOfP.metric.humanity.help", "icon": "person", "tint": "recovery"},
-            {"id": "humanityLevel", "title": "liesOfP.metric.humanityLevel",
-             "help": "liesOfP.metric.humanity.help", "icon": "branches", "tint": "resistance"},
+            {
+              "id": "level", "title": "host.control.level", "icon": "level", "tint": "tempo",
+              "help": "liesOfP.metric.level.help", "searchTerms": ["liesOfP.metric.level.search"]
+            },
+            {
+              "id": "humanity", "title": "liesOfP.metric.humanity", "icon": "person", "tint": "recovery",
+              "help": "liesOfP.metric.humanity.help",
+              "edit": {"count": {"minimum": 0, "maximum": 1800}, "action": {"command": "set_metric", "params": {"metric": "humanity"}, "valueParam": "value"}}
+            },
+            {
+              "id": "humanityLevel", "title": "liesOfP.metric.humanityLevel", "icon": "branches", "tint": "resistance",
+              "help": "liesOfP.metric.humanityLevel.help",
+              "edit": {"count": {"minimum": 1, "maximum": 10}, "action": {"command": "set_metric", "params": {"metric": "humanityLevel"}, "valueParam": "value"}}
+            },
             {
               "id": "vitality", "title": "liesOfP.stat.vitality", "icon": "heart", "tint": "vitality",
               "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vitality.search"]

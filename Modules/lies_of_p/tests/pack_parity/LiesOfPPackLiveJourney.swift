@@ -111,6 +111,12 @@ enum LiesOfPPackLiveJourney {
         }
         journey.require(trace().contains { $0.hasPrefix("ergo:") && $0.hasSuffix(":123456789") },
                         "the balance editor changed the requested amount")
+        let healthField = journey.localization.string("host.control.health") + ".current"
+        journey.type("55", in: healthField, root: host, showing: "20")
+        settled("current health confirmed for this character") {
+            model.reading("health")?.number == 55 && count("metric:") == 1 &&
+                journey.field(healthField, in: host, showing: "55") != nil
+        }
         model.expandedSections.remove("values")
         let before = count("apply:")
         model.set(speed, to: 1.75, generation: model.controlGeneration(speed.id))

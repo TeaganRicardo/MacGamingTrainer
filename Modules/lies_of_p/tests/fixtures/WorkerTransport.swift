@@ -522,6 +522,36 @@ final class LiesOfPTransport: LiesOfPTransporting {
         return reported()
     }
 
+    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        record("metric:\(requestID):\(binding):\(metric.id):\(value)")
+        clearCaptures()
+        if requestID == "metric-lost" {
+            restartChecks = 0
+            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+        }
+        func moved(_ vital: LiesOfPVital?) -> LiesOfPVital? {
+            vital.map { LiesOfPVital(current: value, maximum: $0.maximum) }
+        }
+        switch metric {
+        case .health: session.health = moved(session.health)
+        case .stamina: session.stamina = moved(session.stamina)
+        case .fable: session.fable = moved(session.fable)
+        case .legion: session.legion = moved(session.legion)
+        case .durability: session.durability = moved(session.durability)
+        case .humanity: humanityPoints = value
+        case .humanityLevel:
+            // The native side keeps the points of the band that is already reached.
+            if session.humanityLevel != value { humanityPoints = LiesOfPHumanityCapture.thresholds[value - 1] }
+        }
+        if metric.isHumanity {
+            session.humanity = humanityPoints
+            session.humanityLevel = LiesOfPHumanityCapture.band(for: humanityPoints)
+        }
+        return reported()
+    }
+
     func disconnect(requestID: String) throws {
         precondition(session.state == .connected)
         record("disconnect:\(requestID)")

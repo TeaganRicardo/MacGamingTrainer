@@ -234,9 +234,10 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     LOPExecutionScope scope = lop_scope(api, session, scene);
     LOPOwnerFence fence = {lop_scope_current, &scope};
     // Losing an observation before a setter runs is a known refusal.
-    // Once an Ergo mutation starts, every missing readback is uncertain.
+    // Once a mutation starts, every missing readback is uncertain.
     bool attempted = false;
-    if(packet->binding && packet->operation==LOP_ERGO &&
+    const bool gauge = packet->operation == LOP_METRIC && packet->mask < LOP_STAT_COUNT;
+    if(packet->binding && (packet->operation==LOP_ERGO || gauge) &&
         (!lop_scope_stats(&scope) || scope.component_identity!=session->component ||
          scope.list_identity!=session->list)) return LOP_NOT_READY;
     switch (packet->operation) {
@@ -247,6 +248,15 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
             if (!lop_set_ergo_checked(&api->economy, scene->data, packet->value, fence, &attempted))
                 return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
             break;
+        case LOP_METRIC: {
+            if (!gauge) return LOP_INVALID; // weapon and Humanity have their own owners in the mailbox
+            const uint32_t bit = 1u << packet->mask;
+            if (!(scene->stats.valid & bit)) return LOP_NOT_READY;
+            if (packet->value > scene->stats.values[packet->mask].maximum) return LOP_INVALID;
+            if (!lop_set_gauge_checked(&api->stats, scope.stat_owner, packet->mask, packet->value, fence, &attempted))
+                return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
+            break;
+        }
         default: return LOP_INVALID;
     }
     if (packet->binding) {
@@ -255,7 +265,9 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
         if (packet->binding != session->token) return attempted ? LOP_UNCONFIRMED : LOP_CHANGED;
     }
     if (!lop_update(api, session, scene, false, true) ||
-        (packet->operation == LOP_ERGO && scene->ergo != packet->value))
+        (packet->operation == LOP_ERGO && scene->ergo != packet->value) ||
+        (gauge && (!(scene->stats.valid & (1u << packet->mask)) ||
+                   scene->stats.values[packet->mask].current != packet->value)))
         return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
     return 0;
 }

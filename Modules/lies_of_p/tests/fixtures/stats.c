@@ -95,15 +95,60 @@ static void test_explicit_event_policy(void) {
     puts("lies_of_p_explicit_stat_event_policy_ok");
 }
 
+static bool owner_replaced_after_write(void *context) {
+    (void)context;
+    return !lop_fixture.recoveries[0] && !lop_fixture.debits[0];
+}
+static bool ignored_recovery(void *component, uint8_t stat, int32_t amount) {
+    (void)component;(void)stat;(void)amount;
+    return true;
+}
+
+static void test_absolute_gauges(void) {
+    LOPStatsAPI api = lop_fixture_stats(&player);
+    LOPStatsOwner owner;
+    assert(lop_stats_owner(&api, &player, &owner));
+    const LOPOwnerFence open = {0};
+    bool attempted = true;
+    // Start in debt: the credit must cover the debt, not only the target.
+    lop_fixture.values[1].current = -40;
+    for (unsigned i = 0; i < LOP_STAT_COUNT; ++i) {
+        const int32_t maximum = lop_fixture.values[i].maximum, lowest = i == 0 ? 1 : 0;
+        const int32_t targets[] = {maximum, maximum - 1, lowest, maximum};
+        for (unsigned t = 0; t < sizeof targets / sizeof targets[0]; ++t) {
+            assert(lop_set_gauge_checked(&api, owner, i, targets[t], open, &attempted) && attempted);
+            assert(lop_fixture.values[i].current == targets[t] && lop_fixture.values[i].maximum == maximum);
+        }
+        assert(lop_fixture.recoveries[i] == 2 && lop_fixture.debits[i] == 2);
+        assert(lop_set_gauge_checked(&api, owner, i, maximum, open, &attempted) && !attempted);
+        assert(!lop_set_gauge_checked(&api, owner, i, maximum + 1, open, &attempted) && !attempted);
+        assert(!lop_set_gauge_checked(&api, owner, i, lowest - 1, open, &attempted) && !attempted);
+        assert(lop_fixture.recoveries[i] == 2 && lop_fixture.debits[i] == 2);
+    }
+    assert(!lop_set_gauge_checked(&api, owner, LOP_STAT_COUNT, 1, open, &attempted) && !attempted);
+    // Nobody at zero health is revived.
+    lop_fixture.values[0].current = 0;
+    assert(!lop_set_gauge_checked(&api, owner, 0, 50, open, &attempted) && !attempted && !lop_fixture.values[0].current);
+    // A replaced owner or a write without its exact reading stays unconfirmed.
+    api = lop_fixture_stats(&player);
+    assert(!lop_set_gauge_checked(&api, owner, 0, 60, (LOPOwnerFence){owner_replaced_after_write, NULL}, &attempted) && attempted);
+    api = lop_fixture_stats(&player);
+    api.recover_stat = ignored_recovery;
+    assert(!lop_set_gauge_checked(&api, owner, 0, 60, open, &attempted) && attempted);
+}
+
 int main(void) {
     LOPStatsAPI api;
     assert(!lop_stats_bind(0, &api) && !api.is_dead);
     assert(!lop_stats_bind(UINTPTR_MAX, &api) && !api.stat_component);
     assert(lop_stats_bind((uintptr_t)&player, &api));
     assert((uintptr_t)api.get_stat_info == (uintptr_t)&player + LOP_STAT_INFO);
+    assert((uintptr_t)api.recover_stat == (uintptr_t)&player + LOP_RECOVERY_STAT);
+    assert((uintptr_t)api.consume_stat == (uintptr_t)&player + LOP_CONSUME_RVA);
     test_readiness();
     test_bounds();
+    test_absolute_gauges();
     test_explicit_event_policy();
-    puts("Lies of P vital readings, owner checks, readback and debit prevention passed");
+    puts("Lies of P vital readings, owner checks, gauge edits, readback and debit prevention passed");
     return 0;
 }

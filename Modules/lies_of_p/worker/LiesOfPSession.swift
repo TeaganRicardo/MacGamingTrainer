@@ -152,7 +152,6 @@ struct LiesOfPResource {
     let bit: UInt32
     let setting: WritableKeyPath<LiesOfPSettings, Bool>
     let reading: KeyPath<LiesOfPObservation, LiesOfPVital?>?
-    var hasMetric: Bool { reading != nil && id != "invulnerability" }
     func currentReading(in observation: LiesOfPObservation) -> LiesOfPVital? {
         guard let reading else { return nil }
         return observation[keyPath:reading]
@@ -387,6 +386,53 @@ struct LiesOfPVital: Equatable {
     let maximum: Int
 }
 
+/// One number of the current character with an absolute native edit. The raw
+/// value is the metric word in LiesOfPWire.h, and the case name its control ID.
+enum LiesOfPMetric: UInt32, CaseIterable {
+    case health, stamina, fable, legion, durability, humanity, humanityLevel
+
+    var id: String { String(describing: self) }
+    var isHumanity: Bool { self == .humanity || self == .humanityLevel }
+
+    func reading(in observation: LiesOfPObservation) -> Int? {
+        switch self {
+        case .humanity: observation.humanity
+        case .humanityLevel: observation.humanityLevel
+        default: vital(in: observation)?.current
+        }
+    }
+
+    func vital(in observation: LiesOfPObservation) -> LiesOfPVital? {
+        switch self {
+        case .health: observation.health
+        case .stamina: observation.stamina
+        case .fable: observation.fable
+        case .legion: observation.legion
+        case .durability: observation.durability
+        case .humanity, .humanityLevel: nil
+        }
+    }
+
+    /// Why a current reading cannot be edited.
+    func issueKey(in observation: LiesOfPObservation) -> String? {
+        if isHumanity { return observation.eventCapabilities.contains(.humanityIncrease) ? nil : "liesOfP.error.eventUnavailable" }
+        return self == .durability && observation.durability?.current == 0 ? "liesOfP.error.weaponBroken" : nil
+    }
+
+    /// The values the game accepts now. Health never reaches zero, and the
+    /// game only has a verified way to add Humanity, not to take it away.
+    func range(in observation: LiesOfPObservation) -> ClosedRange<Int>? {
+        guard issueKey(in: observation) == nil, let current = reading(in: observation) else { return nil }
+        var lowest = self == .health || self == .durability ? 1 : 0
+        var highest = vital(in: observation)?.maximum ?? 0
+        if isHumanity {
+            lowest = current
+            highest = self == .humanity ? LiesOfPHumanityCapture.maximum : LiesOfPHumanityCapture.thresholds.count
+        }
+        return lowest <= highest ? lowest...highest : nil
+    }
+}
+
 /// A connected process can be at the main menu. Only native observations
 /// with a current player supply a binding for the one-shot action.
 enum LiesOfPPreparationState: String {
@@ -486,6 +532,7 @@ protocol LiesOfPTransporting: AnyObject {
     func setSelectedItemCount(_ value: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
     func lockErgo(_ target: Int?, binding: String, requestID: String) throws -> LiesOfPObservation
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
+    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     func disconnect(requestID: String) throws
     func close()

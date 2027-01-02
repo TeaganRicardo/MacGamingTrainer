@@ -3,7 +3,7 @@ import Foundation
 /// Exact little-endian payload of LiesOfPWire.h. A character token is supplied
 /// by the game. It is never a pointer and is unusable after a scene change.
 enum LiesOfPWire {
-    enum Operation: UInt32 { case read = 1, apply, ergo = 4, weight, disableAll, querySelectedItem, setSelectedItemCount, queryHumanity, increaseHumanity, queryWheel, grantWheel, lockErgo }
+    enum Operation: UInt32 { case read = 1, apply, ergo = 4, weight, disableAll, querySelectedItem, setSelectedItemCount, queryHumanity, increaseHumanity, queryWheel, grantWheel, lockErgo, setMetric }
     static let maximumErgo = 999_999_999
     // Supported-build CalculateStat clamps the stamina stat (ELSecondStat 2)
     // to a fixed -100 debt floor, not a fraction of its maximum.
@@ -13,19 +13,26 @@ enum LiesOfPWire {
     static func encode(_ operation: Operation, settings: LiesOfPSettings = .init(),
                        value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
                        acquisitionNonce: String? = nil, confirmed: Bool = false,
-                       preserveSpeed: Bool = false) throws -> Data {
+                       preserveSpeed: Bool = false, metric: LiesOfPMetric? = nil) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
         let selected = operation == .setSelectedItemCount
         let acquisition = operation == .increaseHumanity || operation == .grantWheel
         let nonce = (selected ? selectedNonce : acquisitionNonce).flatMap { UInt64($0) } ?? 0
-        let bound = operation == .lockErgo || operation == .ergo || operation == .weight || operation == .querySelectedItem || selected
+        let bound = operation == .lockErgo || operation == .ergo || operation == .setMetric || operation == .weight || operation == .querySelectedItem || selected
             || operation == .queryHumanity || operation == .queryWheel || acquisition
+        let operands: ClosedRange<Int> = switch operation {
+        case .lockErgo: 0...(maximumErgo + 1)
+        case .ergo: 0...maximumErgo
+        case .weight: 0...1
+        case .setSelectedItemCount, .grantWheel: 1...30
+        case .increaseHumanity: 1...LiesOfPHumanityCapture.maximum
+        case .setMetric: 0...Int(Int32.max)
+        default: 0...0
+        }
         let admitsOptionalBinding = operation == .apply && settings.needsPlayerBinding
         guard (bound ? player != 0 && binding == String(player) :
                admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
-              (operation == .lockErgo ? (0...(maximumErgo + 1)).contains(value) : operation == .ergo ? (0...maximumErgo).contains(value) : operation == .weight ? (0...1).contains(value)
-              : selected || operation == .grantWheel ? (1...30).contains(value)
-              : operation == .increaseHumanity ? (1...LiesOfPHumanityCapture.maximum).contains(value) : value == 0),
+              operands.contains(value), (metric != nil) == (operation == .setMetric),
               selected ? (nonce != 0 && selectedNonce == String(nonce)) : selectedNonce == nil,
               acquisition ? (nonce != 0 && acquisitionNonce == String(nonce) && confirmed) : acquisitionNonce == nil && !confirmed,
               operation == .apply || settings == LiesOfPSettings(), !settings.weightPenalty,
@@ -38,7 +45,8 @@ enum LiesOfPWire {
         }
         // Word 3 is operation-specific. Apply encodes native as 0, percentages as 1...101.
         let operand = operation == .apply ? (settings.criticalRate.map { $0 + 1 } ?? 0) : value
-        var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
+        // Word 1 is the Apply policy mask, or the metric of an absolute edit.
+        var words: [UInt32] = [operation.rawValue, metric?.rawValue ?? settings.mask, Float(settings.speed).bitPattern,
                                UInt32(operand), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
         words += settings.boosts.map { UInt32($0) }
         words += LiesOfPMultiplier.all.map { Float(settings[keyPath: $0.setting]).bitPattern }
