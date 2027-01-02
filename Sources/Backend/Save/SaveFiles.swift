@@ -52,11 +52,22 @@ func saveDisplayTimestamp(_ createdAt: String) -> String {
 }
 
 /// What the saves in a backup hold, one line for each, under the backup's time. A save that cannot
-/// be read has no line, and is still in the backup. A backup shows at most four lines.
+/// be read has no line, and is still in the backup. Keep at most four complete lines, reserving
+/// the last one for an omission count whenever a supplied summary cannot be shown in full.
 func saveDescription(createdAt: String, lines: (_ language: String) -> [String]) -> [String: Any]? {
     func row(_ language: String) -> (name: String, details: [String]) {
-        let all = lines(language).map { String($0.prefix(64)) }
-        return (saveDisplayTimestamp(createdAt), all.count > 4 ? all.prefix(3) + ["+\(all.count - 3)"] : all)
+        let all = lines(language)
+        // A cut within a number could turn a correct summary into a different value.
+        // Apply the snapshot's actual Unicode-scalar and content limit to each whole line.
+        let valid = all.compactMap { (try? SaveSnapshot.details([$0]))?.first }
+        let details: [String]
+        if valid.count == all.count, valid.count <= 4 {
+            details = valid
+        } else {
+            let shown = Array(valid.prefix(3))
+            details = shown + ["+\(all.count - shown.count)"]
+        }
+        return (saveDisplayTimestamp(createdAt), details)
     }
     let english = row("en"), chinese = row("zh-CN")
     guard !english.details.isEmpty else { return nil }
