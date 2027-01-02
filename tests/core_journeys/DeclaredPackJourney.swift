@@ -197,6 +197,7 @@ private final class MetricGateValues: ObservableObject {
     @Published var maximumEditable = false
     @Published var multiplierLocked = true
     @Published var featureEnabled = false
+    @Published var accessoryDetail: String? = nil
     var commits = 0
 
     var titles: [String] {
@@ -258,7 +259,7 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                 TrainerCounterMetricCard(
                     title: titles[2], icon: .coin, tint: .yellow,
                     text: .constant(values.digits), focus: $focused, focusValue: "counter",
-                    accessory: .readOnly(), editable: true
+                    accessory: .readOnly(detail: values.accessoryDetail), editable: true
                 )
                 .background { GeometryReader { proxy in MetricCardBounds(id: 2).frame(width: proxy.size.width, height: proxy.size.height) } }
                 TrainerStatMetricCard(
@@ -416,7 +417,11 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             fail("Metric header did not render exactly the genuine locks")
         }
         for (index, id) in zip([0, 1, 4], lockIDs) {
-            let lock = shown(locks.first { $0.identifier == id }!)
+            let control = locks.first { $0.identifier == id }!
+            let locked = index == 0 ? values.vitalLocked : index == 1 ? values.multiplierLocked : values.featureEnabled
+            let expectedLabel = localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [values.titles[index]])
+            guard control.label == expectedLabel else { fail("Metric header button has no localized accessibility label: \(id)") }
+            let lock = shown(control)
             guard abs(lock.width - 26) <= 1.5, abs(lock.height - 24) <= 1.5,
                   abs(cards[index].maxX - lock.maxX - 12) <= 1.5,
                   abs(lock.midY - sample.text[index].midY) <= 2 else {
@@ -473,6 +478,18 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             guard values.multiplier == "375", values.commits == 0 else { fail("Escape committed a draft") }
         }
     }
+    // A clipped accessory description must remain available as complete help.
+    values.long = false
+    for language in TrainerPresentationLanguage.allCases {
+        localization.language = language
+        values.language = language
+        let detail = language == .en ? "Additional information about this read-only summary" : "这是一条较长的只读摘要补充说明"
+        values.accessoryDetail = detail
+        wait("the full accessory help is accessible in \(language)") {
+            nativeAccessibilityControls(page).contains { $0.role == "AXStaticText" && $0.text == detail && $0.help == detail }
+        }
+    }
+    values.accessoryDetail = nil
     values.maximumEditable = true
     values.long = false
     for language in TrainerPresentationLanguage.allCases {
