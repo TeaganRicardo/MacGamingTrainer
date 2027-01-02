@@ -2048,6 +2048,7 @@ func verifyRetainedHostPages() {
     verifyMetricReflow()
     verifyCollapsedMetrics()
     verifyLocalizedMetricLayout()
+    verifyLongMetricValueHelp()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession.unavailableFixture())
@@ -2657,4 +2658,66 @@ private func verifyLocalizedMetricLayout() {
           && values.commits == 0, "metric reflow replaced the editor, lost the draft or submitted it")
     editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     waitWindow(host, message: "Escape after reflow") { active.currentEditor() == nil && active.stringValue == "100" }
+}
+
+/// A value that cannot fit a narrow card remains readable without focusing the field.
+@MainActor
+private func verifyLongMetricValueHelp() {
+    final class Values: ObservableObject {
+        @Published var current = "18446744073709551615.125"
+        @Published var editable = false
+        @Published var reason: String? = "Fixture unavailable"
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        let maximum: String
+        var body: some View {
+            TrainerVitalMetricCard(
+                title: "Fixture Vital", icon: .gauge, tint: TrainerTheme.standard.accent,
+                current: .constant(values.current), maximum: .constant(maximum),
+                focus: .constant(nil as Int?), currentField: 0, maximumField: 1,
+                editable: values.editable, maximumEditable: false, accessory: .readOnly()
+            )
+            .environment(\.trainerUnavailableFieldHelp, values.reason)
+            .frame(width: 150)
+        }
+    }
+    let values = Values()
+    let maximum = "18446744073709551614"
+    let names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values, maximum: maximum).environmentObject(names).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 210, height: 160),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func field(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == "Fixture Vital.current" { return field }
+        return view.subviews.lazy.compactMap { field(in: $0) }.first
+    }
+    waitWindow(host, message: "complete formatted readings are available without an editor") {
+        guard let value = field(in: host) else { return false }
+        return !value.isEnabled && value.toolTip == "Fixture unavailable\n18446744073709551615"
+            && nativeAccessibilityControls(host).contains {
+                $0.role == "AXStaticText" && $0.text == maximum && $0.help == maximum
+            }
+    }
+    values.current = "12345678901234567890.125"
+    values.reason = "New fixture reason"
+    waitWindow(host, message: "a replacement reading and reason update the same help") {
+        field(in: host)?.toolTip == "New fixture reason\n12345678901234567890"
+    }
+    values.editable = true
+    values.reason = nil
+    waitWindow(host, message: "an enabled long reading still has its complete hover value") {
+        guard let value = field(in: host) else { return false }
+        return value.isEnabled && value.toolTip == "12345678901234567890"
+    }
+    values.current = "12"
+    waitWindow(host, message: "a short editable reading has no redundant tooltip") {
+        guard let value = field(in: host) else { return false }
+        return value.isEnabled && value.stringValue == "12" && value.toolTip == nil
+    }
 }
