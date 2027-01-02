@@ -711,6 +711,13 @@ static void consume_hook_dispatch_journey(void) {
     assert(!fixture_scoped_health_consume(image,image+0x13d1c00,component,0,false));
     assert(!fixture_scoped_health_consume(image,image+0x13d1c00,&player,10,false));
     assert(consume_original_calls==before+4);
+    // The trainer's own gauge edit returns outside the admitted game sites, so
+    // the enabled keep effects above let it reach the original.
+    const uintptr_t edit=(uintptr_t)__builtin_return_address(0);
+    for(unsigned i=0;i<LOP_STAT_COUNT;++i)
+        assert(!lop_consume_dispatch(fixture_consume_original,image,edit,component,lop_stat_ids[i],10,false));
+    assert(consume_original_calls==before+8);
+    before+=4;
     pthread_t other;
     assert(pthread_create(&other,NULL,fixture_wrong_consume_thread,component)==0 && pthread_join(other,NULL)==0);
     assert(consume_original_calls==before+5);
@@ -785,6 +792,18 @@ bool fixtureLopDurabilityObserve(LOPScene *scene) {
     LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
         fixture_durability_read},fixture_durability_kind};
     return lop_durability_observe_with(scene,&bindings,fixture_durability_bounds);
+}
+// An edit reads and writes the weapon item's own field.
+static bool fixture_durability_memory(void *item,int32_t *point,int32_t *maximum) {
+    assert(item==lop_fighter.weapon);
+    memcpy(point,lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
+    *maximum=fixture_durability_max;
+    return true;
+}
+int fixtureLopDurabilitySet(LOPScene *scene,int32_t desired) {
+    LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
+        fixture_durability_read},fixture_durability_kind};
+    return lop_durability_set_with(scene,&bindings,fixture_durability_memory,desired);
 }
 static unsigned fixture_durability_calls;
 static int32_t fixture_durability_cost;
@@ -2239,6 +2258,85 @@ static void acquisition_mailbox(MGTUnrealAPI*ue){
 #endif
 
 #if defined(__arm64__) || defined(__aarch64__)
+static LOPPacket metric_packet(uint32_t metric,uint64_t token,int32_t value){
+    LOPPacket p=selected_packet(LOP_METRIC,token,value,0);p.mask=metric;return p;
+}
+static void metric_wire_cases(void){
+    LOPPacket decoded;
+    const int32_t lowest[LOP_METRIC_COUNT]={1,0,0,0,1,0,1};
+    const int32_t highest[LOP_METRIC_COUNT]={INT32_MAX,INT32_MAX,INT32_MAX,INT32_MAX,INT32_MAX,1800,10};
+    for(uint32_t i=0;i<LOP_METRIC_COUNT;++i){
+        LOPPacket p=metric_packet(i,17,lowest[i]);assert(lop_decode(&p,sizeof p,&decoded));
+        p.value=highest[i];assert(lop_decode(&p,sizeof p,&decoded));
+        if(highest[i]<INT32_MAX){p.value=highest[i]+1;assert(!lop_decode(&p,sizeof p,&decoded));}
+        p.value=lowest[i]-1;assert(!lop_decode(&p,sizeof p,&decoded));
+        p=metric_packet(i,0,lowest[i]);assert(!lop_decode(&p,sizeof p,&decoded));
+        p=metric_packet(i,17,lowest[i]);p.reserved_tail=1;assert(!lop_decode(&p,sizeof p,&decoded));
+    }
+    LOPPacket p=metric_packet(LOP_METRIC_COUNT,17,1);assert(!lop_decode(&p,sizeof p,&decoded));
+    p=selected_packet(LOP_ERGO,17,1,0);p.mask=1;assert(!lop_decode(&p,sizeof p,&decoded));
+}
+static int32_t fixture_weapon_points(void){
+    int32_t n;memcpy(&n,lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof n);return n;
+}
+static void metric_mailbox(MGTUnrealAPI *ue){
+    metric_wire_cases();api=fixture_runtime(ue);
+    atomic_store(&lop_consume_installed,true);atomic_store(&lop_lifecycle_installed,true);
+    atomic_store(&lop_load_installed,true);lop_lifecycle_image=UINT64_C(0x100000000);
+    lop_combat_fixture_link(player,0,(void *)(lop_lifecycle_image+LOP_PC_VPTR_RVA));
+    memset(fixture_durability_slot,0,sizeof fixture_durability_slot);
+    lop_combat_fixture_link(lop_fighter.equipment,LOP_EQUIPMENT_SLOT_STATE_OFFSET,fixture_durability_slot);
+    fixture_durability_point=25;fixture_durability_max=100;
+    fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
+    acquisition_supported=acquisition_visible=true;
+    acquisition_unknown=acquisition_owner_lost=acquisition_refused=false;
+    humanity_live=(LOPHumanityValue){.system=201,.db=202,.pc_info=203,.constants=204,.delegate=205,.listener_name=206,.timer=207,.points=119,.band=1};
+    char path[]="/tmp/mgt-lop-metric-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY];
+    int fd=mkstemp(path);assert(fd>=0&&unlink(path)==0&&fchmod(fd,0600)==0&&ftruncate(fd,sizeof(MGTMailboxSlot))==0);
+    MGTMailboxSlot *slot=mmap(NULL,sizeof(*slot),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);assert(slot!=MAP_FAILED);
+    uint64_t hi=141,lo=151,seq=0;uint32_t producer=(uint32_t)getppid();
+    assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
+    int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
+#define SET(metric,val) selected_turn(slot,hi,lo,++seq,metric_packet(metric,token,val),report)
+#define SET_OK(metric,val) do{MGTMailboxReceipt z=SET(metric,val);assert(z.outcome==MGT_MAILBOX_SUCCESS&&!z.status);}while(0)
+#define SET_ENDS(metric,val,code) do{MGTMailboxReceipt z=SET(metric,val);assert(z.outcome==MGT_MAILBOX_ERROR&&z.status==(code)&&!process_tainted);}while(0)
+    uint64_t token=0;
+    assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
+    token=session.token;assert(token);
+
+    SET_OK(0,100);assert(strstr(report,"\"vitals\":[[100,100],[30,80],[200,300],[20,150]]"));
+    SET_OK(0,1);SET_OK(1,80);SET_OK(2,0);SET_OK(3,150);
+    assert(strstr(report,"\"vitals\":[[1,100],[80,80],[0,300],[150,150]]"));
+    SET_ENDS(3,151,LOP_INVALID);
+    token^=1;SET_ENDS(0,50,LOP_CHANGED);SET_ENDS(LOP_METRIC_HUMANITY,200,LOP_CHANGED);token^=1;
+    assert(lop_fixture.values[0].current==1&&lop_fixture.values[3].current==150);
+
+    int32_t points=25;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
+    SET_OK(LOP_METRIC_DURABILITY,90);assert(fixture_weapon_points()==90&&strstr(report,"\"sharpness\":90,\"maxSharpness\":100"));
+    SET_ENDS(LOP_METRIC_DURABILITY,101,LOP_INVALID);assert(fixture_weapon_points()==90);
+    points=0;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
+    SET_ENDS(LOP_METRIC_DURABILITY,50,LOP_NOT_READY);assert(!fixture_weapon_points()); // a broken weapon is not repaired
+
+    unsigned added=humanity_writes;
+    SET_OK(LOP_METRIC_HUMANITY,120);
+    assert(humanity_writes==added+1&&strstr(report,"\"humanity\":120")&&strstr(report,"\"humanityLevel\":2")&&!strstr(report,"\"acqHumanityPoints\""));
+    SET_OK(LOP_METRIC_HUMANITY,120);SET_OK(LOP_METRIC_HUMANITY_LEVEL,2);
+    SET_ENDS(LOP_METRIC_HUMANITY,119,LOP_INVALID);SET_ENDS(LOP_METRIC_HUMANITY_LEVEL,1,LOP_INVALID);
+    assert(humanity_writes==added+1&&humanity_live.points==120);
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,4);assert(humanity_writes==added+2&&humanity_live.points==371&&strstr(report,"\"humanityLevel\":4"));
+    acquisition_visible=false;SET_ENDS(LOP_METRIC_HUMANITY,400,LOP_NOT_READY);acquisition_visible=true;
+    acquisition_unknown=true;SET_ENDS(LOP_METRIC_HUMANITY,400,LOP_UNCONFIRMED);acquisition_unknown=false;
+    assert(humanity_writes==added+3);
+#undef SET
+#undef SET_OK
+#undef SET_ENDS
+    assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();assert(!process_tainted);
+    fixture_retire_mapping(slot,wake);
+    acquisition_supported=false;
+    atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
+    lop_combat_fixture_link(player,0,NULL);player=&objects[1];
+    puts("lies_of_p_absolute_metric_edits_one_write_exact_readback_ok");
+}
 static void reinforcement_mailbox(MGTUnrealAPI *ue){
     // Existing owned slot, actual packet/lease/capability/lifecycle dispatcher.
     // The exact forge adapter has its own focused same-event debit fixture.
@@ -2639,6 +2737,7 @@ static void *game_thread(void *context) {
     waiting_across_leases_journey(api);
     selected_inventory_mailbox(api);
     acquisition_mailbox(api);
+    metric_mailbox(api);
     reinforcement_mailbox(api);
     grindstone_mailbox(api);
 #endif

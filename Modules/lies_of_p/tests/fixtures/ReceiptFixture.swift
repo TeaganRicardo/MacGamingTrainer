@@ -180,6 +180,20 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(policy.eventCapabilities == .nativeStatEvents && policy.activeMask == 3)
         // Opcode 3 is retired. Keep the numeric meaning of every other opcode stable.
         try require(LiesOfPWire.Operation(rawValue: 3) == nil && LiesOfPWire.Operation.ergo.rawValue == 4)
+        // The metric words are the native LOP_METRIC order.
+        try require(LiesOfPWire.Operation.setMetric.rawValue == 14 && LiesOfPMetric.allCases.map(\.id) ==
+                    ["health", "stamina", "fable", "legion", "durability", "humanity", "humanityLevel"])
+        for (index, metric) in LiesOfPMetric.allCases.enumerated() {
+            let packet = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: metric)
+            let words = packet.withUnsafeBytes { raw in
+                (0..<22).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self) }
+            }
+            try require(packet.count == 88 && words[0] == 14 && words[1] == UInt32(index) && words[3] == 7 && words[4] == 17)
+        }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17") }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, metric: .health) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: -1, binding: "17", metric: .fable) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.ergo, value: 7, binding: "17", metric: .health) }
         let critical = LiesOfPEventCapabilities.criticalRate.rawValue
         for invalid in [-1, 101, Int.min, Int.max] {
             var settings = LiesOfPSettings()
@@ -648,6 +662,17 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-metric") {
+            let set = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: .legion, requestID: "metric-1", current: current) }
+            if mode == "event-metric" {
+                let after = try set()
+                try require(after.legion == .init(current: 90, maximum: 100) && after.health?.current == 20 && clear())
+                return WorkerReply(["confirmed": true]).wireResponse
+            }
+            try expect("outcome_unknown", completed: true) { _ = try set() }
+            try unconfirmedRow("metric-1")
+            return WorkerReply(["unconfirmed": true]).wireResponse
+        }
         if mode.hasPrefix("event-acq-") {
             let human=mode.hasPrefix("event-acq-humanity"), nonce="8589934597"
             let capability:LiesOfPEventCapabilities=human ? .humanityIncrease : .wheelGrant

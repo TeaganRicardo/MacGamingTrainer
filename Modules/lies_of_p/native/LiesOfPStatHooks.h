@@ -7,7 +7,6 @@
 #include "LiesOfPEventPolicy.h"
 #include "Unreal/Arm64EventEntry.h"
 
-enum { LOP_CONSUME_RVA = 0x12fe3c8 };
 typedef struct { uintptr_t lr; uint8_t stat; LOPStatEvent event; uintptr_t entry; } LOPConsumeSite;
 // Each address is the return PC of an independently decoded arm64 BL to
 // ConsumeStat or an independently verified inherited-LR tail chain, not

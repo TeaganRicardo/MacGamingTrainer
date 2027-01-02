@@ -5,10 +5,13 @@
 #include "LiesOfPEconomy.h"
 #include "LiesOfPStats.h"
 
-enum { LOP_READ = 1, LOP_APPLY, LOP_ERGO = 4, LOP_WEIGHT, LOP_DISABLE_ALL, LOP_SELECTED_QUERY, LOP_SELECTED_SET, LOP_HUMANITY_QUERY, LOP_HUMANITY_INCREASE, LOP_WHEEL_QUERY, LOP_WHEEL_GRANT, LOP_ERGO_LOCK };
+enum { LOP_READ = 1, LOP_APPLY, LOP_ERGO = 4, LOP_WEIGHT, LOP_DISABLE_ALL, LOP_SELECTED_QUERY, LOP_SELECTED_SET, LOP_HUMANITY_QUERY, LOP_HUMANITY_INCREASE, LOP_WHEEL_QUERY, LOP_WHEEL_GRANT, LOP_ERGO_LOCK, LOP_METRIC };
 enum { LOP_INVALID = -41, LOP_CHANGED = -42, LOP_UNCONFIRMED = -43, LOP_NOT_READY = -44, LOP_EVENT_UNAVAILABLE = -45, LOP_WEIGHT_PENDING = -46 };
 enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6, LOP_CAP_CRITICAL_RATE = 1u << 7, LOP_CAP_ERGO_GAIN = 1u << 8, LOP_ORDINARY_CONSUMABLES = 1u << 9, LOP_PULSE_CELLS = 1u << 10, LOP_CAP_WEIGHT = 1u << 11, LOP_CAP_DAMAGE = 1u << 12, LOP_CAP_DEFENSE = 1u << 13, LOP_CAP_MOVEMENT = 1u << 14, LOP_CAP_GUARD = 1u << 15, LOP_CAP_ATTACK_SPEED = 1u << 16, LOP_VISUAL_CONCEALMENT = 1u << 17, LOP_RETAIN_DEATH_ERGO = 1u << 18, LOP_ONE_HIT_ORDINARY = 1u << 19, LOP_LIGHT_DASH = 1u << 20, LOP_PREVENT_ENVIRONMENTAL_BUILDUP = 1u << 21, LOP_HOLD_CONSUMABLE_BUFFS = 1u << 22, LOP_ORDINARY_STAGGER = 1u << 23, LOP_CAP_ENEMY_ANIMATION = 1u << 24, LOP_CAP_SELECTED_ITEM = 1u << 25, LOP_CAP_HUMANITY = 1u << 26, LOP_CAP_WHEEL = 1u << 27, LOP_KEEP_REINFORCEMENT_MATERIALS = 1u << 28, LOP_KEEP_SPECIAL_GRINDSTONE = 1u << 29, LOP_DROP_RATE_100 = 1u << 30, LOP_FLIGHT = 1u << 31 };
 
+// LOP_METRIC sets one number of the bound character to an absolute value. The
+// mask word holds the metric. The four gauges keep their lop_stat_ids index.
+enum { LOP_METRIC_HEALTH, LOP_METRIC_DURABILITY = LOP_STAT_COUNT, LOP_METRIC_HUMANITY, LOP_METRIC_HUMANITY_LEVEL, LOP_METRIC_COUNT };
 enum { LOP_APPLY_PRESERVE_SPEED = 1u }; // Apply only; neutral speed field is a placeholder
 enum { LOP_FACTOR_LOCKS = LOP_CAP_ERGO_GAIN | LOP_CAP_DAMAGE | LOP_CAP_DEFENSE | LOP_CAP_MOVEMENT |
                           LOP_CAP_GUARD | LOP_CAP_ATTACK_SPEED | LOP_CAP_ENEMY_ANIMATION };
@@ -51,11 +54,16 @@ static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
             && (!(out->reserved & LOP_APPLY_PRESERVE_SPEED) || out->speed==1);
     }
     for (int i = 0; i < 6; ++i) if (out->boosts[i]) return false;
-    if (out->mask || out->speed != 1 || out->ergo_gain!=1 || out->damage!=1 || out->defense!=1 || out->movement!=1 || out->guard!=1 || out->attack_speed!=1 || out->enemy_anim!=1) return false;
+    if ((out->mask && out->operation != LOP_METRIC) || out->speed != 1 || out->ergo_gain!=1 || out->damage!=1 || out->defense!=1 || out->movement!=1 || out->guard!=1 || out->attack_speed!=1 || out->enemy_anim!=1) return false;
     switch (out->operation) {
         case LOP_READ: return !out->binding && !out->value;
         case LOP_ERGO_LOCK: return out->binding && out->value >= 0 && out->value <= LOP_MAX_ERGO + 1;
         case LOP_ERGO: return out->binding && lop_ergo_valid(out->value);
+        case LOP_METRIC: {
+            const bool positive = out->mask == LOP_METRIC_HEALTH || out->mask == LOP_METRIC_DURABILITY || out->mask == LOP_METRIC_HUMANITY_LEVEL;
+            return out->binding && out->mask < LOP_METRIC_COUNT && out->value >= (positive ? 1 : 0) &&
+                (out->mask != LOP_METRIC_HUMANITY || out->value <= 1800) && (out->mask != LOP_METRIC_HUMANITY_LEVEL || out->value <= 10);
+        }
         case LOP_WEIGHT: return out->binding && (out->value==0||out->value==1);
         case LOP_DISABLE_ALL: return !out->binding && !out->value;
         case LOP_SELECTED_QUERY: return out->binding && !out->value;

@@ -10,7 +10,7 @@ typedef struct {
     void *player, *player_class;
     bool dead;
     LOPStatValue values[4];
-    unsigned reads[4];
+    unsigned reads[4], recoveries[4], debits[4];
     unsigned char component[0xe8];
 } LOPStatsFixture;
 
@@ -49,6 +49,28 @@ static inline void lop_fixture_info(void *component, uint8_t stat, int32_t *curr
     *ratio = value.maximum > 0 ? (float)value.current / value.maximum : -1;
 }
 
+// CalculateStat's pinned rule: add the signed delta, keep stamina debt down to
+// -100, empty any other gauge at zero and stop at the current maximum.
+static inline bool lop_fixture_calculate(unsigned index, int64_t delta) {
+    LOPStatValue *value = &lop_fixture.values[index];
+    int64_t sum = value->current + delta;
+    if (sum <= 0) sum = index == 1 ? (sum < -100 ? -100 : sum) : 0;
+    value->current = (int32_t)(sum > value->maximum ? value->maximum : sum);
+    return true;
+}
+static inline bool lop_fixture_recover(void *component, uint8_t stat, int32_t amount) {
+    unsigned index = lop_fixture_index(component, stat);
+    assert(amount > 0);
+    lop_fixture.recoveries[index]++;
+    return lop_fixture_calculate(index, amount);
+}
+static inline bool lop_fixture_consume(void *component, uint32_t stat, int32_t amount, bool exceptional) {
+    unsigned index = lop_fixture_index(component, (uint8_t)stat);
+    assert(amount > 0 && !exceptional);
+    lop_fixture.debits[index]++;
+    return lop_fixture_calculate(index, -(int64_t)amount);
+}
+
 static inline LOPStatsAPI lop_fixture_stats(void *player) {
     lop_fixture = (LOPStatsFixture){
         .player = player,
@@ -61,7 +83,7 @@ static inline LOPStatsAPI lop_fixture_stats(void *player) {
     memcpy(lop_fixture.component + 0xa0, &player, sizeof player);
     memcpy(lop_fixture.component + 0xe0, &list, sizeof list);
     return (LOPStatsAPI){lop_fixture_class, lop_fixture_dead, lop_fixture_component,
-                         lop_fixture_info};
+                         lop_fixture_info, lop_fixture_recover, lop_fixture_consume};
 }
 
 #endif

@@ -186,9 +186,17 @@ static inline void lop_durability_abnormal_dispatch(LOPDurabilityAbnormalOrigina
 
 // Observation is separate from the policy. A known broken weapon (zero)
 // has a genuine reading but no positive sharpness to preserve. Unknown,
-// stale, or unready selection leaves the weapon fields unavailable. No
-// repair or native durability mutation is performed here.
+// stale, or unready selection leaves the weapon fields unavailable.
 typedef bool (*LOPDurabilityReadBounds)(void *,int32_t *,int32_t *);
+static inline bool lop_durability_sample(const LOPScene *scene,const LOPDurabilityBindings *bindings,
+                                         LOPDurabilityReadBounds read_bounds,LOPDurabilityScope *scope,
+                                         LOPDurabilityOwner *owner,int32_t *point,int32_t *maximum) {
+    return scene->player && read_bounds && lop_durability_scope(bindings,NULL,scope,owner) &&
+        owner->player==scene->player && scope->stats.scope.world==scene->world &&
+        scope->stats.scope.data==scene->data &&
+        read_bounds(owner->item,point,maximum) && *maximum>0 && *point>=0 && *point<=*maximum &&
+        lop_durability_scope_current(scope);
+}
 static inline bool lop_durability_observe_with(LOPScene *scene,const LOPDurabilityBindings *bindings,
                                                LOPDurabilityReadBounds read_bounds) {
     if(!scene)return false;
@@ -196,12 +204,8 @@ static inline bool lop_durability_observe_with(LOPScene *scene,const LOPDurabili
     scene->combat.can_repair=scene->combat.weapon_full=false;
     LOPDurabilityScope scope;
     LOPDurabilityOwner owner;
-    if(!scene->player || !read_bounds || !lop_durability_scope(bindings,NULL,&scope,&owner) ||
-       owner.player!=scene->player || scope.stats.scope.world!=scene->world ||
-       scope.stats.scope.data!=scene->data) return false;
     int32_t point=-1,maximum=0;
-    if(!read_bounds(owner.item,&point,&maximum) || maximum<=0 || point<0 || point>maximum ||
-       !lop_durability_scope_current(&scope)) return false;
+    if(!lop_durability_sample(scene,bindings,read_bounds,&scope,&owner,&point,&maximum)) return false;
     // Legacy field name can_repair is the report's "known weapon" witness.
     // It does not admit a write or an automatic repair feature.
     scene->combat.sharpness=point;
@@ -209,6 +213,23 @@ static inline bool lop_durability_observe_with(LOPScene *scene,const LOPDurabili
     scene->combat.can_repair=true;
     scene->combat.weapon_full=point==maximum;
     return true;
+}
+// Set the selected weapon's own points. RestoreSharpnessMax stores a plain
+// signed integer in the same field, so an edit does too. Zero carries the
+// game's separate broken state: never write it or edit a broken weapon.
+static inline int lop_durability_set_with(LOPScene *scene,const LOPDurabilityBindings *bindings,
+                                          LOPDurabilityReadBounds read_bounds,int32_t desired) {
+    LOPDurabilityScope scope;
+    LOPDurabilityOwner owner;
+    int32_t point=-1,maximum=0,after=-1,capacity=0;
+    if(!lop_durability_sample(scene,bindings,read_bounds,&scope,&owner,&point,&maximum) || !point) return LOP_NOT_READY;
+    if(desired<1 || desired>maximum) return LOP_INVALID;
+    if(desired!=point) memcpy((unsigned char *)owner.item+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&desired,sizeof desired);
+    if(!read_bounds(owner.item,&after,&capacity) || after!=desired || capacity!=maximum ||
+       !lop_durability_scope_current(&scope)) return desired!=point?LOP_UNCONFIRMED:LOP_NOT_READY;
+    scene->combat.sharpness=desired;
+    scene->combat.weapon_full=desired==maximum;
+    return 0;
 }
 
 #if defined(__arm64__) || defined(__aarch64__)
@@ -282,6 +303,9 @@ static const LOPDurabilityBindings lop_durability_bindings={
     {lop_durability_selected,lop_durability_item,lop_durability_weapon_owner,lop_durability_read},lop_durability_kind};
 static inline bool lop_durability_observe(LOPScene *scene) {
     return lop_durability_observe_with(scene,&lop_durability_bindings,lop_durability_read_bounds);
+}
+static inline int lop_durability_set(LOPScene *scene,int32_t desired) {
+    return lop_durability_set_with(scene,&lop_durability_bindings,lop_durability_read_bounds,desired);
 }
 __attribute__((used,naked,noinline)) static void lop_durability_normal_trampoline(void *item,int32_t cost,bool can_break,bool *consumed,void *weapon) {
     __asm__ volatile(".long 0xd10143ff\n" ".long 0xa9015ff8\n" ".long 0xa90257f6\n" ".long 0xa9034ff4\n"
@@ -559,6 +583,7 @@ __attribute__((used)) static int lop_install_durability_bp_entry(uintptr_t image
 static inline bool lop_durability_bp_hook_ready(void) {return false;}
 static inline bool lop_durability_direct_hook_ready(void) {return false;}
 static inline bool lop_durability_observe(LOPScene *scene) {(void)scene;return false;}
+static inline int lop_durability_set(LOPScene *scene,int32_t desired) {(void)scene;(void)desired;return LOP_NOT_READY;}
 #endif
 #endif // !MGT_LOP_DURABILITY_BP_FIXTURE
 #endif
