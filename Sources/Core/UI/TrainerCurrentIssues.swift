@@ -8,12 +8,16 @@ package struct TrainerCurrentIssue: Identifiable, Equatable {
     let title: TrainerTextToken?
     /// A newer game module may solve it.
     let offersModules: Bool
+    /// The module's own words for it, which `text` says better.
+    let replacedKey: String?
 
-    package init(id: String, text: TrainerTextToken, title: TrainerTextToken? = nil, offersModules: Bool = false) {
+    package init(id: String, text: TrainerTextToken, title: TrainerTextToken? = nil, offersModules: Bool = false,
+                 replacedKey: String? = nil) {
         self.id = id
         self.text = text
         self.title = title
         self.offersModules = offersModules
+        self.replacedKey = replacedKey
     }
 }
 

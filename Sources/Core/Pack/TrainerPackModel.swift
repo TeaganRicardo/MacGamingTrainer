@@ -485,7 +485,8 @@ final class TrainerPackModel: TrainerHostModel {
             if admission.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
             if hasUnresolvedOutcome && $0.text.key == "host.status.outcomeUnresolved" { return nil }
             if $0.id == WorkbenchState.CurrentIssue.unsupportedGameID {
-                return .init(id: $0.id, text: unsupportedGame($0), title: .init(key: "host.gameBuild.title"), offersModules: true)
+                return .init(id: $0.id, text: unsupportedGame($0), title: .init(key: "host.gameBuild.title"), offersModules: true,
+                             replacedKey: $0.text.key)
             }
             return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
         } + keys

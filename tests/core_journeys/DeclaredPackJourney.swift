@@ -627,7 +627,7 @@ private func verifyUnsupportedGame(_ source: TrainerPackModel, _ localization: T
         (named, .init(key: "host.gameBuild.changed", arguments: [named])), ("", .init(key: "host.gameBuild.changed", arguments: [named])),
     ] {
         let shown = try issue(model, installed)
-        guard shown?.text == text, shown?.title?.key == "host.gameBuild.title", shown?.offersModules == true,
+        guard shown?.text == text, shown?.title?.key == "host.gameBuild.title", shown?.offersModules == true, shown?.replacedKey == "referencePack.status.offline",
               model.sessionIssue(.connect) == text, localization.string(text).contains(named) else {
             fail("An unsupported game read \(String(describing: shown)) and \(String(describing: model.sessionIssue(.connect)))")
         }

@@ -1,8 +1,8 @@
-"host.noModules" = "No games installed";
+"host.noModules" = "No game modules installed";
 "host.noModules.hint" = "Download the module of your game, open the ZIP in Finder, then drop the module on this window.";
 "host.gameBuild.title" = "Game Version Not Supported";
-"host.gameBuild.other" = "Your game is {0}. This game module supports {1}, so it cannot connect. Get a newer game module, or wait for one. Saves, backups and everything else that needs no connection still work.";
-"host.gameBuild.changed" = "Your game does not match {0}, the version that this game module supports, so it cannot connect. Get a newer game module, or verify the game files in Steam. Saves, backups and everything else that needs no connection still work.";
+"host.gameBuild.other" = "Your game is {0}. This game module supports {1}, so it cannot connect. Get a game module for your version, or check Steam for a game update. Saves, backups and other tools that need no connection are not affected.";
+"host.gameBuild.changed" = "Your game does not match {0}, the version that this game module supports, so it cannot connect. Verify the game files in Steam, or get a game module for your version. Saves, backups and other tools that need no connection are not affected.";
 "host.modules.get" = "Get Game Modules";
 "host.modules.hint" = "Drop a game module on this window to install or update it. Your settings and backups are kept when a module is removed.";
 "host.modules.hold.busy" = "This happens after the current action finishes.";
