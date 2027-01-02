@@ -71,7 +71,7 @@ These values were look-only. Operations 5, 28–33 and 49 are the field numbers 
 
 Profile writes set `Main.waitToSave`, like the rune and blueprint operations. `Hero.updateMaxLife` recalculates the maximum from the tiers for each new Hero, scroll and equipment change, so an edited maximum is not kept through them. Kills after an edit can take the remaining counter below zero.
 
-Sources: the Save Editor codec edits the same `permanentItems`, `bossRuneActivated` and `forgeInvestedCells` fields. The method bodies and item IDs come from the public [v35 decompilation](https://github.com/ChiuYi0912/DeadCellsDecomp) (`User.hx`, `tool/ItemMetaManager.hx`, `en/Hero.hx`, `pr/Level.hx`). Its method order agrees with the function numbers known here, and the signature types kept in the shipped recipe agree with its signatures. Nobody has read these bodies in the pinned macOS `hlboot.dat`; the generator therefore refuses to build unless each newly used writing method has the expected name there.
+Sources: the Save Editor codec edits the same `permanentItems`, `bossRuneActivated` and `forgeInvestedCells` fields. The method bodies and item IDs come from a public v35 decompilation (`User.hx`, `tool/ItemMetaManager.hx`, `en/Hero.hx`, `pr/Level.hx`). Its method order agrees with the function numbers known here, and the signature types kept in the shipped recipe agree with its signatures. Nobody has read these bodies in the pinned macOS `hlboot.dat`; the generator therefore refuses to build unless each newly used writing method has the expected name there.
 
 ## 4. Offline HashLink 1.10 (`bcbaadd`) verification results
 
