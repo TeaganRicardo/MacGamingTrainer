@@ -14,8 +14,9 @@ retires every Worker. No current game owner assertion code is compiled.
 
 A pin can set `fourColumnSectionEn760` to the section whose expanded dashboard
 must keep four columns in English at 760 points. The same co-install run
-measures the first two rows of that section's expandable grid, using the
-released Pack's controls and translations. This opt-in keeps adaptive wrapping
+measures its first three rows, including the two overflow rows the published
+LoP pins originally checked, using the released Pack's controls and
+translations. This opt-in keeps adaptive wrapping
 available to other dashboards. Each selected tag gets one layout check,
 even when it appears in multiple cohorts.
 

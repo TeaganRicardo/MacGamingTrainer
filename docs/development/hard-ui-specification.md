@@ -8,7 +8,7 @@ Packs declare the page in `workbench.json`; Workers report state and Core draws 
 
 Every page follows this order:
 
-1. **Values** (`host.section.values`): all editable numbers. Most-used metrics are visible; other metrics are collapsed. Four columns by default, three on a narrow page; the width alone decides, in every game and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
+1. **Values** (`host.section.values`): all editable numbers. The most-used metrics come first: collapsed, the section shows exactly one row, as many cards as the width fits. Four columns by default, three on a narrow page; the width alone decides, in every game and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
 2. **Common Controls** (`host.section.common`): frequent toggles, then `gameSpeed` alone in a separate row group. Choices and actions belong in game sections.
 3. Game sections, with short titles (about 1–3 English words or 2–6 Chinese characters).
 4. **Game Management** (`host.section.management`), last and `separated`.
@@ -54,7 +54,7 @@ These changes affect all games. Check the App in both languages at minimum width
 - Dark only, `NSApp.appearance` at the App root (view color schemes miss AppKit).
 - No page status banner; connection and lasting issues are in the sidebar. One status dot, no header focus ring, purple marker on selected section.
 - The window narrows to 708 pt. Without room for an expanded sidebar beside the page, show the compact sidebar; keep the saved choice and expand again when the window widens. Opening the sidebar there widens the window only as needed. Keep the divider neutral during hover and drag.
-- Never scroll the workbench sideways or shrink text to fit. On a narrow page, rows continue on a second line and metric cards use three columns. Expanded cards follow the visible ones without a gap.
+- Never scroll the workbench sideways or shrink text to fit. On a narrow page, rows continue on a second line and metric cards use three columns. A Values section's cards form one grid, collapsed or not.
 - The top bar holds only the window buttons, with either sidebar. In full screen it is the standard title bar, hidden until the pointer reaches the top edge. The compact sidebar shows Current Issues below its icons.
 - In the compact sidebar, the leading bar marks the selected game. Click another icon to select it, or click the selected icon to open the same connection controls as its card. Keep activation separate from drag sorting in both layouts.
 - Verb buttons have no icons; padlocks have no border. Consistent picker/action widths use `TrainerPickerWidthRole`/`TrainerActionWidthRole`.

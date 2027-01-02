@@ -91,13 +91,6 @@ private struct TrainerPackSection: View {
         })
     }
 
-    /// Collapsed cards directly below visible ones.
-    private func hiddenMetrics(after index: Int) -> (metrics: [GamePackWorkbench.Metric], columns: Int)? {
-        guard index + 1 < section.groups.count, case .metrics(_, false, _) = section.groups[index],
-              case .metrics(let hidden, true, let columns) = section.groups[index + 1] else { return nil }
-        return (hidden, columns)
-    }
-
     var body: some View {
         // These stacks align their immediate children by their bounds. Pin
         // the same guides here so a changed reading does not make SwiftUI
@@ -108,17 +101,8 @@ private struct TrainerPackSection: View {
             ForEach(section.groups.indices, id: \.self) { index in
                 switch section.groups[index] {
                 case .metrics(let metrics, let collapsed, let columns):
-                    if let hidden = hiddenMetrics(after: index) {
-                        TrainerPackContinuedMetrics(model: model, visible: metrics, columns: columns, hidden: hidden.metrics,
-                                                    hiddenColumns: hidden.columns, isExpanded: expanded.wrappedValue)
-                    } else if collapsed {
-                        if index == 0 || hiddenMetrics(after: index - 1) == nil {
-                            TrainerDisclosure(isExpanded: expanded.wrappedValue) {
-                                TrainerPackMetrics(model: model, metrics: metrics, columns: columns)
-                            }
-                        }
-                    } else {
-                        TrainerPackMetrics(model: model, metrics: metrics, columns: columns)
+                    TrainerMetricCards(metrics, columns: columns, isExpanded: !collapsed || expanded.wrappedValue) {
+                        TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id)
                     }
                 case .rows(let rows):
                     if let speed = rows.first, speed.kind == .speed {
@@ -143,44 +127,6 @@ private struct TrainerPackSection: View {
         }
         .trainerSectionTarget(section.id)
         .alignmentGuide(.leading) { _ in 0 }
-    }
-}
-
-private struct TrainerPackMetrics: View {
-    let model: TrainerPackModel
-    let metrics: [GamePackWorkbench.Metric]
-    let columns: Int
-    var neighbor: TrainerMetricGrid.Neighbor?
-    @Environment(\.trainerWorkbenchCompact) private var compact
-
-    var body: some View {
-        TrainerMetricGrid(columns: columns, minimumCardWidth: compact ? TrainerMetricCardSize.compactMinimum : 0,
-                          neighbor: neighbor) {
-            ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
-        }
-    }
-}
-
-/// The visible cards and the ones their section expands, which read as one
-/// grid: the first expanded card follows the last visible one.
-private struct TrainerPackContinuedMetrics: View {
-    let model: TrainerPackModel
-    let visible: [GamePackWorkbench.Metric]
-    let columns: Int
-    let hidden: [GamePackWorkbench.Metric]
-    let hiddenColumns: Int
-    let isExpanded: Bool
-    @Environment(\.trainerTheme) private var theme
-
-    var body: some View {
-        TrainerContinuedMetricLayout(spacing: theme.sectionSpacing) {
-            TrainerPackMetrics(model: model, metrics: visible, columns: columns, neighbor: .after(columns: hiddenColumns))
-                .zIndex(1)
-            TrainerDisclosure(isExpanded: isExpanded, forwardsHeightProposal: true) {
-                TrainerPackMetrics(model: model, metrics: hidden, columns: hiddenColumns,
-                                   neighbor: .before(columns: columns, cards: visible.count))
-            }
-        }
     }
 }
 
