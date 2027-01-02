@@ -64,20 +64,25 @@ func saveSummaryDetail(_ value: String) -> String? {
 /// be read has no line, and is still in the backup.
 func saveDescription(createdAt: String, lines: (_ language: String) -> [String]) -> [String: Any]? {
     let name = saveDisplayTimestamp(createdAt)
-    func details(_ language: String) -> [String] {
+    func details(_ language: String) -> (fallback: [String], localized: [String]) {
         let all = lines(language)
         // A line cut inside a number would state another amount, so one that does not fit is left out whole.
         let fitting = all.compactMap(saveSummaryDetail)
-        if fitting.count == all.count, all.count <= 4 { return fitting }
+        if fitting.count == all.count, all.count <= 4 { return (fitting, fitting) }
         // A backup keeps four details. The last one counts the lines left out.
         let shown = Array(fitting.prefix(3))
-        return shown + ["+\(all.count - shown.count)"]
+        let omitted = all.count - shown.count
+        let label = language == "zh-CN" ? "另有 \(omitted) 条摘要未显示"
+            : omitted == 1 ? "1 additional summary omitted" : "\(omitted) additional summaries omitted"
+        // Keep the established nonlocalized fallback. The localized presentation
+        // names the omission explicitly; ordinary detail text like "+2" stays text.
+        return (shown + ["+\(omitted)"], shown + [label])
     }
     let english = details("en")
-    guard !english.isEmpty else { return nil }
-    return ["defaultName": name, "nameDetails": english, "localizedPresentation": [
-        "en": ["name": name, "details": english],
-        "zh-CN": ["name": name, "details": details("zh-CN")],
+    guard !english.fallback.isEmpty else { return nil }
+    return ["defaultName": name, "nameDetails": english.fallback, "localizedPresentation": [
+        "en": ["name": name, "details": english.localized],
+        "zh-CN": ["name": name, "details": details("zh-CN").localized],
     ]]
 }
 
