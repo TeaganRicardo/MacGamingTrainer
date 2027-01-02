@@ -336,6 +336,15 @@ static void test_magnet(void) {
     assert(game.body->cells[1].single == 2);
 }
 
+/* The kill count is a whole number that the config keeps beside the run's Coins. */
+static void test_kills(void) {
+    const VSLive live = startGame();
+    game.config->cells[3].whole = 40;
+    assert(readRunValue(&live, "kills") == 40);
+    assert(setValue(&live, "kills", "999999999", VS_DONE).confirmed && game.config->cells[3].whole == 999999999);
+    assert(!setValue(&live, "kills", "1.5", VS_INVALID).started && readRunValue(&live, "kills") == 999999999);
+}
+
 static VSResult addEggs(const VSLive *live, float before, const char *amount, int expected) {
     char character[] = "ANTONIO", text[16];
     VSResult result = {0};
@@ -387,6 +396,7 @@ int main(void) {
     test_action_receipts();
     test_removal();
     test_magnet();
+    test_kills();
     test_eggs();
     test_collection();
 #endif

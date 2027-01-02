@@ -48,7 +48,7 @@ NEUTRAL_SETTINGS = {row[3]: 100 for row in REUSABLE_PERCENT_CONTROLS} | dict.fro
 
 EXPECTED_COUNTS = {
     "acquireLevel", "adventureStars", "amount", "armor", "banishes", "charm",
-    "coins", "eggAddCount", "equippedLevel", "health", "level", "magnet", "maxHealth",
+    "coins", "eggAddCount", "equippedLevel", "health", "kills", "level", "magnet", "maxHealth",
     "maxPassiveSlots", "maxWeaponSlots", "powerUpRank", "recovery", "rerolls",
     "revivals", "runCoins", "skips", "stageTime", "xp",
 }

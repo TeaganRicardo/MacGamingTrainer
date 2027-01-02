@@ -43,7 +43,7 @@ A value is read and written where the game keeps it. `EggFloat` and `EggDouble` 
 | `coins` | 1, 2, 3 | keep, permanent | Coins of the active mode, main game or current Adventure. | `PlayerOptions.get_Config().Coins` through `SetCoins`, then `Save` |
 | `adventureStars` | 5 | add, permanent | Adventure Stars, shared by all Adventures. | `PlayerOptions._mainGameConfig.AdventureStars`, then `Save` |
 | `runCoins` | 2, 3 | keep | Coins collected in this run. | `PlayerOptionsData.RunCoins` |
-| `kills` | 3 | keep, read-only | Enemies defeated in this run. The Bestiary and unlocks count from it. | `PlayerOptionsData.RunEnemies` |
+| `kills` | 3 | keep | Enemies defeated in this run. The Bestiary and unlocks count from it. | `PlayerOptionsData.RunEnemies` |
 | `stageTime` | 3 | add | Elapsed time. Waves already passed are not replayed. | `GameManager.SurvivedSeconds` |
 | `revivals`, `rerolls`, `skips`, `banishes` | 3 | keep | What is left in this run. | `PlayerModifierStats.{Revivals, ReRolls, Skips, Banish}` |
 | `maxWeaponSlots`, `maxPassiveSlots` | 5 | add | Slots in this run, 1–20. | `CharacterController._maxWeaponCount`, `_maxAccessoryCount` |

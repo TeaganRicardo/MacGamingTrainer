@@ -292,7 +292,8 @@ CLASS(dataType, "DataManager", .fields = (Field[]){
     FIELD("<AllItems>k__BackingField", dictionaryType, 0, object), {0}});
 CLASS(configType, "PlayerOptionsData", .fields = (Field[]){
     FIELD("<CollectedWeapons>k__BackingField", listType, 0, object),
-    FIELD("<CollectedItems>k__BackingField", listType, 1, object), {0}});
+    FIELD("<CollectedItems>k__BackingField", listType, 1, object),
+    FIELD("<RunEnemies>k__BackingField", intType, 3, whole), {0}});
 
 static VSLive startGame(void) {
 #define API(member, function) vsManaged.member = function

@@ -65,8 +65,8 @@ struct VampireSurvivorsRequest: Codable, Equatable {
         }
         func value(_ rows: [VampireSurvivorsValue]) throws -> [String] {
             let id = try text("field")
-            guard let row = rows.first(where: { $0.id == id }), let bounds = row.bounds,
-                  let number = fields.removeValue(forKey: "value")?.number, bounds.contains(number),
+            guard let row = rows.first(where: { $0.id == id }),
+                  let number = fields.removeValue(forKey: "value")?.number, row.bounds.contains(number),
                   !row.whole || number == number.rounded() else { throw invalid() }
             return [id, row.whole ? String(Int(number)) : String(number)]
         }

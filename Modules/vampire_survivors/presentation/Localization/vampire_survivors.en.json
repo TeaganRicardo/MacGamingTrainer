@@ -77,7 +77,7 @@
     "vampireSurvivors.metric.runCoins": "Run Coins",
     "vampireSurvivors.metric.runCoins.help": "Sets the Coins collected in this run.",
     "vampireSurvivors.metric.kills": "Kills",
-    "vampireSurvivors.metric.kills.help": "Observed enemies defeated during the current run.",
+    "vampireSurvivors.metric.kills.help": "Sets the enemies defeated in this run. The Bestiary and unlocks count from it.",
     "vampireSurvivors.metric.adventureStars": "Adventure Stars",
     "vampireSurvivors.metric.adventureStars.help": "Sets Adventure Stars, which every Adventure shares. Saved to the game's save.",
     "vampireSurvivors.metric.revivals": "Revivals",
