@@ -50,6 +50,10 @@ extension FixtureContracts {
                 checkRoute(edit.action.live, command: "set_stat", key: "stat", id: metric.id)
                 let lock = try XCTUnwrap(metric.lock)
                 checkRoute(lock.action.live, command:"set_stat", key:"stat", id:metric.id, parameter:"locked")
+                if declared.meaning == .relativeScale {
+                    XCTAssertEqual(declared.reset, 100, metric.id)
+                    XCTAssertEqual(metric.resetTitle ?? metric.relative?.resetTitle, "host.control.reset", metric.id)
+                }
                 stats[metric.id] = field
             }
         }

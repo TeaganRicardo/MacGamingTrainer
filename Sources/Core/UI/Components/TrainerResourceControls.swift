@@ -138,6 +138,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     text: $amount,
                     placeholder: "host.amount",
                     accessibilityIdentifier: identifierPrefix.map { $0 + ".amount" },
+                    accessibilityLabel: "\(title) · \(localization.localized("host.amount"))",
                     width: theme.resourceFieldWidth,
                     enabled: enabled && !selection.isEmpty,
                     onEditingChanged: onEditingChanged,

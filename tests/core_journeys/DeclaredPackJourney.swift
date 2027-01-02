@@ -576,7 +576,7 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
                    "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}},
            "lock":{"id":"powerLock","action":{"command":"set_enabled","valueParam":"value"}}},
-          {"id":"relative","title":"host.control.gameSpeed","icon":"speedometer","style":"stat",
+          {"id":"relative","title":"host.control.gameSpeed","help":"referencePack.power.help","icon":"speedometer","style":"stat",
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
                    "action":{"command":"set_value","params":{"field":"gameSpeed"},"valueParam":"value"}},
            "relative":{"measurement":"host.readback.settingReported","resetTitle":"host.reset","clearTitle":"host.clear",
@@ -601,7 +601,8 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
         let reason = localization.string("host.workbench.precision")
         let expected = blocked ? [reason, reason] : [
             localization.string("referencePack.power.help"),
-            localization.string("host.readback.settingReported", arguments: ["150%"])
+            localization.string("host.readback.settingReported", arguments: ["150%"]) + "\n"
+                + localization.string("referencePack.power.help")
         ]
         wait("percent and relative metric help, blocked=\(blocked)") {
             let controls = nativeAccessibilityControls(host)
@@ -720,24 +721,71 @@ private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization
         """#.utf8))
     let state = TrainerFeatureControlState(isOn: false, isInteractive: false, canEditValue: true,
         opacity: 1, indicatorColor: .blue, helpText: "toggle status", isWarning: false)
-    let host = NSHostingView(rootView: VStack {
-        TrainerPackRow(model: model, row: row)
-        TrainerFeatureMultiplierRow(
-            title: localization.string("referencePack.power"), icon: .bolt, state: state,
-            helpText: localization.string("referencePack.power.help"), text: .constant("100"),
-            valueID: "value", toggleID: "toggle", percentPreset: "100", reset: nil, shortcutText: nil, action: {}
-        )
-    }.trainerTheme(.standard).environmentObject(localization))
-    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 720, height: 220),
+    struct SampleResource: Identifiable { let id: String; let name: String }
+    struct ControlsHost: View {
+        let model: TrainerPackModel
+        let row: GamePackWorkbench.Row
+        let state: TrainerFeatureControlState
+        @EnvironmentObject var localization: TrainerLocalizationStore
+        var body: some View {
+            let reset = localization.localized("host.control.reset")
+            VStack {
+                TrainerPackRow(model: model, row: row)
+                TrainerFeatureMultiplierRow(
+                    title: localization.string("referencePack.power"), icon: .bolt, state: state,
+                    helpText: localization.string("referencePack.power.help"), text: .constant("100"),
+                    valueID: "value", toggleID: "toggle", percentPreset: "100",
+                    reset: (label: reset, enabled: true, action: {}), shortcutText: nil, action: {}
+                )
+                TrainerPercentageSettingRow(
+                    title: localization.string("referencePack.luck"), identifier: "fixture.pct", icon: .dice,
+                    input: .constant("50"), hasOverride: true, enabled: true,
+                    nativeLabel: localization.localized("host.percent.native"),
+                    resetLabel: reset, probabilityHelp: localization.string("referencePack.luck.help"),
+                    onEditingChanged: { _ in }, onCommit: { $0.text }, onReset: {}
+                )
+                TrainerResourceEditor(
+                    title: localization.string("referencePack.gold"), icon: .coin,
+                    search: .constant(""), selection: .constant("item1"), amount: .constant("10"),
+                    sections: [TrainerPickerSection(id: 0, title: "Group", items: [SampleResource(id: "item1", name: "Item")])],
+                    enabled: true, lock: nil, identifierPrefix: "fixture.res", itemLabel: \.name
+                )
+            }
+        }
+    }
+    let host = NSHostingView(rootView: ControlsHost(model: model, row: row, state: state)
+        .trainerTheme(.standard).environmentObject(localization))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 720, height: 360),
         styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
     window.orderBack(nil)
-    defer { window.contentView = nil; window.close() }
-    wait("both multiplier labels expose their own help, independently of toggle status") {
-        let nodes = nativeAccessibilityControls(host)
-        return ["referencePack.power", "referencePack.enabled"].allSatisfy { key in
-            nodes.contains { $0.text == localization.string(key) && $0.help == localization.string(key + ".help") }
+    defer { localization.language = .en; window.contentView = nil; window.close() }
+    for language in TrainerPresentationLanguage.allCases {
+        localization.language = language
+        let powerTitle = localization.string("referencePack.power")
+        let enabledTitle = localization.string("referencePack.enabled")
+        let luckTitle = localization.string("referencePack.luck")
+        let goldTitle = localization.string("referencePack.gold")
+        let reset = localization.localized("host.control.reset")
+        let amountLabel = "\(goldTitle) · \(localization.localized("host.amount"))"
+        wait("multiplier labels, non-card numeric fields, and reset buttons expose localized accessibility in \(language)") {
+            let nodes = nativeAccessibilityControls(host)
+            let helpOK = ["referencePack.power", "referencePack.enabled"].allSatisfy { key in
+                nodes.contains { $0.text == localization.string(key) && $0.help == localization.string(key + ".help") }
+            }
+            let fieldsOK = [
+                ("power", enabledTitle),
+                ("value", powerTitle),
+                ("fixture.pct.field", luckTitle),
+                ("fixture.res.amount", amountLabel),
+            ].allSatisfy { id, label in
+                nodes.contains { $0.role == "AXTextField" && $0.identifier == id && $0.label == label }
+            }
+            let resetsOK = ["\(reset) · \(powerTitle)", "\(reset) · \(luckTitle)"].allSatisfy { label in
+                nodes.contains { $0.role == "AXButton" && $0.identifier == reset && $0.label == label }
+            }
+            return helpOK && fieldsOK && resetsOK
         }
     }
 }
@@ -873,7 +921,8 @@ struct DeclaredPackJourney {
               !catalog.search("File Export", localization).contains(where: { $0.id.contains("file-transform") }) else {
             fail("Missing search catalog or retired file transform remains searchable")
         }
-        for (id, section, terms) in [("gameSpeed", "common", ["Game Speed", "游戏速度"]),
+        for (id, section, terms) in [("maxHealth", "values", ["Max Health", "生命上限"]),
+                                     ("gameSpeed", "common", ["Game Speed", "游戏速度"]),
                                      ("addGold", "rewards", ["Add Gold", "增加金币"])] {
             for term in terms {
                 guard catalog.search(term, localization).contains(where: {
@@ -914,6 +963,16 @@ struct DeclaredPackJourney {
             fail("A manual refresh lost its busy color")
         }
         wait("manual refresh") { context.session.hasNothingPending && indicator.state == .inactive }
+        wait("mounted non-card numeric inputs expose semantic accessibility names") {
+            let nodes = nativeAccessibilityControls(host)
+            return [
+                ("trainer.speed.gameSpeed.field", localization.string("host.control.gameSpeed")),
+                ("trainer.percent.luck.field", localization.string("referencePack.luck")),
+                ("trainer.input.level", localization.string("referencePack.level")),
+            ].allSatisfy { id, label in
+                nodes.contains { $0.role == "AXTextField" && $0.identifier == id && $0.label == label }
+            }
+        }
         try verifyMultiplierLabelHelp(model, localization)
         guard context.session.isStarted, context.session.hasTargetOwnership,
               context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {

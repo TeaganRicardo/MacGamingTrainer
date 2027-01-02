@@ -11,6 +11,7 @@
     "referencePack.addGold.button": "增加",
     "referencePack.addGold.receipt": "已增加金币。",
     "referencePack.health": "生命",
+    "referencePack.maxHealth": "生命上限",
     "referencePack.arrows": "箭矢",
     "referencePack.power": "攻击力",
     "referencePack.power.help": "调整示例伤害。清空即为 100%。",

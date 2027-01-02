@@ -170,7 +170,7 @@ package struct TrainerProfileManagerView: View {
             .help(issues[.listProfiles] ?? "")
         } content: {
             HStack(spacing: theme.compactControlSpacing) {
-                TrainerTextField(title: labels.name, text: $selection.draftName, helpText: labels.explanation)
+                TrainerTextField(title: labels.name, text: $selection.draftName, accessibilityLabel: labels.name, helpText: labels.explanation)
                     .frame(maxWidth: .infinity)
                 TrainerPrimaryActionButton(title: labels.save,
                     enabled: canSave && !selection.trimmedName.isEmpty,

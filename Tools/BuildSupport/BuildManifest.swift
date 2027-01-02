@@ -63,17 +63,20 @@ enum BuildManifest {
             throw MGTManifestError("\(id): common needs a toggle group followed by gameSpeed alone")
         }
         for group in sections.flatMap({ $0["groups"] as? [Object] ?? [] }) {
-            for card in group["metrics"] as? [Object] ?? [] where card["style"] as? String == "percent" {
+            for card in group["metrics"] as? [Object] ?? [] {
                 guard let percent = (card["edit"] as? Object)?["percent"] as? Object else { continue }
+                let style = card["style"] as? String ?? "count"
                 let name = card["id"] as? String ?? "percent"
                 let reset = percent["reset"] as? NSNumber
                 // meaning identifies a scale. factor only selects how it is stored.
                 let meaning = percent["meaning"] as? String ?? "relativeScale"
-                if meaning == "relativeScale" || meaning == "cappedScale" {
+                if meaning == "relativeScale" || (style == "percent" && meaning == "cappedScale") {
                     try require(reset != nil, "\(name) needs a multiplier reset value")
                 }
                 if reset != nil {
-                    try require((card["resetTitle"] as? String)?.isEmpty == false, "\(name) needs resetTitle")
+                    let relativeReset = (card["relative"] as? Object)?["resetTitle"] as? String
+                    let resetTitle = card["resetTitle"] as? String ?? relativeReset
+                    try require(resetTitle?.isEmpty == false, "\(name) needs resetTitle")
                 }
             }
         }

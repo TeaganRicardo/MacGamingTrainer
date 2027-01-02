@@ -75,6 +75,25 @@ enum BuildPackManifest {
         for multiplier in workbench.rows.compactMap(\.multiplier) {
             try sharedTitle(multiplier.resetTitle, "host.control.reset", multiplier.id + ".resetTitle")
         }
+        var displayedTitles: [String: [String: String]] = ["en": [:], "zh-CN": [:]]
+        let root = BuildManifest.root()
+        var tables: [String: [String: String]] = [:]
+        for language in ["en", "zh-CN"] {
+            var merged = hostStringEntries(language: language, root: root)
+            let packEntries = try TrainerJSON.moduleStringEntries(readResource("\(id).\(language).json"))
+            for (key, value) in packEntries { merged[key] = value }
+            tables[language] = merged
+        }
+        func recordMetricTitle(_ key: String, for controlID: String) throws {
+            for language in ["en", "zh-CN"] {
+                let resolved = (tables[language]?[key] ?? key).trimmingCharacters(in: .whitespacesAndNewlines)
+                let normalized = resolved.lowercased()
+                if let previous = displayedTitles[language]?[normalized] {
+                    throw BuildToolError("\(id): duplicate metric title \"\(resolved)\" in \(language) (\(previous), \(controlID)).")
+                }
+                displayedTitles[language]?[normalized] = controlID
+            }
+        }
         for case .metrics(let metrics, _) in workbench.sections.flatMap(\.groups) {
             for metric in metrics {
                 try sharedTitle(metric.resetTitle, "host.control.reset", metric.id + ".resetTitle")
@@ -83,6 +102,13 @@ enum BuildPackManifest {
                 if metric.edit == nil { throw BuildToolError("\(id): \(metric.id) needs edit. Every number card is editable.") }
                 if metric.style == .vital, metric.maximumEdit == nil {
                     throw BuildToolError("\(id): \(metric.id) needs maximumEdit. Every number card is editable.")
+                }
+                try recordMetricTitle(metric.title, for: metric.id)
+                if let maximum = metric.maximumEdit {
+                    guard let maximumTitle = maximum.title else {
+                        throw BuildToolError("\(id): \(maximum.id) needs title. Every vital maximum is searchable.")
+                    }
+                    try recordMetricTitle(maximumTitle, for: maximum.id)
                 }
             }
         }
@@ -97,6 +123,26 @@ enum BuildPackManifest {
         guard shortcuts.slots == nil, shortcuts.storageVersion == nil, shortcuts.actionPrefix == nil else {
             throw BuildToolError("\(id): remove shortcuts.slots, storageVersion and actionPrefix. Core orders shortcuts by the page.")
         }
+    }
+
+    private static func hostStringEntries(language: String, root: URL) -> [String: String] {
+        let url = root.appendingPathComponent("Resources/Localization/\(language).lproj/Host.strings")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var entries: [String: String] = [:]
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("\""), line.hasSuffix("\";"),
+                  let split = line.range(of: "\" = \"") else { continue }
+            let key = String(line[line.index(after: line.startIndex)..<split.lowerBound])
+            let valueStart = split.upperBound
+            let valueEnd = line.index(line.endIndex, offsetBy: -2)
+            guard valueStart <= valueEnd else { continue }
+            let rawValue = String(line[valueStart..<valueEnd])
+            entries[key] = rawValue
+                .replacingOccurrences(of: "\\\"", with: "\"")
+                .replacingOccurrences(of: "\\\\", with: "\\")
+        }
+        return entries
     }
 
     private static func project(

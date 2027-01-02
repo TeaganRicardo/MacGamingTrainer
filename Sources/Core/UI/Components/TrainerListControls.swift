@@ -6,11 +6,13 @@ package struct TrainerResetButton: View {
 
     let title: String
     let enabled: Bool
+    let accessibilityLabel: String?
     let action: () -> Void
 
-    package init(title: String, enabled: Bool, action: @escaping () -> Void) {
+    package init(title: String, enabled: Bool, accessibilityLabel: String? = nil, action: @escaping () -> Void) {
         self.title = title
         self.enabled = enabled
+        self.accessibilityLabel = accessibilityLabel
         self.action = action
     }
 
@@ -26,6 +28,7 @@ package struct TrainerResetButton: View {
         .frame(width: 26, height: 24)
         .disabled(!enabled)
         .help(title)
+        .accessibilityLabel(Text(verbatim: accessibilityLabel ?? title))
         .accessibilityIdentifier(title)
     }
 }
@@ -236,7 +239,7 @@ struct TrainerInlineNameEditor: View {
     let onCancel: () -> Void
 
     var body: some View {
-        TrainerTextField(title: placeholder, text: $text, onCommit: { draft in
+        TrainerTextField(title: placeholder, text: $text, accessibilityLabel: placeholder, onCommit: { draft in
             text = draft.text
             onCommit()
             return text

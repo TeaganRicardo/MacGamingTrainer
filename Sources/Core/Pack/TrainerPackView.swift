@@ -168,8 +168,9 @@ private struct TrainerPackMetric: View {
             let measured = value.flatMap(percent.field.readingText).map { $0 + "%" } ?? "—"
             return localization.string(relative.measurement, arguments: [measured])
         }()
-        let labelHelp = [localization.string(metric.title), reason ?? detail ?? metric.help.map { localization.string($0) }]
-            .compactMap { $0 }.joined(separator: "\n")
+        let help = metric.help.map { localization.string($0) }
+        let labelHelp = ([localization.string(metric.title)] + (reason.map { [$0] } ?? [detail, help].compactMap { $0 }))
+            .joined(separator: "\n")
         return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail,
                     labelHelp: labelHelp)
             .environment(\.trainerDraftGeneration, generation)

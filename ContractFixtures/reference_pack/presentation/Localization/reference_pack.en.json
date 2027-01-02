@@ -11,6 +11,7 @@
     "referencePack.addGold.button": "Add",
     "referencePack.addGold.receipt": "Gold added.",
     "referencePack.health": "Health",
+    "referencePack.maxHealth": "Max Health",
     "referencePack.arrows": "Arrows",
     "referencePack.power": "Attack Power",
     "referencePack.power.help": "Scales sample damage. Clear the field for 100%.",

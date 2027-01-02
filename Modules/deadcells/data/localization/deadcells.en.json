@@ -13,6 +13,7 @@
     "deadcells.diagnostics.profileStore.multiplierTargets": "{0} saved profile(s) · Targets: Movement {1}, Damage {2}, Enemy Cell Drops {3}",
     "deadcells.diagnostics.connection.speedTarget": "{0} · Game speed target {1}",
     "deadcells.metric.cells": "Cells",
+    "deadcells.metric.maxHealth": "Max Health",
     "deadcells.feature.gameSpeed.help": "Enter 25–300% in whole points; drag in steps of 5. Clear to restore 100% (normal speed).",
     "deadcells.status.connectionUnavailable": "Launch Dead Cells or connect to a running game, then continue a run.",
     "deadcells.status.backendBusy": "Wait for the backend to finish the current operation.",

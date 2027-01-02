@@ -40,7 +40,7 @@ Common control names and short verbs belong to the Core [Host tables](../../Reso
 
 ### Number cards
 
-Every number card is editable. Metrics require `id`, `title`, `icon`, `edit`, and a `vital` also `maximumEdit`. Released packs may omit either edit; Core shows that reading alone and the builder refuses it in current sources. A number the game only derives goes in the [`detail`](#control-state) of the card it derives from.
+Every number card is editable. Metrics require `id`, `title`, `icon`, `edit`, and a `vital` also `maximumEdit` with `title` so every vital maximum is searchable. Current sources must also keep displayed metric titles (including vital maximum titles) unique within a module in both languages, and declare a `reset` and localized `resetTitle` (or `relative.resetTitle`) on every `relativeScale` percent card and every `percent`-style `cappedScale` card. Released packs may omit either edit or `maximumEdit.title`; Core shows that reading alone and the builder refuses it in current sources. A number the game only derives goes in the [`detail`](#control-state) of the card it derives from.
 
 | `style` | Editor |
 | --- | --- |

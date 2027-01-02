@@ -944,6 +944,7 @@ private struct TrainerSaveEditorFieldRow: View {
                     guard let current = model.currentScalarRow(row, workspace: workspace) else { return }
                     model.updateTextDraft(text.utf8.elementsEqual(scalar.utf8) ? nil : text, row: current, workspace: workspace)
                 }),
+                accessibilityLabel: row.name,
                 helpText: warningHelp,
                 onEditingChanged: { active in
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: active)
