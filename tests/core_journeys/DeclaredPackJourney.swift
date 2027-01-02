@@ -602,6 +602,43 @@ private func selectSecondaryMetricReset(in host: NSView, title: String, resetLab
     wait("enabled action in the native secondary metric reset menu") { selected }
 }
 
+/// Every pack reports another game build the same way. Core names both builds and offers the modules.
+@MainActor
+private func verifyUnsupportedGame(_ source: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    let plan = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(#"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"},"connect":{"command":"status"},"observedReadiness":true},
+         "sections":[{"id":"values","title":"host.section.values","icon":"chart","groups":[{"kind":"management"}]}]}
+        """#.utf8))
+    let supported = GamePackManifest.SupportedBuild(architecture: "arm64", uuid: "", originalExecutableSHA256: "",
+                                                    steamBuildID: "200", buildVersion: "1.2.0")
+    let named = "1.2.0 · Steam 200"
+    guard var report = source.state else { fail("No report to add the game build to") }
+    report.controls = [:]
+    report.connectionMode = .offlineOnly
+    func issue(_ model: TrainerPackModel, _ installed: String?) throws -> TrainerCurrentIssue? {
+        report.currentIssues = installed.map { [.unsupportedGame("referencePack.status.offline", installed: $0)] }
+        report.sessionIssues = installed.map { _ in ["connect": .init("referencePack.status.offline")] }
+        model.applyBackendPayload([WorkbenchState.payloadKey: try JSONSerialization.jsonObject(with: JSONEncoder().encode(report))])
+        return model.hostCurrentIssues.first { $0.id == WorkbenchState.CurrentIssue.unsupportedGameID }
+    }
+    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, supportedBuild: supported)
+    for (installed, text) in [
+        ("1.3.0 · Steam 300", TrainerTextToken(key: "host.gameBuild.other", arguments: ["1.3.0 · Steam 300", named])),
+        (named, .init(key: "host.gameBuild.changed", arguments: [named])), ("", .init(key: "host.gameBuild.changed", arguments: [named])),
+    ] {
+        let shown = try issue(model, installed)
+        guard shown?.text == text, shown?.title?.key == "host.gameBuild.title", shown?.offersModules == true,
+              model.sessionIssue(.connect) == text, localization.string(text).contains(named) else {
+            fail("An unsupported game read \(String(describing: shown)) and \(String(describing: model.sessionIssue(.connect)))")
+        }
+    }
+    // A pack that names no build keeps its own words.
+    let unnamed = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services)
+    guard try issue(unnamed, "1.3.0")?.text.key == "referencePack.status.offline", try issue(model, nil) == nil else {
+        fail("Core invented a supported game build, or kept a settled issue")
+    }
+}
+
 @MainActor
 private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
     let row = try JSONDecoder().decode(GamePackWorkbench.Row.self, from: Data(#"""
@@ -1382,6 +1419,7 @@ struct DeclaredPackJourney {
 
         try verifyEditorLines(model, localization)
         try verifyMetricHelp(model, localization)
+        try verifyUnsupportedGame(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)
         record("enabled")

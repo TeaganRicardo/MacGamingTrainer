@@ -348,9 +348,15 @@ final class TrainerPackModel: TrainerHostModel {
         if self?.shortcutRegistrationFailure != $0 { self?.shortcutRegistrationFailure = $0 }
     }) { [weak self] in self?.performShortcut($0) }
 
+    /// The game build that the pack supports, as players can compare it.
+    private let supportedGame: String
+
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
+         supportedBuild: GamePackManifest.SupportedBuild? = nil,
          shortcutDraft: TrainerShortcutDraft = TrainerShortcutDraft()) {
         self.workbench = workbench
+        supportedGame = TrainerTargetExecutable.build(version: supportedBuild?.buildVersion ?? supportedBuild?.bundleVersion,
+                                                      steamBuild: supportedBuild?.steamBuildID)
         declaredRows = workbench.rows
         speedRow = declaredRows.first { $0.kind == .speed }
         metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [Metric] in
@@ -478,8 +484,21 @@ final class TrainerPackModel: TrainerHostModel {
             // Core already owns this admission blocker.
             if admission.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
             if hasUnresolvedOutcome && $0.text.key == "host.status.outcomeUnresolved" { return nil }
+            if $0.id == WorkbenchState.CurrentIssue.unsupportedGameID {
+                return .init(id: $0.id, text: unsupportedGame($0), title: .init(key: "host.gameBuild.title"), offersModules: true)
+            }
             return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
         } + keys
+    }
+
+    /// Every game says the same when its build is not the supported one.
+    private func unsupportedGame(_ issue: WorkbenchState.CurrentIssue) -> TrainerTextToken {
+        guard !supportedGame.isEmpty else { return issue.text.token }
+        let installed = issue.text.arguments?.first ?? ""
+        // The same names mean changed files, not another version.
+        return installed.isEmpty || installed == supportedGame
+            ? .init(key: "host.gameBuild.changed", arguments: [supportedGame])
+            : .init(key: "host.gameBuild.other", arguments: [installed, supportedGame])
     }
 
     private var reportedConnectRefusal: WorkbenchState.Text? {
@@ -548,7 +567,11 @@ final class TrainerPackModel: TrainerHostModel {
         if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
         if localSessionAction(role) != nil || role == .refresh && (readsWithoutLiveTarget || pendingLocalDisableAll) && session.passiveRefresh != nil { return nil }
         if workbench.session.observedReadiness, role != .refresh, reportedConnectionMode == nil { return .notReported }
-        return reportedSessionIssues?[role.rawValue]?.token
+        guard let reported = reportedSessionIssues?[role.rawValue] else { return nil }
+        if role == .connect, let issue = reportedIssues?.first(where: { $0.id == WorkbenchState.CurrentIssue.unsupportedGameID }) {
+            return unsupportedGame(issue)
+        }
+        return reported.token
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {

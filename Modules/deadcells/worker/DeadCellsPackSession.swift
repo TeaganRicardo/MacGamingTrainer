@@ -12,6 +12,8 @@ final class DeadCellsPackSession {
     private var statusKey: String?
     /// The game process that will not answer again, and why. Only a restart of the game helps.
     private var refusal: (pid: Int32, failure: WorkerFailure)?
+    /// The installed game when it is not the supported build.
+    private var unsupportedBuild: String?
     /// The failure of this request retired an observation or prevented cleanup.
     private var endedWait: WorkerFailure?
     private var unresolved: [DeadCellsUnresolvedEffect] = []
@@ -63,6 +65,10 @@ final class DeadCellsPackSession {
         var issues: [Fields] = unresolved.isEmpty ? [] : [
             ["id": "runtime.unconfirmed", "text": ["key": "host.status.outcomeUnresolved"]]
         ]
+        if let unsupportedBuild {
+            issues.append(["id": WorkbenchState.CurrentIssue.unsupportedGameID,
+                           "text": ["key": "deadcells.live.unsupportedBuild", "arguments": [unsupportedBuild]] as Fields])
+        }
         if let refusal {
             issues.append(["id": "runtime", "text": ["key": refusal.failure.presentation]])
         }
@@ -116,6 +122,7 @@ final class DeadCellsPackSession {
         guard let controller else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
         do {
             let reply = try controller.dispatch(command, params: params, requestID: requestID, preferences: &prefs)
+            unsupportedBuild = controller.unsupportedBuild(rechecking: false)
             observe(reply)
             return reply
         } catch let failure as WorkerFailure where failure.outcomeUnknown || failure.earlierAction
@@ -125,6 +132,7 @@ final class DeadCellsPackSession {
             // failed operation. Do not leave a previously ready page active.
             endedWait = failure
             metricPreEntry = nil
+            if failure.code == "incompatible" { unsupportedBuild = controller.unsupportedBuild(rechecking: true) ?? "" }
             if failure.outcomeUnknown || failure.earlierAction {
                 // Keep the initiating failure if the persistent evidence is
                 // currently unreadable; a later refresh may diagnose storage.
@@ -190,6 +198,7 @@ final class DeadCellsPackSession {
             if let refusal, controller?.runs(refusal.pid) != true { self.refusal = nil }
             if !detached, live != nil { return try observeGame(controller, attaching: false, requestID: request.id, prefs: &prefs) }
             metricPreEntry = unresolved.isEmpty ? controller?.detachedMetricGrant() : nil
+            unsupportedBuild = controller?.unsupportedBuild(rechecking: false)
             return report(prefs)
         case "pack_connect":
             try ensureEmpty(params)

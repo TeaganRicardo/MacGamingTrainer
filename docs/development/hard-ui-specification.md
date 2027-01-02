@@ -70,6 +70,7 @@ Connection, selection and warnings must not change row height. Only disclosure, 
 | Choice status/warning | Muted picker note, full help |
 | Action result | Toast; a warning stays until the App is in front and its time has passed |
 | Lasting problem | Current Issues, removed once resolved |
+| Game build the pack does not support | The same Current Issue for every game, also while it is closed: both builds, what still works, and **Get Game Modules** |
 | Sheet/tool guidance | `TrainerInlineNotice` |
 
 ### Keep native fields mounted

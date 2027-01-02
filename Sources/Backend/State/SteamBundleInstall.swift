@@ -235,6 +235,19 @@ struct SteamBundleInstall {
         return true
     }
 
+    /// This installed build, named like the pack's `supportedBuild`.
+    func build(like supported: [String: Any]) -> String {
+        let plist = bundle.appendingPathComponent("Contents/Info.plist")
+        let info = (try? Data(contentsOf: plist)).flatMap {
+            try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
+        }
+        let field = supported["buildVersion"] != nil ? "CFBundleShortVersionString"
+            : supported["bundleVersion"] != nil ? "CFBundleVersion" : nil
+        func text(_ value: Any?) -> String? { (value as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        return TrainerTargetExecutable.build(version: field.flatMap { text(info?[$0]) },
+                                             steamBuild: text(Self.metadata(at: manifest)["buildid"]))
+    }
+
     private static func libraries(root: URL, appID: String) -> (urls: [URL], complete: Bool) {
         var preferred = [URL](), other = [URL]()
         var complete = true

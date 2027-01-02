@@ -3,7 +3,9 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,6 +60,29 @@ def _decode_reply(session, line):
     assert reply["id"] == frame["id"], frame
     path.unlink()
     return reply
+
+
+def unsupported_game(worker: Path, manifest: Path, home: Path, installed: str, *, command="status",
+                     version="9.9.9", steam_build="99999999") -> dict:
+    """Ask a real Worker about a closed game of another build. Return its page."""
+    spec = json.loads(manifest.read_text())
+    target, app_id = spec["targetApplication"], spec["steamAppId"]
+    steam = home / "Library/Application Support/Steam/steamapps"
+    executable = steam / "common" / installed
+    executable.parent.mkdir(parents=True)
+    shutil.copy2(worker, executable)  # A readable image with a UUID of its own.
+    (executable.parents[1] / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleExecutable": executable.name, "CFBundleIdentifier": target.get("bundleIdentifier", "fixture"),
+        "CFBundleShortVersionString": version, "CFBundleVersion": version}))
+    (steam / f"appmanifest_{app_id}.acf").write_text(
+        f'"AppState" {{ "appid" "{app_id}" "installdir" "{Path(installed).parts[0]}" "buildid" "{steam_build}" }}')
+    reply, = worker_exchange(worker, manifest, home, [dict(id="other-build", command=command)])
+    assert reply["ok"], reply
+    page = reply["result"]["workbench"]
+    found = [row["text"]["arguments"] for row in page["currentIssues"] if row["id"] == "unsupportedGame"]
+    named = [] if "contentBuildInfo" in spec["supportedBuild"] else [version]
+    assert found == [[" · ".join([*named, "Steam " + steam_build])]], page["currentIssues"]
+    return page
 
 
 def worker_exchange(worker: Path, manifest: Path, home: Path, requests: list[dict], *, expected=0) -> list[dict]:

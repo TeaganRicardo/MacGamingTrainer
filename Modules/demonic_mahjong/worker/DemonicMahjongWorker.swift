@@ -93,6 +93,10 @@ final class DemonicMahjongWorker: WorkerAdapter {
             issues["launch"] = .init("demonicMahjong.status.notInstalled")
         }
         observed.sessionIssues = issues.isEmpty ? nil : issues
+        let unsupported = target.unsupportedBuild(state)
+        observed.currentIssues = unsupported.map {
+            [.unsupportedGame("demonicMahjong.status.incompatible", installed: $0)]
+        }
         let profile = native.flatMap { $0.profileConsistent ? $0 : nil }
         DemonicMahjongProgression.project(&observed, owner: profile?.profileOwner,
             balances: profile?.currencies, writable: profile?.currencyWritable == true && session.mutationReady)
@@ -131,7 +135,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         session.desiredSettings.project(&observed, status: native, writable: session.mutationReady)
         observed.settings = session.desiredSettings.fields
         if observed.connected && session.hasRestorableSettings(native) { observed.waiting = true }
-        let availability = state == .absent ? target.maintenanceAvailability() : (prepare: false, restore: false)
+        let availability = state == .absent && unsupported == nil ? target.maintenanceAvailability() : (prepare: false, restore: false)
         for (id, enabled) in [("prepare", availability.prepare), ("restore", availability.restore)] {
             observed.controls[id] = .init(issue: enabled ? nil : .init("demonicMahjong.status.maintenanceUnavailable"))
         }

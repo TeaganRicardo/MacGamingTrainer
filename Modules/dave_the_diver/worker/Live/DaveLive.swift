@@ -62,6 +62,7 @@ final class DaveLive {
         }
         if pid == nil {
             payload["preparation"] = direct.observeStoppedPreparation().rawValue
+            payload["unsupportedBuild"] = direct.unsupportedBuild
             payload["canLaunch"] = direct.canLaunch
         }
         guard let pid = pid ?? direct.observedPID else {

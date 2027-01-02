@@ -205,6 +205,7 @@ struct DavePackProjection {
         let restart = evidence.liveRestartRequired || discovery["liveRestartRequired"] as? Bool == true
         let state = evidence.directState
         let prep = discovery["preparation"] as? String ?? "missing"
+        let unsupportedBuild = discovery["unsupportedBuild"] as? String
         let targetIssue = (discovery["targetIssue"] as? [String: Any]).flatMap { row in
             (row["key"] as? String).map { Self.text($0, row["arguments"] as? [String] ?? []) }
         }
@@ -217,6 +218,7 @@ struct DavePackProjection {
             if live { return Self.text("daveTheDiver.status.ready") }
             if let targetIssue { return targetIssue }
             if !running {
+                if unsupportedBuild != nil { return Self.text("daveTheDiver.status.incompatible") }
                 switch prep {
                 case "stock", "prepared": return Self.text("daveTheDiver.status.launchable")
                 case "repair", "conflict": return Self.text("daveTheDiver.status.conflict")
@@ -351,6 +353,7 @@ struct DavePackProjection {
             var control = BackendFields()
             if running { control["issue"] = Self.text("daveTheDiver.status.quitFirst") }
             else if prep == "newer" { control["issue"] = Self.text("host.preparation.error.newerRecord") }
+            else if unsupportedBuild != nil && id == "prepare" { control["issue"] = detail }
             else if prep != "repair" && prep != (id == "prepare" ? "stock" : "prepared") { control["issue"] = detail }
             controls[id] = .object(control)
         }
@@ -368,7 +371,10 @@ struct DavePackProjection {
             current("recovery", "host.backend.error.targetOutcomeUnknown")
         }
         if !evidence.settingsAvailable { current("settingsUnavailable", "daveTheDiver.status.settings") }
-        if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
+        if let unsupportedBuild {
+            issues.append(.object(["id": .string(WorkbenchState.CurrentIssue.unsupportedGameID),
+                                   "text": Self.text("daveTheDiver.status.incompatible", [unsupportedBuild])]))
+        } else if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
         if prep == "newer" { current("preparation", "daveTheDiver.status.newerBackupRecord") }
         var report: BackendFields = ["connected": .bool(connected), "status": Self.text(running ? "host.status.running" : "host.status.notRunning"),
             "detail": detail, "controls": .object(controls), "connectionMode": .string(live ? "attachable" : canLaunch ? "launchOwned" : "offlineOnly"),

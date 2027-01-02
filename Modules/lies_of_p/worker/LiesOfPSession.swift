@@ -405,6 +405,8 @@ struct LiesOfPObservation {
     var preparation: LiesOfPPreparationState = .missing
     var canPrepare = false
     var canRestore = false
+    /// The installed game when it is not the supported build.
+    var unsupportedBuild: String? = nil
     var buildWarnings: [String] = []
     var eventCapabilities: LiesOfPEventCapabilities = []
     var intentCapabilities: LiesOfPEventCapabilities = []

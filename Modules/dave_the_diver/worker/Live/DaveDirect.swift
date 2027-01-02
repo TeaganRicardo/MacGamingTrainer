@@ -48,6 +48,9 @@ final class DaveDirect {
     private(set) var targetIssue: WorkerFailure?
     private(set) var isWarmReady = false
     private(set) var retainedReceiptPending = false
+    /// The installed game when it is not the supported build.
+    private(set) var unsupportedBuild: String?
+    private let build: [String: Any]
     #if canImport(Darwin)
     private var verifiedFile: (lifetime: ProcessLifetime, proof: ExecutableUUIDProof)?
     private var activeTarget: BackendTarget?
@@ -71,6 +74,7 @@ final class DaveDirect {
         probe = try BackendTargetProbe(targetApplication: target)
         steamLaunch = WorkerSteamLaunch(manifest: spec, probe: probe)
         uuid = game
+        self.build = build
         appID = id
         name = process
         bundleID = identifier
@@ -163,12 +167,18 @@ final class DaveDirect {
     // launchable or fallback Steam path is not compatible-install evidence.
     func observeStoppedPreparation() -> PreparationState {
         metricAcquisition = nil
+        unsupportedBuild = nil
         #if canImport(Darwin) && arch(arm64)
         guard let install = installation(verifyUniqueness: true) else { return .missing }
         let preparation = PreparationState(rawValue: makePreparation(install).state.rawValue) ?? .conflict
+        // Repair names its own files. They are no sign of another game version.
+        guard preparation != .repair, preparation != .newer else { return preparation }
+        guard (try? verifyFiles(install.executable)) != nil else {
+            unsupportedBuild = install.build(like: build)
+            return preparation
+        }
         if state == .absent, targetIssue == nil, install.uniqueInstallation,
-           preparation == .stock || preparation == .prepared,
-           (try? verifyFiles(install.executable)) != nil {
+           preparation == .stock || preparation == .prepared {
             metricAcquisition = install.executable.resolvingSymlinksInPath().path
         }
         return preparation

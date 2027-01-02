@@ -11,6 +11,7 @@ struct Hades2DetachedScan {
     private let expectedVersion: String
     private let expectedBuild: String
     private let expectedUUID: String
+    private let supported: [String: Any]
     private(set) var version: String
     private(set) var recovery: [String: Any]?
     private(set) var fields: [String: Any] = [:]
@@ -40,6 +41,7 @@ struct Hades2DetachedScan {
         expectedVersion = bundle
         expectedBuild = steam
         expectedUUID = uuid
+        supported = build
         version = "1." + bundle
         self.recovery = recovery
     }
@@ -67,7 +69,8 @@ struct Hades2DetachedScan {
         var warnings = migrationWarning ? ["hades2.warning.dataMigrationFailed"] : []
         var arguments: [String: [String]] = [:]
         let reported = identity.version
-        if !identity.verified {
+        let unsupported = identity.uuid != expectedUUID ? install.build(like: supported) : nil
+        if !identity.verified && unsupported == nil {
             let key = "hades2.error.unverifiedBuildWarning"
             warnings.append(key)
             arguments[key] = [reported, identity.build ?? "None", identity.uuid]
@@ -82,7 +85,7 @@ struct Hades2DetachedScan {
         recovery = presence.recovery(observing: current?.lifetime)
         fields.merge([
             "pid": pid as Any? ?? NSNull(), "warnings": warnings, "warningArguments": arguments,
-            "steamBuild": identity.build as Any? ?? NSNull(), "runtimeImageRequired": presence.requiresImage(current?.lifetime),
+            "steamBuild": identity.build as Any? ?? NSNull(), "unsupportedBuild": unsupported as Any? ?? NSNull(), "runtimeImageRequired": presence.requiresImage(current?.lifetime),
             "status": recovery != nil && recovery?["outcome"] as? String != "unconfirmed" ? "restart_required" : pid == nil ? "not_running" : "disconnected",
         ]) { _, current in current }
     }

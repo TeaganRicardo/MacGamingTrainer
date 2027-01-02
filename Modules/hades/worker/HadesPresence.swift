@@ -11,6 +11,7 @@ struct HadesPresence {
         let steam: String
         let uuid: String?
         let mismatch: String?
+        let name: String
         let warnings: [String]
     }
 
@@ -47,6 +48,10 @@ struct HadesPresence {
             state["pid"] = pid as Any
             state["version"] = version
             state["releaseMetadataWarnings"] = error ? warnings ?? [] : warnings
+            // An unreadable image proves no other build while the game is closed.
+            state["unsupportedBuild"] = build.flatMap {
+                $0.mismatch != nil && ($0.uuid != nil || status == "incompatible") ? $0.name : nil
+            }
             state["recovery"] = recovery as Any
             let requiresRestart = recovery != nil && recovery?["outcome"] as? String != "unconfirmed" &&
                 (recovery?["outcome"] as? String == "unavailable" ||
@@ -127,7 +132,7 @@ struct HadesPresence {
             let mismatch = uuid == supportedUUID ? nil : "uuid \(uuid ?? "?") != \(supportedUUID)"
             if active != nil { result.warnings = warnings }
             result.build = Build(bundle: install.bundle, selected: active != nil, uniqueInstallation: install.uniqueInstallation, steam: build,
-                                 uuid: uuid, mismatch: mismatch, warnings: warnings)
+                                 uuid: uuid, mismatch: mismatch, name: install.build(like: supportedBuild), warnings: warnings)
         }
         if active != nil && (!exists || result.build?.mismatch != nil) {
             result.status = "incompatible"

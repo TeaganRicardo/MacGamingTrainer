@@ -243,6 +243,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     assert detached["result"]["status"] == "not_running"
     assert detached_controls["health"]["preEntry"]["phase"] == "awaitingOwner"
     assert "value" not in detached_controls["health"] and "preEntry" not in detached_controls["rerolls"]
+    def reported(home, manifest):
+        page = invoke(home, host, [{"id": "closed", "command": "status"}], module=manifest)["replies"][0]["result"]["workbench"]
+        return [row["text"] for row in page.get("currentIssues", []) if row["id"] == "unsupportedGame"]
+
+    other_pack = renamed.with_name("other-build-pack.json")
+    other_pack.write_text(json.dumps(dict(
+        metric_metadata, supportedBuild=dict(metadata["supportedBuild"], uuid="00000000-0000-0000-0000-000000000000"))))
+    assert reported(home, metric_manifest) == [] and reported(unreadable, other_pack) == []
+    assert reported(home, other_pack) == [{"key": "hades.error.unsupportedBuild", "arguments": ["Steam synthetic"]}]
     check_worker_session(root, launcher, invoke, metric_manifest=metric_manifest)
     print("hades_worker_catalog_ok")
 

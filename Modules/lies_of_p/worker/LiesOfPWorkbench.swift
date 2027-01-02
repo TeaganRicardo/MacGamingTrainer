@@ -267,6 +267,9 @@ extension LiesOfPObservation {
         // Core follows a newly available runtime. Once connected, Refresh
         // reads the current player without acquiring a second native lease.
         switch state {
+        case _ where unsupportedBuild != nil:
+            report["currentIssues"] = .array([.object(["id": .string(WorkbenchState.CurrentIssue.unsupportedGameID),
+                "text": WorkbenchState.Text("liesOfP.status.detail.incompatible", arguments: [unsupportedBuild!]).field])])
         case .restartRequired:
             // Core recognizes this shared issue and suppresses it when its own
             // process fence already presents the same blocker. The detailed

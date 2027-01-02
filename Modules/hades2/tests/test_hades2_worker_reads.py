@@ -331,6 +331,20 @@ def check_metric_existing_process(root):
         token = awaiting(stopped)
         assert awaiting(first_pid) == token and awaiting(verified_pid) == token
         assert all("preEntry" not in row["health"] for row in (replaced, scanned))
+
+        # Another image is another build. Its closed page says so, and offers no signature for it.
+        other = dict(manifest, supportedBuild=dict(supported, uuid="00000000-0000-0000-0000-000000000000"))
+        for declared, issues in ((manifest, []), (other, [f"{supported['bundleVersion']} · Steam {supported['steamBuildID']}"])):
+            config.write_text(json.dumps(declared))
+            frames.write_text("[{}]")
+            (root / "requests.json").write_text(json.dumps([dict(id="0", command="scan", params={})]))
+            reply, = run(root, "swift", journey="hades2.declared_metric_first_process")
+            page = reply["result"]["workbench"]
+            assert [row["text"]["arguments"][0] for row in page.get("currentIssues", [])
+                    if row["id"] == "unsupportedGame"] == issues, page["currentIssues"]
+            assert ("issue" in page["controls"]["prepareSigning"]) == bool(issues)
+            assert "issue" not in page["controls"]["restoreSigning"], page["controls"]["restoreSigning"]
+            assert "unverifiedBuild" not in json.dumps(page.get("currentIssues", [])), page["currentIssues"]
     finally:
         marker.unlink(missing_ok=True)
         frames.unlink(missing_ok=True)

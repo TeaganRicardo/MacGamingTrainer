@@ -62,7 +62,7 @@
     "liesOfP.status.detail.notRunning": "Launch the game normally through Steam or from here. Live controls require a compatible connection signature; the Trainer’s Prepare Debug Signature action is optional.",
     "liesOfP.status.detail.launching": "Waiting for the game to start.",
     "liesOfP.status.detail.signatureRequired": "Quit the game and use “Prepare Debug Signature”, or use an independently prepared compatible connection signature. Then launch normally through Steam.",
-    "liesOfP.status.detail.incompatible": "This game build cannot use live controls with this pack. Check Diagnostics for the supported version.",
+    "liesOfP.status.detail.incompatible": "This game build cannot use live controls with this pack. See Current Issues.",
     "liesOfP.status.detail.available": "Connect to read the current character and apply your selected settings.",
     "liesOfP.status.detail.restartRequired": "We couldn’t confirm whether an earlier change took effect. You can still edit local settings. Restart the game to resume live changes.",
     "liesOfP.status.detail.connected": "Connected to the current character.",

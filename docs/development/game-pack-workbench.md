@@ -163,7 +163,7 @@ Observation and successful control/session/`load_profile` replies carry the comp
 | `status`, `detail` | Connection card text/reason |
 | `waiting`, `scene`, `settings` | Lifecycle below |
 | `lists` | Shared choices by name |
-| `currentIssues` | Persistent issues `[{id,text,title?}]` |
+| `currentIssues` | Persistent issues `[{id,text,title?}]`. Id `unsupportedGame` (`CurrentIssue.unsupportedGame`): the installed or running game is not the supported build, also while it is closed. Its first argument is that build; Core shows its own text with both builds and a link to the modules |
 | `notice` | `{text,tone}` for this action; `success`, `information`, `warning` (only warning shown on failure) |
 | `shortcutFeedback` | Shortcut outcome |
 | `connectionMode`, `sessionIssues` | With `session.observedReadiness` only |

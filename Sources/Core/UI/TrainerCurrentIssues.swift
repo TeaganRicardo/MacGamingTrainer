@@ -6,11 +6,25 @@ package struct TrainerCurrentIssue: Identifiable, Equatable {
     package let id: String
     package let text: TrainerTextToken
     let title: TrainerTextToken?
+    /// A newer game module may solve it.
+    let offersModules: Bool
 
-    package init(id: String, text: TrainerTextToken, title: TrainerTextToken? = nil) {
+    package init(id: String, text: TrainerTextToken, title: TrainerTextToken? = nil, offersModules: Bool = false) {
         self.id = id
         self.text = text
         self.title = title
+        self.offersModules = offersModules
+    }
+}
+
+/// Where the player gets the App and the game modules.
+struct TrainerDownloadsLink: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    private static let page = URL(string: "https://github.com/TeaganRicardo/MacGamingTrainer#download")!
+
+    var body: some View {
+        Link(localization.localized("host.modules.get"), destination: Self.page)
+            .help(Self.page.absoluteString)
     }
 }
 
@@ -97,6 +111,7 @@ struct TrainerFeedbackDetails: View {
                             Text(localization.string(issue.text))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
+                            if issue.offersModules { TrainerDownloadsLink() }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
