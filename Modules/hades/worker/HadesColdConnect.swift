@@ -106,6 +106,7 @@ final class HadesColdConnect {
         enum Reason: String {
             case invalidValue, staleRoom, staleDoor, staleTrait, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
             case resourcesNotReady, traitSlotOccupied, traitWeaponRequired, cancelledBeforeStart
+            case forceEquipmentUnavailable
             case chamberObjectExists, chamberObjectPlacement, chamberObjectData
             case sellDataUnavailable, sellScreenBusy
         }
@@ -324,7 +325,7 @@ final class HadesColdConnect {
             let retainsOwner: Bool
             switch refusal.reason {
             case .invalidValue, .unsupportedTrait, .cancelledBeforeStart, .traitSlotOccupied, .traitWeaponRequired,
-                 .sellDataUnavailable, .sellScreenBusy:
+                 .forceEquipmentUnavailable, .sellDataUnavailable, .sellScreenBusy:
                 retainsOwner = true
             case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable,
                  .resourcesNotReady, .runtimeNotReady, .chamberObjectExists, .chamberObjectPlacement,

@@ -232,7 +232,8 @@ final class HadesWorker: WorkerAdapter {
         case .lockVital, .lockResource, .lockRerolls, .setValue, .setResource, .gainResource,
              .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
              .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence,
-             .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait, .addChaosPair, .openSellTraits:
+             .addTrait, .updateTrait, .removeTrait, .setTraitUses, .expireTrait, .refreshTrait, .addChaosPair,
+             .applyAspect, .openSellTraits:
             guard let session else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
             return try change(session, action: action, params: params, id: requestID)
         default:

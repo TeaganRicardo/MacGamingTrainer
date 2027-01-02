@@ -173,10 +173,57 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["value"] as? Int, 1)
         XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["inputEnabled"] as? Bool, false)
 
+        // Each weapon heads its own Aspects, which are applied and never acquired.
+        XCTAssertEqual((sources.last?["title"] as? [String: Any])?["key"] as? String, "hades.aspect")
+        let aspects = try XCTUnwrap(lists[exact[sources.last!["id"] as! String]!["list"] as! String])
+        let weapons = Dictionary(grouping: aspects) { ($0["sectionNames"] as! [String: String])["en"]! }
+        XCTAssertEqual(weapons.mapValues(\.count), ["Stygian Blade": 4, "Eternal Spear": 4, "Shield of Chaos": 4,
+                                                    "Heart-Seeking Bow": 4, "Twin Fists": 4, "Adamant Rail": 4])
+        XCTAssertEqual(aspects.first { $0["id"] as? String == "SwordConsecrationTrait" }?["names"] as? [String: String],
+                       ["en": "Aspect of Arthur", "zh-CN": "亚瑟形态"])
+        XCTAssertEqual(levels["SwordConsecrationTrait"]?["inputEnabled"] as? Bool, false)
+        func aspectState(_ report: [String: Any], _ id: String) throws -> (warned: [String], exact: [String: Any], apply: [String: Any]) {
+            let rows = try XCTUnwrap((report["lists"] as? [String: [[String: Any]]])?["exact:aspect"])
+            let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+            func action(_ name: String) -> [String: Any] {
+                (controls[name]?["subjectActions"] as? [String: [String: Any]])?[id] ?? [:]
+            }
+            return (rows.filter { ($0["warnings"] as? [[String: Any]])?.first?["key"] as? String == "hades.warning.aspectUnsuited" }
+                .map { $0["id"] as! String }.sorted(), action("acquireExact"), action("applyAspect"))
+        }
+        let detachedAspect = try aspectState(report, "SwordConsecrationTrait")
+        XCTAssertEqual(detachedAspect.warned, [])
+        XCTAssertEqual(detachedAspect.exact["hidden"] as? Bool, true)
+        XCTAssertEqual((detachedAspect.apply["button"] as? [String: Any])?["key"] as? String, "hades.forceEquip")
+        XCTAssertNil(detachedAspect.apply["hidden"])
+        let detachedBoon = try aspectState(report, "AphroditeWeaponTrait")
+        XCTAssertNil(detachedBoon.exact["hidden"])
+        XCTAssertEqual(detachedBoon.apply["hidden"] as? Bool, true)
+        XCTAssertEqual(initial["applyAspect"]?["allowedSubjects"] as? [String], [])
+
         receipt["connected"] = true
         receipt["heroReady"] = true
         receipt["pid"] = 42
         receipt["target"] = ["heroId": "hero-A"]
+        // The mark follows what the Hero holds, and no mark takes a choice away.
+        func held(_ name: String) -> [String: Any] {
+            ["instanceId": name, "name": name, "rarity": "Common", "level": 1, "canRemove": true, "limitation": ""]
+        }
+        for (name, expected) in [("SwordHeavySecondStrikeTrait", ["SwordConsecrationTrait"]),
+                                 ("FistSpecialFireballTrait", ["FistDetonateTrait", "FistVacuumTrait"]),
+                                 ("ZeusRangedTrait", ["ShieldLoadAmmoTrait"]),
+                                 ("ShieldLoadAmmo_ZeusRangedTrait",
+                                  ["ShieldBaseUpgradeTrait", "ShieldRushBonusProjectileTrait", "ShieldTwoShieldTrait"]),
+                                 ("ZeusWeaponTrait", [])] {
+            receipt["traits"] = [held("SwordBaseUpgradeTrait"), held(name)]
+            packTraits.add(to: &report, receipt: receipt, observedPID: 42)
+            try checkReceipt(report)
+            XCTAssertEqual(try aspectState(report, name).warned, expected, name)
+            let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+            XCTAssertEqual((controls["applyAspect"]?["allowedSubjects"] as? [String])?.count, 24, name)
+            XCTAssertEqual(controls["applyAspect"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "hero-A"]])
+            XCTAssertFalse((controls["acquireExact"]?["allowedSubjects"] as? [String] ?? []).contains("SwordConsecrationTrait"))
+        }
         let a: [String: Any] = ["instanceId": "one", "name": "AmmoReclaimTrait", "rarity": "Common",
             "level": 2, "canEdit": true, "canRemove": true, "remainingUses": 4, "canSetUses": true, "limitation": ""]
         let b: [String: Any] = ["instanceId": "two", "name": "AmmoReclaimTrait", "rarity": "Rare",

@@ -53,6 +53,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     for language in ("en", "zh-CN"):
         name = f"hades.{language}.json"
         shutil.copy2(MODULE / "presentation/Localization" / name, root / name)
+    (root / "backend").mkdir()
+    shutil.copyfile(resident_asset(), root / "backend/runtime.lua")
     observed = read_observations()
     raw = [row["receipt"] for row in observed]
     # A stale configure reply is not a fresh status, even with a current request ID.
@@ -65,9 +67,11 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         runtime / "WorkbenchState.swift", backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
+        backend / "Mailbox/LuaLiteral.swift", backend / "Save/SaveFiles.swift",
         binding, MODULE / "worker/HadesPackReadings.swift", MODULE / "worker/HadesPreferences.swift",
         MODULE / "worker/HadesCatalog.swift", MODULE / "worker/HadesColdConnect.swift",
         MODULE / "worker/HadesResidentScene.swift", MODULE / "worker/HadesTraitEdit.swift",
+        MODULE / "worker/HadesEquipment.swift", MODULE / "worker/HadesResidentProgram.swift",
         FIXTURES / "ResidentScene.swift", "-o", binary,
     ], check=True, timeout=90)
     # The same binary also accepts independent fixtures, without any legacy Python imports.

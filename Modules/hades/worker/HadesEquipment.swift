@@ -38,7 +38,7 @@ extension HadesColdConnect {
             return try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
                 validate: { $0.scene == "run" && $0.fields["canOpenSellTraits"] as? Bool == false },
                 dispatch: { try exchange($0, .submit(action, values)) })
-        case .addTrait, .addChaosPair:
+        case .addTrait, .addChaosPair, .applyAspect:
             edit = try HadesTraitEdit(grant: action, params: params, previous: previous, catalog: catalog)
         case .updateTrait, .removeTrait, .expireTrait, .setTraitUses, .refreshTrait:
             edit = try HadesTraitEdit(action, params: params, previous: previous, catalog: catalog)
@@ -112,6 +112,7 @@ extension HadesColdConnect {
                     case "hades.error.staleTrait": reason = .staleTrait
                     case "hades.error.traitWeaponRequired": reason = .traitWeaponRequired
                     case "hades.error.traitSlotOccupied": reason = .traitSlotOccupied
+                    case "hades.error.forceEquipmentUnavailable": reason = .forceEquipmentUnavailable
                     case "hades.error.unsupportedTrait": reason = .unsupportedTrait
                     case "hades.error.invalidValue": reason = .invalidValue
                     default: throw unknown

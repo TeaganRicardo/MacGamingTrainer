@@ -11,7 +11,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = MODULE_ROOT / 'data/catalog.json'
-SCRIPTS = ('WeaponSets.lua', 'TraitData.lua', 'LootData.lua', 'GiftData.lua', 'StoreData.lua', 'NPCData.lua')
+SCRIPTS = ('WeaponSets.lua', 'TraitData.lua', 'LootData.lua', 'GiftData.lua', 'StoreData.lua', 'WeaponUpgradeData.lua', 'NPCData.lua')
 RESOURCE_TEXT_IDS = {
     'MetaPoints': 'MetaPoint', 'Gems': 'Gem', 'LockKeys': 'LockKey',
     'GiftPoints': 'GiftPoint', 'SuperGems': 'SuperGem',
@@ -106,6 +106,44 @@ for name, trait in pairs(TraitData) do
 end
 for _, name in ipairs(GiftOrdering) do
   add(name, inherited(name, 'Slot') == 'Assist' and 'companion' or 'keepsake', 'GiftOrdering')
+end
+-- GetWeaponUpgradeTrait reads the same two fields. IsGameStateEligible reads
+-- the four trait requirements, so those name what the game never pairs.
+local function contains(list, value)
+  for _, item in ipairs(list or {}) do if item == value then return true end end
+end
+local allAspects, unsuited = {}, {}
+for weapon, upgrades in pairs(WeaponUpgradeData) do
+  for _, upgrade in ipairs(upgrades) do
+    local name = upgrade.TraitName or upgrade.RequiredInvestmentTraitName
+    allAspects[name] = weapon
+    unsuited[name] = {}
+  end
+end
+for name, entry in pairs(entries) do
+  if entry.kind == 'boon' or entry.kind == 'hammer' then
+    local excluded, excludedList = inherited(name, 'RequiredFalseTrait'), inherited(name, 'RequiredFalseTraits')
+    local needs = {}
+    local required = inherited(name, 'RequiredTrait')
+    if required then needs[#needs + 1] = { required } end
+    needs[#needs + 1] = inherited(name, 'RequiredOneOfTraits')
+    for aspect, weapon in pairs(allAspects) do
+      local bad = excluded == aspect or contains(excludedList, aspect)
+      for _, list in ipairs(needs) do
+        -- Only a need that another Aspect of this weapon meets is lost by a change.
+        local same, others = false, false
+        for _, item in ipairs(list) do
+          if allAspects[item] == weapon then same = true elseif not allAspects[item] then others = true end
+        end
+        if same and not others and not contains(list, aspect) then bad = true end
+      end
+      if bad then unsuited[aspect][name] = true end
+    end
+  end
+end
+for name, weapon in pairs(allAspects) do
+  add(name, 'aspect', weapon)
+  entries[name].unsuited = unsuited[name]
 end
 local traitTextIds = {}
 for name, trait in pairs(TraitData) do
@@ -273,6 +311,8 @@ def generate(content, lua):
             'rarities': rarities, 'supportsLevel': trait['supportsLevel'],
             'isDuo': trait['isDuo'], 'slot': trait['slot'],
             **({'acquirable': False} if trait['kind'] == 'curse' else {}),
+            # The game never offers these boons and Hammer upgrades with this Aspect.
+            **({'unsuitedTraits': sorted(trait['unsuited'])} if trait['kind'] == 'aspect' else {}),
             'sourceGroupNames': source_group_names,
         })
     resources = []
@@ -303,7 +343,7 @@ def generate(content, lua):
         'sourceEvidence': {
             'files': {path.relative_to(content).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(paths)},
-            'method': 'Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.',
+            'method': 'Native LootData reward pools, TrialUpgrade permanent/temporary pairs, StoreData root ownership (RoomShop), NPCData PatroclusBuff choices, BouldyBlessing inheritance (NPC_Bouldy_01) and GiftOrdering; WeaponUpgradeData Aspects per weapon, with the boons and Hammer upgrades whose RequiredTrait, RequiredOneOfTraits, RequiredFalseTrait or RequiredFalseTraits never pair them; TraitData.IsDuoBoon and native bilingual HelpText/MiscText source headings.',
             'dataLoadContext': 'Data chunks only; NPCData loads only PresetEventArgs before UnitSetData.NPCs. Unrelated Color, voice-line, GameData and ConstantsData tables are empty during extraction.',
             'descriptionValues': 'Native text templates; runtime numeric substitutions are shown as ellipses.',
         }, 'entries': entries, 'resources': resources, 'traitNames': trait_names, 'traitDescriptions': trait_descriptions}

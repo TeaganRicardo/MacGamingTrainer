@@ -117,7 +117,7 @@ def catalog_cases(identity, catalog, hello, detached):
     cases = [(request("hi", "hello"), independent_reply(identity, "hi", hello))]
     queries = [{}, {"language": "en"}]
     queries.extend({"kind": kind} for kind in
-                   ("boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"))
+                   ("boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion", "aspect"))
     queries.extend({"query": query, **({"language": "en"} if query == "宙斯 闪电攻击" else {})} for query in SEARCH_IDS)
     for i, params in enumerate(queries):
         rid = str(i)

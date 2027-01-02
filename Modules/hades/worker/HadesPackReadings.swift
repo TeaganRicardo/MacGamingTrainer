@@ -8,11 +8,11 @@ enum HadesPackReadings {
     /// Only immutable pack definitions can be shared between replies. Action
     /// bindings, allowed subjects and current effects come from each receipt.
     struct CatalogWireValues {
-        private let lists: BackendValue
+        private let lists: BackendFields
         private let inputs: BackendFields
 
         init(_ traits: HadesPackTraitCatalog) throws {
-            lists = try BackendValue(traits.lists)
+            lists = try traits.lists.mapValues(BackendValue.init)
             inputs = try traits.acquisitionInputs.mapValues(BackendValue.init)
         }
 
@@ -29,7 +29,8 @@ enum HadesPackReadings {
             func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
                 var body = reply.payload
                 guard var report = body.removeValue(forKey: "workbench") as? Fields,
-                      report.removeValue(forKey: "lists") != nil,
+                      let lists = report.removeValue(forKey: "lists") as? [String: [Fields]],
+                      let aspects = lists[HadesPackTraitCatalog.aspectList],
                       let controls = report.removeValue(forKey: "controls") as? [String: Fields] else {
                     return try reply.wireResponse.encode(id: id, identity: identity)
                 }
@@ -37,7 +38,8 @@ enum HadesPackReadings {
                 var workbench = try report.mapValues(BackendValue.init)
                 let live = try controls.filter { catalog.inputs[$0.key] == nil }.mapValues(BackendValue.init)
                 workbench["controls"] = .object(catalog.inputs.merging(live) { _, current in current })
-                workbench["lists"] = catalog.lists
+                let held = [HadesPackTraitCatalog.aspectList: try BackendValue(aspects)]
+                workbench["lists"] = .object(catalog.lists.merging(held) { _, current in current })
                 fields["workbench"] = .object(workbench)
                 return try TypedWorkerReply(body: fields, target: .init(evidence: reply.target))
                     .encode(id: id, identity: identity)
@@ -88,7 +90,7 @@ enum HadesPackReadings {
         // has been verified and acknowledged by HadesWorkerSession.change.
         case "cancel_world_exit", "cancel_world_occurrence",
              "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits",
-             "gain_resource", "add_trait", "update_trait", "remove_trait", "set_trait_level", "set_trait_rarity",
+             "gain_resource", "add_trait", "apply_aspect", "update_trait", "remove_trait", "set_trait_level", "set_trait_rarity",
              "set_trait_uses", "expire_trait", "refresh_trait", "add_chaos_pair":
             return "completed"
         case "load_profile":

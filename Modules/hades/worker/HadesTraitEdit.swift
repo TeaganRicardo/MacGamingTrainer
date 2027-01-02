@@ -192,19 +192,19 @@ extension HadesTraitEdit {
     }
 
     /// Selection and rank changes both re-equip through a fresh physical
-    /// instance. The opposite slot must still belong to its previous owner.
+    /// instance. The other slots must still belong to their previous owners.
     private static func equipment(_ before: Index, kind: String, name: String, rarity: String,
                                   catalog: HadesCatalog) throws -> (String?, (Index) -> Bool) {
-        func slot(_ rows: Index, _ slot: String) -> Index {
+        func slots(_ rows: Index, _ kinds: [String]) -> Index {
             rows.filter { _, row in
-                guard let id = row["name"] as? String else { return false }
-                return catalog.traitEntry(id)?["kind"] as? String == slot
+                guard let id = row["name"] as? String, let slot = catalog.traitEntry(id)?["kind"] as? String else { return false }
+                return kinds.contains(slot)
             }
         }
-        let other = kind == "keepsake" ? "companion" : "keepsake"
-        let previous = slot(before, kind)
-        let sibling = slot(before, other)
-        guard previous.count <= 1, sibling.count <= 1, let groups = membership(before),
+        let others = ["keepsake", "companion"].filter { $0 != kind }
+        let previous = slots(before, [kind])
+        let sibling = slots(before, others)
+        guard previous.count <= 1, sibling.count <= others.count, let groups = membership(before),
               previous.keys.allSatisfy({ groups[$0]?.count == 1 }), sibling.keys.allSatisfy({ groups[$0]?.count == 1 }) else {
             throw WorkerFailure("runtime_not_ready", "hades.error.unsupportedTrait")
         }
@@ -213,14 +213,14 @@ extension HadesTraitEdit {
             $0["name"] as? String == name && $0["rarity"] as? String == rarity
         }?["instanceId"] as? String
         return (noOp, { after in
-            let selected = slot(after, kind)
-            let preserved = slot(after, other)
+            let selected = slots(after, [kind])
+            let preserved = slots(after, others)
             guard selected.count == 1, let (id, item) = selected.first,
                   item["name"] as? String == name, item["rarity"] as? String == rarity,
                   let current = membership(after), let members = current[id], members.count == 1,
                   preserved.keys == sibling.keys else { return false }
             // The ID already binds the name and member list. Cooldowns and
-            // counters in the opposite slot may advance while a grant yields.
+            // counters in the other slots may advance while a grant yields.
             for (key, row) in sibling {
                 guard let rank = row["rarity"] as? String, preserved[key]?["rarity"] as? String == rank else { return false }
             }
@@ -267,11 +267,12 @@ extension HadesTraitEdit {
          catalog: HadesCatalog) throws {
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         let pair = action == .addChaosPair
-        guard action == .addTrait || pair,
+        let aspect = action == .applyAspect
+        guard action == .addTrait || pair || aspect,
               let name = params[pair ? "blessing" : "trait"] as? String, let entry = catalog.traitEntry(name),
-              let kind = entry["kind"] as? String, entry["acquirable"] as? Bool != false,
+              let kind = entry["kind"] as? String, (kind == "aspect") == aspect, entry["acquirable"] as? Bool != false,
               let rarity = params["rarity"] as? String, (entry["rarities"] as? [String])?.contains(rarity) == true,
-              let count = try? HadesPreferences.number(params[pair ? "encounters" : "level"], 1...100, integral: true)
+              let count = aspect ? 1 : try? HadesPreferences.number(params[pair ? "encounters" : "level"], 1...100, integral: true)
         else { throw invalid }
         guard let before = Self.index(previous.fields["traits"]) else {
             throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
@@ -280,9 +281,9 @@ extension HadesTraitEdit {
             guard let other else { return false }
             return NSDictionary(dictionary: row).isEqual(NSDictionary(dictionary: other))
         }
-        if !pair && (kind == "keepsake" || kind == "companion") {
+        if !pair && (kind == "keepsake" || kind == "companion" || aspect) {
             guard count == 1 else { throw invalid }
-            values = ["trait": name, "rarity": rarity, "level": 1]
+            values = aspect ? ["trait": name, "rarity": rarity] : ["trait": name, "rarity": rarity, "level": 1]
             (noOpOwner, matches) = try Self.equipment(before, kind: kind, name: name, rarity: rarity, catalog: catalog)
             return
         }
