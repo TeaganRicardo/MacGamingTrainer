@@ -105,6 +105,70 @@
       "sha256": "f7a0179faf8470d44f74bc250b036af2024076547b7fe06dc7881ac164d1d665",
       "bytes": 1879200,
       "fourColumnSectionEn760": "values"
+    },
+    {
+      "id": "dave_the_diver",
+      "version": "1.0.2",
+      "tag": "pack-dave_the_diver-v1.0.2",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-dave_the_diver-1.0.2-dbf5b2d4.zip",
+      "sha256": "e87c3a4edbe51944a69866c11229a859642adf800ddf55d4dea2f2f8f643f6d0",
+      "bytes": 913428
+    },
+    {
+      "id": "deadcells",
+      "version": "1.0.2",
+      "tag": "pack-deadcells-v1.0.2",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-deadcells-1.0.2-dbf5b2d4.zip",
+      "sha256": "5dcea20904705529dd8d85b612075d5cf860a0f2188eee73fa5a28e2e152cea3",
+      "bytes": 1567594
+    },
+    {
+      "id": "demonic_mahjong",
+      "version": "1.0.1",
+      "tag": "pack-demonic_mahjong-v1.0.1",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-demonic_mahjong-1.0.1-dbf5b2d4.zip",
+      "sha256": "aa50f110db0764377c42597e15164e0f9935fece6a149abd27678266827539f9",
+      "bytes": 2481954
+    },
+    {
+      "id": "hades",
+      "version": "1.0.2",
+      "tag": "pack-hades-v1.0.2",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-hades-1.0.2-dbf5b2d4.zip",
+      "sha256": "c9da2502915501851eec2fa3835fcdb120ca16aa126eb625011e40a4ffe566b0",
+      "bytes": 2540977
+    },
+    {
+      "id": "hades2",
+      "version": "1.0.2",
+      "tag": "pack-hades2-v1.0.2",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-hades2-1.0.2-dbf5b2d4.zip",
+      "sha256": "f1ab96c4f3e5f88a7a46a9f5e443b9097645c791690237cdbf439e1eac1c812d",
+      "bytes": 2419447
+    },
+    {
+      "id": "lies_of_p",
+      "version": "1.1.2",
+      "tag": "pack-lies_of_p-v1.1.2",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-lies_of_p-1.1.2-dbf5b2d4.zip",
+      "sha256": "f819d1a24c1dc006de1a80b5b0dbfc7588ef10d01d45b7afe9fd6484b9821bb4",
+      "bytes": 1876719,
+      "fourColumnSectionEn760": "values"
+    },
+    {
+      "id": "vampire_survivors",
+      "version": "1.0.0",
+      "tag": "pack-vampire_survivors-v1.0.0",
+      "revision": "dbf5b2d44d9672405c963678f0e124a63dff52c0",
+      "asset": "MacGamingTrainer-vampire_survivors-1.0.0-dbf5b2d4.zip",
+      "sha256": "6b9395b599422d424a9da438d481cd0d223d3d004fc7958267686161b11817dd",
+      "bytes": 2410449
     }
   ]
 }

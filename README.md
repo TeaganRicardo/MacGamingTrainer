@@ -6,16 +6,18 @@ MacGamingTrainer is a native macOS trainer host with game-specific modules. The 
 
 For the independent product, download the Core App and the packs you want from [GitHub Releases](https://github.com/TeaganRicardo/MacGamingTrainer/releases). The App contains no game Workers.
 
-| Product | First independent release tag |
+| Product | Current release |
 | --- | --- |
-| Core App | [v0.7.0 (build 13)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.7.0) |
-| Hades II | [pack-hades2-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades2-v1.0.0) |
-| Hades | [pack-hades-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades-v1.0.0) |
-| Dead Cells | [pack-deadcells-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-deadcells-v1.0.0) |
-| DAVE THE DIVER | [pack-dave_the_diver-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-dave_the_diver-v1.0.0) |
-| Lies of P | [pack-lies_of_p-v1.1.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-lies_of_p-v1.1.0) |
+| Core App | [Latest Core (v0.7.2, build 15)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/latest) |
+| Hades II | [pack-hades2-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades2-v1.0.2) |
+| Hades | [pack-hades-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades-v1.0.2) |
+| Dead Cells | [pack-deadcells-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-deadcells-v1.0.2) |
+| DAVE THE DIVER | [pack-dave_the_diver-v1.0.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-dave_the_diver-v1.0.2) |
+| Lies of P | [pack-lies_of_p-v1.1.2](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-lies_of_p-v1.1.2) |
+| Demonic Mahjong | [pack-demonic_mahjong-v1.0.1](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-demonic_mahjong-v1.0.1) |
+| Vampire Survivors | [pack-vampire_survivors-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-vampire_survivors-v1.0.0) |
 
-These tags are the first independent release set; a product is available only once its Release has been published. Core remains the repository's latest release. Game Packs can receive later versions independently. All five require a compatible Core (first release: 0.7.0), Apple silicon and macOS 26.0 or later. The earlier [v0.6.1 build 12](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.6.1) is a separate historical App with four games bundled and cannot install the new standalone Packs.
+Core remains the repository's latest release. Game Packs are released independently. The versions above require Core 0.7.2 or later, Apple silicon and macOS 26.0 or later.
 
 1. Download each ZIP and its matching `.sha256` file from the same Release. In the download directory, run `shasum -a 256 -c NAME.zip.sha256` and check that it reports OK.
 2. Open the ZIPs in Finder. Start the extracted Core App, then drop each extracted `.pack` folder onto its window. Do not drop the ZIP itself.
@@ -26,6 +28,21 @@ The App and packs are ad-hoc signed, not Developer ID notarized. macOS may ask f
 Core and packs ship Swift/native Workers only, with no Python runtime or LLDB client. Python remains in test and maintenance tooling. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
 An unconfirmed game change is never blindly repeated. The trainer retains its original evidence and keeps independently available operations usable. Disconnect and Disable All remain available for local release or clearing enable settings, even if game-side cleanup cannot be confirmed. Restart a game when its actual connection or affected operation requires it, not merely because a previous change is uncertain.
+
+### Release history
+
+The first independent Core and five Pack releases remain available for historical compatibility.
+
+| Product | First independent release tag |
+| --- | --- |
+| Core App | [v0.7.0 (build 13)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.7.0) |
+| Hades II | [pack-hades2-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades2-v1.0.0) |
+| Hades | [pack-hades-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades-v1.0.0) |
+| Dead Cells | [pack-deadcells-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-deadcells-v1.0.0) |
+| DAVE THE DIVER | [pack-dave_the_diver-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-dave_the_diver-v1.0.0) |
+| Lies of P | [pack-lies_of_p-v1.1.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-lies_of_p-v1.1.0) |
+
+The earlier [v0.6.1 build 12](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.6.1) is a separate historical App with four games bundled and cannot install the new standalone Packs.
 
 ## Hades II
 
