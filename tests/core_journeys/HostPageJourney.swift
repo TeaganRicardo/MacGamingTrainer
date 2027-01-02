@@ -2025,17 +2025,31 @@ private func verifyHostTemplateResolution() {
 }
 
 /// Backup summaries have distinct, readable lines even when their display labels
-/// repeat, and the omission marker is a separate localized line.
+/// repeat. The localized omission explanation and a legacy literal "+2" stay distinct.
 @MainActor
 private func verifyBackupSummaryPresentation() {
     let first = "Slot 0: 12,345,678,901,234 · Complete summary"
     let second = "Slot 0: 98,765"
-    let third = "Slot 1: 42"
-    let details = [first, second, third, "+2"]
+    let third = "+2"
+    final class Values: ObservableObject {
+        @Published var includesOmission = true
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @EnvironmentObject private var localization: TrainerLocalizationStore
+        let details: [String]
+
+        var body: some View {
+            let marker = localization.language == .zhCN ? "另有 2 条摘要未显示" : "2 additional summaries omitted"
+            TrainerSaveBackupDetails(details: values.includesOmission ? details + [marker] : details)
+                .frame(width: 160)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    let values = Values()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
-    let host = NSHostingView(rootView: TrainerSaveBackupDetails(details: details)
-        .environmentObject(localization).frame(width: 160)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+    let host = NSHostingView(rootView: Panel(values: values, details: [first, second, third])
+        .environmentObject(localization))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 220, height: 240),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -2043,23 +2057,23 @@ private func verifyBackupSummaryPresentation() {
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
 
-    func expect(_ marker: String) {
-        let expected = ["1. " + first, "2. " + second, "3. " + third, marker]
-        check(TrainerSaveBackupDetails.displayLines(details, localization: localization) == expected,
-              "backup summary lost its distinct entries or omission count")
-        waitWindow(host, message: "all four backup summary lines remain visible and accessible") {
+    func expect(_ expected: [String], absent: String? = nil) {
+        waitWindow(host, message: "every backup summary line remains visible and accessible verbatim") {
             let frames = expected.compactMap { namedNativeControl(host, role: "AXStaticText", name: $0)?.frame }
-            guard frames.count == 4, frames[0].height > frames[1].height else { return false }
+            guard frames.count == expected.count, frames[0].height > frames[1].height else { return false }
+            if let absent, namedNativeControl(host, role: "AXStaticText", name: absent) != nil { return false }
             return zip(frames, frames.dropFirst()).allSatisfy {
                 abs($0.0.midY - $0.1.midY) >= ($0.0.height + $0.1.height) / 2 - 1
             }
         }
     }
-    expect("2 additional summaries omitted")
-    check(TrainerSaveBackupDetails.displayLines([first, "+1"], localization: localization)
-          == [first, "1 additional summary omitted"], "singular omission changed a complete value")
+    expect([first, second, third, "2 additional summaries omitted"])
     localization.language = .zhCN
-    expect("另有 2 条摘要未显示")
+    expect([first, second, third, "另有 2 条摘要未显示"], absent: "2 additional summaries omitted")
+    values.includesOmission = false
+    // In an older backup the final detail can be literal text. Its spelling
+    // alone must not create an omission explanation.
+    expect([first, second, third], absent: "另有 2 条摘要未显示")
 }
 
 @MainActor
