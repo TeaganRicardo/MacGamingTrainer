@@ -41,6 +41,7 @@
 "host.language.zhCN" = "Simplified Chinese";
 "host.language.en" = "English";
 "host.saveManagement" = "Save Management";
+"host.connect.approval" = "Still connecting. If macOS asks to allow debugging, approve it within a minute.";
 "host.connectGame" = "Connect Game";
 "host.disconnectGame" = "Disconnect Game";
 "host.connected" = "Connected";
@@ -49,6 +50,8 @@
 "host.restartBackend" = "Restart Backend";
 "host.more" = "More";
 "host.value" = "Value";
+"host.metric.currentValue" = "{0}, Current Value";
+"host.metric.maximumValue" = "{0}, Maximum Value";
 "host.percent.legacyFactor" = "Enter {0}% instead of a multiplication factor.";
 "host.percent.invalid" = "Enter a valid percentage.";
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";
@@ -134,8 +137,13 @@
 "host.profile.exportOriginal" = "Export Original";
 "host.profile.saveCopy" = "Save a Copy";
 "host.profile.copyHelp" = "Enter a new profile name above to save a separate copy.";
+"host.profile.deleteTitle" = "Delete This Profile?";
+"host.profile.replaceTitle" = "Replace This Profile With the Current State?";
+"host.profile.replace" = "Replace";
 "host.profile.deleteNewer" = "Delete this newer-format profile?";
 "host.profile.exportFailed" = "Could not export the original profile.";
+"host.profile.revisionUnavailable" = "Update this module to save current settings (including replacements) or delete profiles safely. Loading, Export Original and Save a Copy are not affected.";
+"host.profile.revisionChanged" = "The profile changed since you reviewed it. Refresh the list and review it again.";
 "host.profile.damagedCopy" = "A copy of the damaged profile was kept at {0}.";
 "host.save.recoveryCopiesWarning" = "Recovery copies from an interrupted restore were found. Inspect these files before deciding whether to restore again.";
 "host.save.leftover.setAsideRestore" = "A queued restore could not be used and was set aside. It will not run. If you still want it, restore the backup again.";
@@ -208,7 +216,7 @@
 "host.save.error.recoveryUnresolved" = "A previous save edit still has unresolved recovery evidence. Check the recovery state or choose another slot before applying.";
 "host.save.error.workspaceLimit" = "Too many Save Editor windows have unsaved changes or unresolved recovery. Close an existing Save Editor window before opening another.";
 "host.save.error.busy" = "Save files are currently busy. Try again later.";
-"host.save.error.targetRunning" = "The game is running. Quit it before writing this save.";
+"host.save.error.targetRunning" = "The game is running. Quit it, then try again.";
 "host.save.error.notFound" = "The save backup could not be found.";
 "host.save.error.unsupported" = "This game does not support save management.";
 "host.save.error.stagedUnavailable" = "Close the game before restoring this backup.";

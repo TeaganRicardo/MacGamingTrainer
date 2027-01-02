@@ -148,7 +148,7 @@ local function newHero(id)
     SuperMeter = 20, SuperMeterLimit = 100,
     LastStands = { { Name = "NativeDeathDefiance" } }, MaxLastStands = 1,
     properties = { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4,
-      DodgeChance = 0.15, ClipRegenInterval = 0.74, MaxAmmo = 12 },
+      DodgeChance = 0.15, ClipRegenInterval = 0.74, BlinkDuration = 0.21, MaxAmmo = 12 },
   }
 end
 CurrentRun = { Hero = newHero(10), Money = 100, MoneySpent = 0, MoneyRecord = {}, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
@@ -204,6 +204,7 @@ function SetupHeroObject(run, binding)
     ChargeTime = 2 * (run.Hero.nativeAttack or 1), Duration = 0.4 * (run.Hero.nativeAttack or 1),
     DodgeChance = binding == "preserveCombat" and oldProperties.DodgeChance or 0.15,
     ClipRegenInterval = binding == "preserveCombat" and oldProperties.ClipRegenInterval or 0.74,
+    BlinkDuration = binding == "preserveCombat" and oldProperties.BlinkDuration or 0.21,
     MaxAmmo = binding == "preserveCombat" and oldProperties.MaxAmmo or 12,
   }
   return "room", nil, 7

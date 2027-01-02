@@ -31,7 +31,7 @@ def preference_records():
     records = {
         "Current": {"schemaVersion": 10, "features": current, "shortcuts": {"_layoutVersion": 1}},
         "旧版": {"schemaVersion": 1, "features": legacy},
-        "Future": {"schemaVersion": 12},
+        "Future": {"schemaVersion": 13},
         "Invalid": {"schemaVersion": 10, "features": dict(current, gameSpeed=True)},
     }
     previous = dict(current)
@@ -59,13 +59,16 @@ def check_profile_worker(native, run, records):
     fixture = Path(__file__).with_name("fixtures") / "hades_profile_contract.json.gz"
     # Keep the v10 archive immutable. Its legacy settings always applied
     # non-neutral effects. The edit batch can return a target to neutral
-    # without releasing its already enabled lock.
-    metrics = {key: value for key, value in FEATURES.items()
-               if key.endswith(("Multiplier", "Bonus")) and key not in ("moneyMultiplier", "resourceMultiplier")}
+    # without releasing its already enabled lock. Values added in v12 stay neutral.
+    added_metrics = dict.fromkeys(("chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"), 1)
+    added = added_metrics | {"infiniteCast": False}
+    metrics = added_metrics | {key: value for key, value in FEATURES.items()
+                       if key.endswith(("Multiplier", "Bonus")) and key not in ("moneyMultiplier", "resourceMultiplier")}
     editing = False
     armed = set()
 
     def with_locks(fields):
+        fields = added | fields
         enabled = {key for key, neutral in metrics.items() if fields[key] != neutral}
         if editing:
             armed.update(enabled)
@@ -82,7 +85,7 @@ def check_profile_worker(native, run, records):
         ("save_profile", "invalid"): {"code": "invalid_value", "presentation": "hades.error.profileShortcutsInvalid"},
     }
 
-    def reply_v11(row):
+    def reply_v12(row):
         item = next(item for item in sent if item["id"] == row["id"])
         command, params = item["command"], item["params"]
         if not row["ok"]:
@@ -95,27 +98,27 @@ def check_profile_worker(native, run, records):
                 state["features"] = with_locks(state["features"])
             for profile in state.get("profiles", []):
                 if profile.get("newerSchemaVersion") == "11":
-                    profile["newerSchemaVersion"] = "12"
+                    profile["newerSchemaVersion"] = "13"
             if "profileBytes" in state:
                 raw = base64.b64decode(state["profileBytes"])
-                state["profileBytes"] = base64.b64encode(raw.replace(b'"schemaVersion": 11,', b'"schemaVersion": 12,')).decode()
+                state["profileBytes"] = base64.b64encode(raw.replace(b'"schemaVersion": 11,', b'"schemaVersion": 13,')).decode()
         return row
 
-    def documents_v11(documents):
+    def documents_v12(documents):
         for path, document in documents.items():
             if document.get("schemaVersion") == 11:
-                document["schemaVersion"] = 12
+                document["schemaVersion"] = 13
             elif document.get("schemaVersion") == 10 and (
                     path == "preferences.json" or document.get("name") in ("Opaque", "预设", "Edited")):
-                document["schemaVersion"] = 11
-                fields = document["features"]
+                document["schemaVersion"] = 12
+                fields = added | document["features"]
                 document["features"] = fields | {key + "Locked": fields[key] != neutral for key, neutral in metrics.items()}
         return documents
 
     comparator = ProfileArchiveComparator(
         fixture, directory, run,
         saved_name=lambda item, reply: item["params"]["name"].strip(),
-        transform_reply=reply_v11, transform_documents=documents_v11,
+        transform_reply=reply_v12, transform_documents=documents_v12,
     )
 
     def compare(*batch):

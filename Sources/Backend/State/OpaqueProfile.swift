@@ -138,7 +138,8 @@ extension ProfileStore {
         return nil
     }
 
-    func manageNewer(action: String, identifier: String, name: Any? = nil) throws -> Fields {
+    func manageNewer(action: String, identifier: String, name: Any? = nil,
+                     expectedRevision: String? = nil, includeRevision: Bool = false) throws -> Fields {
         guard !identifier.isEmpty, !identifier.contains("/"), !identifier.contains("\\"), !identifier.contains("\0") else {
             throw ProfileFailure.invalidName
         }
@@ -151,17 +152,19 @@ extension ProfileStore {
         if action == "export" { return ["profileBytes": try original().base64EncodedString()] }
         try BackendFiles.withLock(at: writerLock) {
             let data = try original()
+            try Self.checkRevision(expectedRevision, data: data)
             switch action {
             case "copy":
                 let destination = try Self.name(name)
                 try BackendFiles.write(OpaqueProfile.copying(data, as: destination), to: path(destination), exclusive: true)
             case "delete":
+                guard try BackendFiles.read(source) == data else { throw BackendStorageError.fileChanged }
                 try FileManager.default.removeItem(at: source)
                 BackendFiles.syncDirectory(root)
             default:
                 throw ProfileFailure.invalidName
             }
         }
-        return ["profiles": try list()]
+        return ["profiles": try list(includeRevision: includeRevision || expectedRevision != nil)]
     }
 }

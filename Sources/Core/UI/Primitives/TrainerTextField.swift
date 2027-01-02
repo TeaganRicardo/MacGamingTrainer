@@ -126,6 +126,7 @@ package struct TrainerTextField: NSViewRepresentable {
     @Binding var text: String
 
     var accessibilityIdentifier: String? = nil
+    var accessibilityLabel: String? = nil
     var helpText: String? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onCommit: (Completion) -> String = { $0.text }
@@ -136,11 +137,12 @@ package struct TrainerTextField: NSViewRepresentable {
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
     var roundNumericReading = false
 
-    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), roundNumericReading: Bool = false) {
+    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, accessibilityLabel: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), roundNumericReading: Bool = false) {
         self.title = title
         self._text = text
 
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.accessibilityLabel = accessibilityLabel
         self.helpText = helpText
         self.onEditingChanged = onEditingChanged
         self.onCommit = onCommit
@@ -524,6 +526,7 @@ package struct TrainerTextField: NSViewRepresentable {
                 onFocus?()
                 editing = true
                 updatePresentation()
+                if (cell as? FittingCell)?.roundNumericReading == true { updateHelp() }
             }
             return acquired
         }
@@ -561,6 +564,7 @@ package struct TrainerTextField: NSViewRepresentable {
                                   cornerWidth: isBezeled ? 5 : 3, cornerHeight: isBezeled ? 5 : 3,
                                   transform: nil)
             CATransaction.commit()
+            if (cell as? FittingCell)?.roundNumericReading == true { updateHelp() }
         }
 
         override func viewDidChangeEffectiveAppearance() {
@@ -575,11 +579,31 @@ package struct TrainerTextField: NSViewRepresentable {
             updatePresentation()
         }
 
+        /// The card can fit a reading by shrinking it, then by eliding digits.
+        /// Keep the complete displayed reading reachable without editing it.
+        private var numericReadingHelp: String? {
+            guard let cell = cell as? FittingCell, cell.roundNumericReading,
+                  !isBezeled, validationMessage == nil, currentEditor() == nil,
+                  !stringValue.isEmpty, let font else { return nil }
+            let reading = TrainerJSONNumericInput.readingText(stringValue)
+            let width = (reading as NSString).size(withAttributes: [.font: font]).width
+            let available = max(0, cell.drawingRect(forBounds: bounds).width - 4 - 1 / (window?.backingScaleFactor ?? 1))
+            // Disabled/read-only values cannot enter the full native editor.
+            // Enabled fields only need the extra help when their reading requires fitting.
+            return !isEnabled || width > available ? reading : nil
+        }
+
         func updateHelp() {
             // A disabled field cannot be corrected. Keep its error for the
             // next edit, but explain the current unavailability first.
             let reason = isEnabled ? nil : unavailableHelpText
-            let resolvedHelp = reason ?? validationMessage?.text(using: localization) ?? defaultHelpText
+            let message = reason ?? validationMessage?.text(using: localization) ?? defaultHelpText
+            let resolvedHelp: String?
+            if let reading = numericReadingHelp {
+                resolvedHelp = [message, reading].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            } else {
+                resolvedHelp = message
+            }
             if toolTip != resolvedHelp { toolTip = resolvedHelp }
         }
 
@@ -652,6 +676,7 @@ package struct TrainerTextField: NSViewRepresentable {
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         configure(field)
         field.stringValue = text
+        field.updateHelp()
         return field
     }
     package func updateNSView(_ field: NSTextField, context: Context) {
@@ -701,6 +726,17 @@ package struct TrainerTextField: NSViewRepresentable {
         // native editor has focus. Keep its identifier on the same owner.
         if let cell = field.cell as? NSTextFieldCell, cell.accessibilityIdentifier() != identifier {
             cell.setAccessibilityIdentifier(identifier)
+        }
+        // A numeric placeholder or internal identifier does not name the field.
+        // Set the optional semantic label on the native control and its AX cell
+        // without changing the visible placeholder or current editor.
+        if let accessibilityLabel {
+            if field.accessibilityLabel() != accessibilityLabel {
+                field.setAccessibilityLabel(accessibilityLabel)
+            }
+            if let cell = field.cell as? NSTextFieldCell, cell.accessibilityLabel() != accessibilityLabel {
+                cell.setAccessibilityLabel(accessibilityLabel)
+            }
         }
         if field.font != font {
             field.font = font

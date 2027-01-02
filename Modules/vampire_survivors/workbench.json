@@ -332,7 +332,7 @@
               "style": "stat",
               "title": "vampireSurvivors.stat.armor",
               "help": "vampireSurvivors.stat.armor.help",
-              "icon": "medicalShield",
+              "icon": "armor",
               "tint": "protection",
               "edit": {
                 "count": {"minimum": -999, "maximum": 9999, "whole": false},
@@ -759,7 +759,6 @@
       "groups": [
         {
           "kind": "metrics",
-          "columns": 2,
           "metrics": [
             {
               "id": "maxWeaponSlots",
@@ -902,7 +901,7 @@
     {
       "id": "progression",
       "title": "host.control.progression",
-      "icon": "crown",
+      "icon": "level",
       "groups": [
         {
           "kind": "editor",
@@ -978,7 +977,8 @@
                 "action": {"command": "clear_character_eggs"},
                 "inputIDs": ["eggCharacter"],
                 "subject": "eggCharacter",
-                "destructive": true
+                "destructive": true,
+                "confirmation": {"title": "vampireSurvivors.button.clearEggs", "message": "vampireSurvivors.confirm.clearEggs"}
               }
             ],
             "layout": {"header": ["eggCharacter"], "rows": [["eggAddCount", "addGoldenEggs", "clearCharacterEggs"]]}

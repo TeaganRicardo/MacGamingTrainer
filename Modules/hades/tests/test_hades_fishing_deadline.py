@@ -12,6 +12,15 @@ run.BiomeTime, run.GameplayTime = 31, 7
 local runtime = assert(loadfile(arg[1]))()
 local status = runtime.configure({autoFishing = true, freezeTightDeadline = true})
 assert(status.dormantFeatures.autoFishing and status.dormantFeatures.freezeTightDeadline)
+-- A balance without the Pact's countdown is neither shown nor written.
+local function refused(value)
+  local before = run.BiomeTime
+  local ok, err = pcall(runtime.set_value, "biomeTime", value)
+  assert(not ok and tostring(err):find("hades.error.invalidValue", 1, true), tostring(err))
+  assert(run.BiomeTime == before, "a refused edit changed the countdown")
+end
+assert(status.biomeTime == nil)
+refused(60)
 
 -- The native waiter stays registered for manual presses and cancellation.
 -- Only the waiter advances presentation and records the game's outcome.
@@ -90,16 +99,45 @@ run.GameplayTime = 7
 
 assert(not IsBiomeTimerPaused())
 run.ActiveBiomeTimer = true
-assert(runtime.status().activeFeatures.freezeTightDeadline)
+status = runtime.status()
+assert(status.activeFeatures.freezeTightDeadline and status.biomeTime == 31)
 UpdateTimers(5)
 assert(run.BiomeTime == 31 and run.GameplayTime == 12)
 run.BiomeTime = run.BiomeTime + 300
 UpdateTimers(1)
 assert(run.BiomeTime == 331 and run.GameplayTime == 13)
+-- An edit moves the frozen balance; a frozen countdown cannot be expired.
+status = runtime.set_value("biomeTime", 90)
+assert(status.biomeTime == 90 and run.BiomeTime == 90 and status.activeFeatures.freezeTightDeadline)
+UpdateTimers(1)
+assert(run.BiomeTime == 90)
+refused(0)
+refused(1000000)
+refused(60.5)
+-- Released, it runs again and can be set to zero, as the native timer allows.
+assert(runtime.set_feature("freezeTightDeadline", false).biomeTime == 90)
+UpdateTimers(0.5)
+assert(runtime.status().biomeTime == 89.5 and runtime.set_value("biomeTime", 0).biomeTime == 0)
+-- A lock saved earlier waits at an expired countdown, so the native penalty
+-- is not reported as prevented. Restored time activates it.
+status = runtime.set_feature("freezeTightDeadline", true)
+assert(status.dormantFeatures.freezeTightDeadline and not status.activeFeatures.freezeTightDeadline)
+assert(not IsBiomeTimerPaused())
+UpdateTimers(2)
+assert(run.BiomeTime == -2 and runtime.status().biomeTime == -2)
+status = runtime.set_value("biomeTime", 331)
+assert(status.activeFeatures.freezeTightDeadline and IsBiomeTimerPaused())
+run.ActiveBiomeTimer = false
+status = runtime.status()
+assert(status.biomeTime == nil and status.dormantFeatures.freezeTightDeadline)
+refused(60)
+run.ActiveBiomeTimer = true
+run.GameplayTime = 13
 CurrentDeathAreaRoom = {}
 status = runtime.set_feature("autoFishing", true)
 assert(status.dormantFeatures.autoFishing and status.dormantFeatures.freezeTightDeadline)
-assert(not IsBiomeTimerPaused())
+assert(not IsBiomeTimerPaused() and status.biomeTime == nil)
+refused(60)
 CurrentDeathAreaRoom = nil
 cast()
 run.CurrentRoom.nativePause = true

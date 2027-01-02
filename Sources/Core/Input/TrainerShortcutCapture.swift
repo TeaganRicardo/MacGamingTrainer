@@ -97,13 +97,13 @@ final class TrainerShortcutCaptureController: ObservableObject {
     @discardableResult
     func handleKeyDown(_ event: NSEvent) -> NSEvent? {
         guard let actionID = capturingActionID else { return event }
-        guard !pending else { return nil }
-        let capturedGeneration = generation
-
         if event.keyCode == 53 {
             cancelAfterEvent()
             return nil
         }
+        guard !pending else { return nil }
+        let capturedGeneration = generation
+
         guard let chord = HotkeyChord.capture(event) else {
             issue = .unrecognized
             return nil

@@ -89,7 +89,7 @@ enum LiesOfPPackLayout {
                 // Common. A declared numeric lock also owns its header slot.
                 let links = ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability"]
                 let cards = model.workbench.sections[0].groups.flatMap { group -> [GamePackWorkbench.Metric] in
-                    if case .metrics(let metrics, _, _) = group { return metrics }
+                    if case .metrics(let metrics, _) = group { return metrics }
                     return []
                 }
                 let locks = cards.compactMap { $0.lock?.id } + links

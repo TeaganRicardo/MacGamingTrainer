@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 extension TrainerBackendSession {
     package func manageNewerProfile(
-        _ action: TrainerNewerProfileAction, id: String, name: String?, command: String,
+        _ action: TrainerNewerProfileAction, id: String, name: String?, expectedRevision: String? = nil, command: String,
         connected: Bool = true, timeout: TimeInterval, completion: @escaping (String?, Bool) -> Void
     ) {
         let operation: String
@@ -14,7 +14,7 @@ extension TrainerBackendSession {
         case .delete: operation = "host.delete"
         }
         var encoded: String?
-        send(command, params: action.parameters(id: id, name: name), connected: connected, operation: operation,
+        send(command, params: action.parameters(id: id, name: name, expectedRevision: expectedRevision), connected: connected, operation: operation,
              announceSuccess: action != .export, timeout: timeout, requiresTrustedTarget: false,
              reply: { encoded = $0.result?["profileBytes"] as? String },
              completion: { completion(encoded, $0) })
@@ -54,23 +54,28 @@ package struct TrainerProfileManagerLabels {
 }
 
 package struct TrainerProfileManagerActions {
-    package typealias ManageNewerProfile = (TrainerNewerProfileAction, String, String?, @escaping (String?, Bool) -> Void) -> Void
+    package typealias ManageNewerProfile = (TrainerNewerProfileAction, String, String?, String?, @escaping (String?, Bool) -> Void) -> Void
+    /// The profiles as they are stored now, or nothing when they could not be read.
+    package typealias ReadProfiles = (@escaping (TrainerProfileInventory?) -> Void) -> Void
     let refresh: () -> Void
-    let save: (String, @escaping (Bool) -> Void) -> Void
+    let read: ReadProfiles
+    let save: (String, String, @escaping (Bool) -> Void) -> Void
     let load: (String) -> Void
-    let delete: (String) -> Void
+    let delete: (String, String) -> Void
     let manageNewer: ManageNewerProfile?
     let dismiss: () -> Void
 
     package init(
         refresh: @escaping () -> Void,
-        save: @escaping (String, @escaping (Bool) -> Void) -> Void,
+        read: @escaping ReadProfiles,
+        save: @escaping (String, String, @escaping (Bool) -> Void) -> Void,
         load: @escaping (String) -> Void,
-        delete: @escaping (String) -> Void,
+        delete: @escaping (String, String) -> Void,
         manageNewer: ManageNewerProfile? = nil,
         dismiss: @escaping () -> Void
     ) {
         self.refresh = refresh
+        self.read = read
         self.save = save
         self.load = load
         self.delete = delete
@@ -87,19 +92,25 @@ package struct TrainerProfileManagerView: View {
 
     @State private var selection = TrainerProfileSelection()
     @State private var lifetime = TrainerSheetLifetime()
-    private struct Deletion {
+    private struct Question {
         let id = UUID()
         let entry: TrainerProfileEntry
+        /// The name being saved again. Nothing when the profile is to be deleted.
+        var draft: UUID?
     }
 
     @State private var rowID = UUID()
-    @State private var newerToDelete: Deletion?
+    /// Neither a deleted nor a replaced profile can be brought back.
+    @State private var question: Question?
     @State private var exportError = false
+    @State private var writeIssue: String?
+    @State private var pendingDelete: UUID?
 
     let labels: TrainerProfileManagerLabels
     let entries: [TrainerProfileEntry]
     let busy: Bool
     let enabled: Bool
+    let revisionProtection: Bool?
     /// Why a command cannot be sent, for a page whose commands do not all need the same.
     let issues: [BackendManagementCommand: String]
     var warning = ""
@@ -107,24 +118,36 @@ package struct TrainerProfileManagerView: View {
     let actions: TrainerProfileManagerActions
 
     package init(labels: TrainerProfileManagerLabels, entries: [TrainerProfileEntry], busy: Bool, enabled: Bool,
-                 issues: [BackendManagementCommand: String] = [:], warning: String = "", error: String = "", actions: TrainerProfileManagerActions) {
+                 revisionProtection: Bool? = nil, issues: [BackendManagementCommand: String] = [:],
+                 warning: String = "", error: String = "", actions: TrainerProfileManagerActions) {
         self.labels = labels
         self.entries = entries
         self.busy = busy
         self.enabled = enabled
+        self.revisionProtection = revisionProtection
         self.issues = issues
         self.warning = warning
         self.error = error
         self.actions = actions
     }
 
-    private var canAct: Bool { lifetime.isActive && enabled && !busy && !selection.saving }
+    private var working: Bool { busy || selection.saving || pendingDelete != nil }
+    private var canAct: Bool { lifetime.isActive && enabled && !working }
     private var selectedEntry: TrainerProfileEntry? { selection.selectedEntry(in: entries) }
     private var canUseSelection: Bool { canAct && selectedEntry != nil }
     private func can(_ command: BackendManagementCommand) -> Bool { canAct && issues[command] == nil }
     private var deletion: BackendManagementCommand { selectedEntry?.isNewer == true ? .manageNewerProfile : .deleteProfile }
     private var canManageNewer: Bool { actions.manageNewer != nil && can(.manageNewerProfile) }
-    private var canDelete: Bool { selectedEntry?.isNewer == true ? canManageNewer : can(.deleteProfile) }
+    private var canSave: Bool { can(.saveProfile) && revisionProtection != false }
+    private var canDelete: Bool {
+        revisionProtection != false && (selectedEntry?.isNewer == true ? canManageNewer : can(.deleteProfile))
+    }
+    private var protectionIssue: String? {
+        if revisionProtection == false {
+            return "host.profile.revisionUnavailable"
+        }
+        return writeIssue
+    }
 
     package var body: some View {
         let presentationID = lifetime.id
@@ -134,10 +157,11 @@ package struct TrainerProfileManagerView: View {
         let acceptsRow = { lifetime.accepts(presentationID) && rowID == row && selectedEntry == displayed }
         TrainerSheetScaffold(title: labels.title, icon: TrainerSemanticIcon.Tool.profiles, width: 620, minimumWidth: 360) {
             TrainerLoadingIndicator()
-                .opacity(busy || selection.saving ? 1 : 0)
-                .animation(TrainerMotion.animation(.transientFeedback), value: busy || selection.saving)
+                .opacity(working ? 1 : 0)
+                .animation(TrainerMotion.animation(.transientFeedback), value: working)
             Button {
                 guard lifetime.accepts(presentationID), can(.listProfiles) else { return }
+                writeIssue = nil
                 actions.refresh()
             } label: {
                 Label(localization.localized("host.refresh"), trainerIcon: .refresh)
@@ -149,13 +173,10 @@ package struct TrainerProfileManagerView: View {
                 TrainerTextField(title: labels.name, text: $selection.draftName, helpText: labels.explanation)
                     .frame(maxWidth: .infinity)
                 TrainerPrimaryActionButton(title: labels.save,
-                    enabled: can(.saveProfile) && !selection.trimmedName.isEmpty,
+                    enabled: canSave && !selection.trimmedName.isEmpty,
                     widthRole: .sheet) {
-                    guard lifetime.accepts(presentationID), can(.saveProfile),
-                          let request = selection.beginSave(for: draft) else { return }
-                    actions.save(request.name) { succeeded in
-                        selection.completeSave(request, succeeded: succeeded)
-                    }
+                    guard lifetime.accepts(presentationID), canSave else { return }
+                    save(draft)
                 }
                 .id(draft)
                 .help(issues[.saveProfile] ?? labels.explanation)
@@ -181,8 +202,8 @@ package struct TrainerProfileManagerView: View {
                         .help(loadHelp)
                         Button(role: .destructive) {
                             guard acceptsRow(), canDelete, let displayed else { return }
-                            if displayed.isNewer { newerToDelete = Deletion(entry: displayed) }
-                            else { actions.delete(displayed.name) }
+                            if displayed.conditionalRevision != nil { question = Question(entry: displayed) }
+                            else { prepareDelete(displayed, presentation: presentationID) }
                         } label: {
                             Label(localization.localized("host.delete"), trainerIcon: .trash)
                         }
@@ -196,7 +217,7 @@ package struct TrainerProfileManagerView: View {
                             Button(localization.localized("host.profile.exportOriginal")) {
                                 guard acceptsRow(), canManageNewer else { return }
                                 exportError = false
-                                manage(.export, entry.id, nil) { encoded, success in
+                                manage(.export, entry.id, nil, nil) { encoded, success in
                                     guard acceptsRow(), success else { return }
                                     exportOriginal(encoded, entry: entry, acceptsRow: acceptsRow)
                                 }
@@ -207,7 +228,7 @@ package struct TrainerProfileManagerView: View {
                                 guard acceptsRow(), canManageNewer,
                                       !entry.name.utf8.elementsEqual(selection.trimmedName.utf8),
                                       let request = selection.beginSave(for: draft) else { return }
-                                manage(.copy, entry.id, request.name) { _, success in
+                                manage(.copy, entry.id, request.name, nil) { _, success in
                                     selection.completeSave(request, succeeded: success)
                                 }
                             }
@@ -228,7 +249,8 @@ package struct TrainerProfileManagerView: View {
             }
             .frame(minHeight: 104, alignment: .topLeading)
             .animation(TrainerMotion.animation(.transientFeedback), value: entries.isEmpty)
-            let message = [exportError ? localization.localized("host.profile.exportFailed") : error, warning]
+            let message = [exportError ? localization.localized("host.profile.exportFailed") : error, warning,
+                           protectionIssue.map { localization.localized($0) } ?? ""]
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
             Text(message).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
@@ -239,53 +261,141 @@ package struct TrainerProfileManagerView: View {
         } footer: {
             HStack {
                 Spacer()
-                TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: !busy && !selection.saving,
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: !working,
                                            widthRole: .sheet) { dismiss(presentationID) }
             }
         }
-        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && !busy && !selection.saving) {
+        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && !working) {
             dismiss(presentationID)
         }
         .onChange(of: entries, initial: true) { _, _ in reconcileSelection() }
         .onChange(of: selection.savedNameToSelect) { _, _ in reconcileSelection() }
         // Replace native buttons and retire retained callbacks even if the
         // next inventory reuses a profile ID, or a removed row reappears.
-        .onChange(of: selectedEntry) {
+        .onChange(of: selectedEntry) { _, current in
             rowID = UUID()
-            newerToDelete = nil
+            if let question, question.draft == nil, question.entry != current { self.question = nil }
             exportError = false
         }
-        .onChange(of: canManageNewer) { if !canManageNewer { newerToDelete = nil } }
+        // A question to replace a profile is about the one that was shown.
+        .onChange(of: selection.replacedEntry(in: entries)) { _, current in
+            if let question, question.draft != nil, question.entry != current { self.question = nil }
+        }
+        .onChange(of: canDelete) { if !canDelete, question?.draft == nil { question = nil } }
+        .onChange(of: canSave) { if !canSave, question?.draft != nil { question = nil } }
         // SwiftUI can dismiss the dialog before invoking a button. Each
         // button resolves only the specific question that created it.
-        .confirmationDialog(localization.localized("host.profile.deleteNewer"),
-                             isPresented: .constant(newerToDelete != nil),
-                             titleVisibility: .visible, presenting: newerToDelete) { question in
-            Button(localization.localized("host.delete"), role: .destructive) {
-                guard lifetime.accepts(presentationID), newerToDelete?.id == question.id else { return }
-                newerToDelete = nil
-                guard canManageNewer, selectedEntry == question.entry else { return }
-                actions.manageNewer?(.delete, question.entry.id, nil) { _, _ in }
+        .confirmationDialog(localization.localized(question?.draft != nil ? "host.profile.replaceTitle"
+                                                   : question?.entry.isNewer == true ? "host.profile.deleteNewer" : "host.profile.deleteTitle"),
+                             isPresented: .constant(question != nil),
+                             titleVisibility: .visible, presenting: question) { asked in
+            Button(localization.localized(asked.draft == nil ? "host.delete" : "host.profile.replace"), role: .destructive) {
+                guard lifetime.accepts(presentationID), question?.id == asked.id else { return }
+                question = nil
+                if let draft = asked.draft {
+                    guard canSave else { return }
+                    save(draft, replacing: asked.entry)
+                } else {
+                    guard canDelete, selectedEntry == asked.entry else { return }
+                    delete(asked.entry, presentation: presentationID)
+                }
             }
             Button(localization.localized("host.cancel"), role: .cancel) {
-                if newerToDelete?.id == question.id { newerToDelete = nil }
+                if question?.id == asked.id { question = nil }
             }
-        } message: { question in
-            Text(question.entry.name)
+        } message: { asked in
+            Text(asked.entry.name)
         }
         .id(presentationID)
         .onAppear { lifetime.appear() }
         .onDisappear { invalidate() }
     }
 
+    /// A fresh inventory supplies the revision (or conditional absence). The Worker
+    /// must match that condition under its writer lock, not just accept our name.
+    private func save(_ draft: UUID, replacing approved: TrainerProfileEntry? = nil) {
+        guard let request = selection.beginSave(for: draft) else { return }
+        writeIssue = nil
+        actions.read { current in
+            guard selection.pendingSave == request else { return }
+            guard selection.draftID == draft, let current else { return selection.completeSave(request, succeeded: false) }
+            guard current.revisionProtection else {
+                writeIssue = "host.profile.revisionUnavailable"
+                return selection.completeSave(request, succeeded: false)
+            }
+            let existing = current.entries.first { $0.name.utf8.elementsEqual(request.name.utf8) }
+            if let existing {
+                guard !existing.isNewer else {
+                    writeIssue = "host.profile.newerExplanation"
+                    return selection.completeSave(request, succeeded: false)
+                }
+                guard let revision = existing.conditionalRevision else {
+                    writeIssue = "host.profile.revisionUnavailable"
+                    return selection.completeSave(request, succeeded: false)
+                }
+                guard existing == approved else {
+                    selection.completeSave(request, succeeded: false)
+                    question = Question(entry: existing, draft: draft)
+                    return
+                }
+                actions.save(request.name, revision) { selection.completeSave(request, succeeded: $0) }
+            } else if approved == nil {
+                actions.save(request.name, BackendProfileRevision.absent) { selection.completeSave(request, succeeded: $0) }
+            } else {
+                writeIssue = "host.profile.revisionChanged"
+                selection.completeSave(request, succeeded: false)
+            }
+        }
+    }
+
+    /// An ordinary load reply from a compatible Worker may carry legacy row
+    /// metadata. Read the protected row before asking about deletion.
+    private func prepareDelete(_ displayed: TrainerProfileEntry, presentation: UUID) {
+        writeIssue = nil
+        let request = UUID()
+        pendingDelete = request
+        actions.read { current in
+            guard pendingDelete == request, lifetime.accepts(presentation) else { return }
+            pendingDelete = nil
+            guard let current else { return }
+            guard current.revisionProtection else { writeIssue = "host.profile.revisionUnavailable"; return }
+            guard selectedEntry?.pickerID == displayed.pickerID,
+                  let target = current.entries.first(where: {
+                      $0.pickerID == displayed.pickerID && $0.name.utf8.elementsEqual(displayed.name.utf8)
+                  }) else { writeIssue = "host.profile.revisionChanged"; return }
+            guard target.conditionalRevision != nil else { writeIssue = "host.profile.revisionUnavailable"; return }
+            question = Question(entry: target)
+        }
+    }
+
+    private func delete(_ approved: TrainerProfileEntry, presentation: UUID) {
+        guard let revision = approved.conditionalRevision else { return }
+        writeIssue = nil
+        let request = UUID()
+        pendingDelete = request
+        actions.read { current in
+            guard pendingDelete == request, lifetime.accepts(presentation) else { return }
+            pendingDelete = nil
+            guard let current else { return }
+            guard current.revisionProtection else { writeIssue = "host.profile.revisionUnavailable"; return }
+            guard selectedEntry == approved, current.entries.contains(approved) else {
+                writeIssue = "host.profile.revisionChanged"
+                return
+            }
+            if approved.isNewer { actions.manageNewer?(.delete, approved.id, nil, revision) { _, _ in } }
+            else { actions.delete(approved.name, revision) }
+        }
+    }
+
     private func profileTitle(_ entry: TrainerProfileEntry) -> String {
+        let title = entry.title(in: localization.language)
         if let version = entry.newerSchemaVersion {
-            return entry.title + " · " + localization.localized("host.profile.newerFormat", arguments: [version])
+            return title + " · " + localization.localized("host.profile.newerFormat", arguments: [version])
         }
         if let version = entry.newerPayloadVersion {
-            return entry.title + " · " + localization.localized("host.profile.newerData", arguments: [version])
+            return title + " · " + localization.localized("host.profile.newerData", arguments: [version])
         }
-        return entry.title
+        return title
     }
 
     private func exportOriginal(_ encoded: String?, entry: TrainerProfileEntry, acceptsRow: @escaping () -> Bool) {
@@ -306,13 +416,15 @@ package struct TrainerProfileManagerView: View {
 
     private func invalidate() {
         lifetime.invalidate()
-        newerToDelete = nil
+        question = nil
         exportError = false
+        writeIssue = nil
+        pendingDelete = nil
         selection.invalidateSave()
     }
 
     private func dismiss(_ presentationID: UUID) {
-        guard lifetime.accepts(presentationID), !busy, !selection.saving else { return }
+        guard lifetime.accepts(presentationID), !working else { return }
         invalidate()
         actions.dismiss()
     }

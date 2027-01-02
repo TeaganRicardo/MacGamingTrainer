@@ -325,6 +325,8 @@ final class TrainerPackModel: TrainerHostModel {
         let intent: ActionIntent
         let generation: UInt64
         let target: TrainerTargetObservation
+        /// An editor keeps what the player chose.
+        let keepingInputs: Bool
     }
     private let actionQuestions = TrainerPackFields<ActionQuestion>(same: { $0?.id == $1?.id })
     /// There is at most one. A row reads only whether it is its own.
@@ -350,6 +352,9 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// The game build that the pack supports, as players can compare it.
     private let supportedGame: String
+    /// macOS can ask the player before Apple's debugger reaches a translated game.
+    /// A connection that takes longer than this may be waiting for that answer.
+    @ObservationIgnored var approvalDelay: TimeInterval?
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
          supportedBuild: GamePackManifest.SupportedBuild? = nil,
@@ -357,10 +362,11 @@ final class TrainerPackModel: TrainerHostModel {
         self.workbench = workbench
         supportedGame = TrainerTargetExecutable.build(version: supportedBuild?.buildVersion ?? supportedBuild?.bundleVersion,
                                                       steamBuild: supportedBuild?.steamBuildID)
+        approvalDelay = supportedBuild?.architecture == "x86_64" ? 3 : nil
         declaredRows = workbench.rows
         speedRow = declaredRows.first { $0.kind == .speed }
         metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [Metric] in
-            if case .metrics(let metrics, _, _) = group { return metrics }
+            if case .metrics(let metrics, _) = group { return metrics }
             return []
         }
         self.commands = commands
@@ -600,7 +606,7 @@ final class TrainerPackModel: TrainerHostModel {
     private func sendConnection(_ action: Action, role: WorkbenchState.SessionRole, operation: String,
                                 failed: ((BackendFailure) -> Void)? = nil, completion: ((_ sent: Bool, _ success: Bool) -> Void)? = nil) {
         let wasConnected = connected
-        var sent = false
+        var sent = false, finished = false
         send(action, operation: operation, activity: .connection, announceSuccess: false, canDispatch: { [weak self] in
             guard let self, !self.following.ending, self.connected == wasConnected,
                   role != .launch || !self.services.targetObservation.isRunning else { return false }
@@ -609,7 +615,20 @@ final class TrainerPackModel: TrainerHostModel {
                       !self.workbench.session.observedReadiness || self.connectionMode == .attachable else { return false }
             }
             return self.sessionAction(role) == action && self.sessionIssue(role) == nil
-        }, started: { sent = true }, failed: failed, completion: { completion?(sent, $0) })
+        }, started: { [weak self] in
+            sent = true
+            guard role == .connect, let delay = self?.approvalDelay else { return }
+            // As a warning it stays until the player comes back from the game.
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if !finished { self?.services.feedback.present("host.connect.approval", tone: .warning) }
+            }
+        }, failed: failed, completion: { [weak self] in
+            finished = true
+            if let feedback = self?.services.feedback, let notice = feedback.notice, notice.text.key == "host.connect.approval" {
+                feedback.dismiss(notice.id)
+            }
+            completion?(sent, $0)
+        })
     }
 
     func disconnectFromHost() {
@@ -888,7 +907,7 @@ final class TrainerPackModel: TrainerHostModel {
             if let multiplier = row.multiplier { keep(multiplier.id, multiplier.action) }
         }
         for group in workbench.sections.flatMap(\.groups) {
-            guard case .metrics(let metrics, _, _) = group else { continue }
+            guard case .metrics(let metrics, _) = group else { continue }
             for metric in metrics where metric.style != .vital && metric.maximumEdit == nil {
                 if let edit = metric.edit { keep(metric.id, edit.action, offline: true) }
                 if let lock = metric.lock { keep(lock.id, lock.action, toggle: true, offline: true) }
@@ -2185,13 +2204,14 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// A displayed ordinary action cannot bypass its question.
-    func askAction(_ row: Row, intent: ActionIntent, generation: UInt64) {
+    func askAction(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool = false) {
         guard row.confirmation != nil, !following.ending, generation == controlGeneration(row.id),
               intent == actionIntent(row), unavailableReason(row) == nil else { return }
         services.refreshTargetPresence()
         guard !following.ending, generation == controlGeneration(row.id),
               intent == actionIntent(row), unavailableReason(row) == nil else { return }
-        actionQuestions.replace(with: [row.id: .init(row: row, intent: intent, generation: generation, target: services.targetObservation)])
+        actionQuestions.replace(with: [row.id: .init(row: row, intent: intent, generation: generation, target: services.targetObservation,
+                                                         keepingInputs: keepingInputs)])
     }
 
     /// Consume the exact live question before dispatch. A cancel from a
@@ -2202,7 +2222,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard approved, !following.ending else { return }
         services.refreshTargetPresence()
         guard asked.target == services.targetObservation else { return }
-        dispatchAction(asked.row, intent: asked.intent, generation: asked.generation, keepingInputs: false)
+        dispatchAction(asked.row, intent: asked.intent, generation: asked.generation, keepingInputs: asked.keepingInputs)
     }
 
     func cancelActionQuestion(_ id: UUID? = nil) {

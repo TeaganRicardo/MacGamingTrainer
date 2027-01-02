@@ -84,14 +84,25 @@ extension HadesColdConnect {
             return result
         case .setValue:
             guard let field = params["field"] as? String,
-                  ["health", "maxHealth", "money", "rerolls", "godGauge"].contains(field) else { throw invalid }
+                  ["health", "maxHealth", "money", "rerolls", "godGauge", "biomeTime"].contains(field) else { throw invalid }
             let vital = field == "health" || field == "maxHealth"
-            guard let value = try? HadesPreferences.number(params["value"], (vital ? 1 : 0)...1_000_000_000, integral: true)
+            guard let value = try? HadesPreferences.number(params["value"], (vital ? 1 : 0)...(field == "biomeTime" ? 999_999 : 1_000_000_000),
+                                                           integral: true)
             else { throw invalid }
+            if field == "biomeTime" {
+                // An expired countdown keeps counting below zero and can be refilled.
+                guard BackendFiles.number(before.fields[field]) != nil else {
+                    throw WorkerFailure("runtime_not_ready", "hades.biomeTime.inactive")
+                }
+                let features = before.fields["features"] as? HadesPreferences.Fields
+                guard value > 0 || HadesPreferences.receiptBool(features?[HadesPreferences.deadlineLock]) == false else {
+                    throw WorkerFailure("invalid_value", "hades.error.biomeTimeFrozenZero")
+                }
+            }
             values["field"] = field
             values["value"] = Int(value)
             let lock = vital ? "healthLock" : field + "Lock"
-            if field == "godGauge" {
+            if field == "godGauge" || field == "biomeTime" {
                 let result = try send { Self.observedCount($0.fields[field]) != nil }
                 return try Self.confirmAdjustedValue(result, field: field, requested: value)
             }

@@ -444,7 +444,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     report()
 
     // The live request ID must advance even if pre-entry authority did not.
-    guard case .metrics(let cards, _, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }
+    guard case .metrics(let cards, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }
     let partial: [String: Any] = ["workbench": ["connected": false, "controls": ["current": [:]]]]
     func observePartial() -> BackendReply {
         var reply = BackendReply(requestID: UUID().uuidString, command: "status",
@@ -733,6 +733,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
     try checkQueuedSubjects(session, commands: commands, services: services, edits: edits)
     try checkSubjectApprovals(session, commands: commands, services: services, edits: edits)
+    try checkEditorQuestion(session, commands: commands, services: services, edits: edits)
     try checkEditorReviews(session, commands: commands, services: services, edits: edits)
     try checkQueuedResources(session, commands: commands, services: services, edits: edits)
     try checkResourceRefreshes(session, commands: commands, services: services)
@@ -748,7 +749,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     model.choose(composed, for: input, in: pick, generation: model.inputGeneration(input, in: pick))
     guard model.actionIntent(pick).picks[input.id] == composed else { fail("the fresh menu could not pick a returned option") }
 
-    guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
+    guard case .metrics(let metrics, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     func limited(_ id: String, to fields: [String: Any], value: Double, edit: (UInt64) -> Void) -> Int {
         report(owner: "same")
         let generation = model.controlGeneration(id), before = edits().count
@@ -958,6 +959,45 @@ private func checkSubjectApprovals(_ session: TrainerBackendSession, commands: T
     let sent = [approve(first, first), approve(first, second), approve(second, first, roundTrip: true),
                 approve(first, "other"), approve(first, second, queued: true), approve(second, second, queued: true)]
     guard sent == [1, 0, 0, 0, 0, 1] else { fail("approval followed a replacement subject: \(sent)") }
+}
+
+/// An editor action that cannot be undone asks first, and then sends what was chosen once.
+@MainActor
+private func checkEditorQuestion(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                 services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"eggs","title":"stub.item","icon":"gift",
+       "inputs":[{"kind":"choice","id":"owner","title":"stub.item","param":"character"}],
+       "actions":[{"id":"clear","button":"stub.remove","action":{"command":"fixture_edit"},"inputIDs":["owner"],"subject":"owner",
+                   "destructive":true,"confirmation":{"title":"stub.remove","message":"stub.review"}}],
+       "layout":{"rows":[["owner","clear"]]}
+     }},{"kind":"management"}]}]}
+    """#
+    let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
+        texts: ["stub.values", "stub.item", "stub.remove", "stub.review"])
+    guard workbench.requiredCoreCapabilities.contains("editor_confirmation_v1") else { fail("an older App would drop the question") }
+    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services), row = workbench.rows[0]
+    let choices: [[String: Any]] = [["id": "A"], ["id": "B"]]
+    model.applyBackendPayload(["workbench": ["connected": false, "controls": [
+        "owner": ["selected": "A", "choices": choices],
+        "clear": ["binding": ["owner": "same"], "allowedSubjects": ["A", "B"]],
+    ]]])
+    let before = edits().count, intent = model.actionIntent(row), generation = model.controlGeneration(row.id)
+    func answer(_ approved: Bool) -> [[String: Any]] {
+        model.askAction(row, intent: intent, generation: generation, keepingInputs: true)
+        guard let asked = model.actionQuestion(for: row) else { fail("an editor action did not ask") }
+        model.answerActionQuestion(asked.id, approved: approved)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), model.actionQuestion == nil else { fail("the answer did not settle") }
+        return Array(edits().dropFirst(before))
+    }
+    model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+    guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before, answer(false).isEmpty else {
+        fail("an editor action ran without the player's answer")
+    }
+    let sent = answer(true)
+    guard sent.count == 1, sent[0]["character"] as? String == "A" else { fail("the answer sent \(sent)") }
 }
 
 @MainActor

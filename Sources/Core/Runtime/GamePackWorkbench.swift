@@ -12,6 +12,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     /// Earlier versions of Core cannot read `shortcuts` without `slots`.
     public static let pageOrderShortcutsCapability = "page_order_shortcuts_v1"
     public static let sharedControlTitlesCapability = "shared_control_titles_v1"
+    /// Earlier versions of Core cannot read an editor action's `confirmation`.
+    public static let editorConfirmationCapability = "editor_confirmation_v1"
 
     /// Capabilities of the validated declaration.
     public var requiredCoreCapabilities: [String] {
@@ -20,6 +22,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         if rows.contains(where: { $0.inputs.contains(where: \.retainsOwnerChoice) }) { names.append(Self.ownerRetainedChoiceCapability) }
         if let shortcuts, shortcuts.slots == nil { names.append(Self.pageOrderShortcutsCapability) }
         if usesSharedControlText { names.append(Self.sharedControlTitlesCapability) }
+        if editors.contains(where: { $0.actions.contains { $0.confirmation != nil } }) { names.append(Self.editorConfirmationCapability) }
         return names
     }
 
@@ -706,7 +709,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             searchTerms = action.searchTerms
             speedPercent = nil
             multiplier = nil
-            confirmation = nil
+            confirmation = action.confirmation
             pairedAction = nil
             options = nil
             subjectInput = action.subject
@@ -760,12 +763,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let inputIDs: [String]
             public let subject: String
             public let destructive: Bool
+            public let confirmation: Confirmation?
             public let confirmAdjustment: String?
             public let changes: [String]
             public let repeatable: Bool
             public let searchTerms: [String]
             private enum CodingKeys: String, CodingKey, CaseIterable {
-                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable, searchTerms
+                case id, button, help, action, inputIDs, subject, destructive, confirmation, confirmAdjustment, changes, repeatable, searchTerms
             }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -776,6 +780,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 inputIDs = try f.decode([String].self, forKey: .inputIDs)
                 subject = try f.decode(String.self, forKey: .subject)
                 destructive = try f.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
+                confirmation = try f.decodeStrictOptional(Confirmation.self, forKey: .confirmation)
                 confirmAdjustment = try f.decodeStrictOptional(String.self, forKey: .confirmAdjustment)
                 changes = try f.decodeStrictOptional([String].self, forKey: .changes) ?? []
                 repeatable = try f.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
@@ -982,7 +987,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
     public enum Group: Decodable, Hashable, Sendable {
         /// `collapsed` cards show one row until the player expands their section.
-        case metrics([Metric], collapsed: Bool, columns: Int)
+        case metrics([Metric], collapsed: Bool)
         case rows([Row])
         /// A panel with a search field for one action. The last input is the
         /// searched item; the inputs before it are settings.
@@ -992,6 +997,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// The Host's own management actions for this game.
         case management
 
+        /// Released packs may set `columns`. Core ignores it: every game has the same cards.
         private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row, columns, editor }
 
         public init(from decoder: Decoder) throws {
@@ -1002,8 +1008,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             case "metrics":
                 allowed = [.kind, .metrics, .collapsed, .columns]
                 self = .metrics(try fields.decode([Metric].self, forKey: .metrics),
-                                collapsed: try fields.decodeStrictOptional(Bool.self, forKey: .collapsed) ?? false,
-                                columns: try fields.decodeStrictOptional(Int.self, forKey: .columns) ?? 4)
+                                collapsed: try fields.decodeStrictOptional(Bool.self, forKey: .collapsed) ?? false)
             case "rows":
                 allowed = [.kind, .rows]
                 self = .rows(try fields.decode([Row].self, forKey: .rows))
@@ -1045,11 +1050,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             separated = try fields.decodeStrictOptional(Bool.self, forKey: .separated) ?? false
             groups = try fields.decode([Group].self, forKey: .groups).reduce(into: []) { groups, group in
                 // Consecutive collapsed cards continue the grid before them.
-                // The width decides which cards show; the first group's column
-                // count governs the whole grid. Invalid groups stay for `check`.
-                if case .metrics(let more, collapsed: true, let moreColumns) = group, !more.isEmpty, (1...5).contains(moreColumns),
-                   case .metrics(let first, _, let columns)? = groups.last, !first.isEmpty, (1...5).contains(columns) {
-                    groups[groups.count - 1] = .metrics(first + more, collapsed: true, columns: columns)
+                // The width decides which cards show. Empty groups stay for `check`.
+                if case .metrics(let more, collapsed: true) = group, !more.isEmpty,
+                   case .metrics(let first, _)? = groups.last, !first.isEmpty {
+                    groups[groups.count - 1] = .metrics(first + more, collapsed: true)
                 } else {
                     groups.append(group)
                 }
@@ -1057,7 +1061,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
 
         public var isExpandable: Bool {
-            groups.contains { if case .metrics(_, true, _) = $0 { true } else { false } }
+            groups.contains { if case .metrics(_, true) = $0 { true } else { false } }
         }
     }
 
@@ -1348,11 +1352,6 @@ extension GamePackWorkbench {
         // exponent tokens that Codable might round to an integer. Count bounds
         // are deliberately real numbers.
         for case .object(let fields) in index.nodes {
-            if fields["metrics"] != nil, let slot = fields["columns"] {
-                guard case .number(let ordinal) = index.nodes[slot], Int(token(ordinal)) != nil else {
-                    throw GamePackValidationError.invalidField("Pack workbench metric columns must be an integer token.")
-                }
-            }
             if let slot = fields["params"], case .object(let params) = index.nodes[slot] {
                 for case .number(let ordinal) in params.values.map({ index.nodes[$0] }) {
                     guard Int(token(ordinal)) != nil else {
@@ -1520,7 +1519,8 @@ extension GamePackWorkbench {
             }
             if let confirmation = row.confirmation {
                 try text(confirmation.title); try text(confirmation.message)
-                try require(row.inputs.isEmpty && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
+                try require((row.inputs.isEmpty || sharedInputs) && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
+                try require(row.confirmAdjustment == nil, "\(row.id) asks either for a confirmation or for a second press.")
             }
             if let speed = row.speedPercent {
                 try percent(speed, for: row.id)
@@ -1600,8 +1600,7 @@ extension GamePackWorkbench {
             for group in section.groups {
                 switch group {
                 case .management: management += 1
-                case .metrics(let metrics, _, let columns):
-                    try require((1...5).contains(columns), "section \(section.id) needs one to five metric columns.")
+                case .metrics(let metrics, _):
                     try require(!metrics.isEmpty, "section \(section.id) has an empty group.")
                     for metric in metrics {
                         try control(metric.id)
@@ -1701,7 +1700,7 @@ extension GamePackWorkbench {
                         let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))
                         let otherResources = resourceEditors.filter { $0.id != editor.id }.flatMap { [$0.action, $0.lock, $0.refresh].compactMap { $0 } }
                         let metricActions = sections.flatMap(\.groups).flatMap { group -> [Action] in
-                            if case .metrics(let metrics, _, _) = group {
+                            if case .metrics(let metrics, _) = group {
                                 return metrics.flatMap { [$0.edit?.action, $0.maximumEdit?.action, $0.lock?.action, $0.relative?.clear.action].compactMap { $0 } }
                             }
                             return []

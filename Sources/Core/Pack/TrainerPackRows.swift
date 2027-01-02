@@ -67,28 +67,40 @@ struct TrainerPackRow: View {
 
     private func action(_ intent: TrainerPackModel.ActionIntent, enabled: Bool, hint: String) -> some View {
         let generation = model.controlGeneration(row.id)
-        let question = model.actionQuestion(for: row)
         return TrainerSecondaryActionButton(title: localization.string(intent.button), enabled: enabled, latched: intent.latched,
                                             subduedLatched: true, helpText: hint, role: intent.role) {
             if row.confirmation == nil { model.perform(row, intent: intent, generation: generation) }
             else { model.askAction(row, intent: intent, generation: generation) }
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
-        // Both buttons explicitly resolve the question they were rendered for;
-        // SwiftUI may dismiss the native sheet before its button callback.
-        .alert(row.confirmation.map { localization.string($0.title) } ?? "",
-               isPresented: .constant(question != nil), presenting: question) { asked in
-            Button(localization.string(asked.intent.button), role: asked.intent.role) {
-                model.answerActionQuestion(asked.id, approved: true)
+        .modifier(TrainerPackActionQuestion(model: model, row: row))
+    }
+}
+
+/// The question of an action that declares one.
+private struct TrainerPackActionQuestion: ViewModifier {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    func body(content: Content) -> some View {
+        let question = model.actionQuestion(for: row)
+        content
+            // Both buttons explicitly resolve the question they were rendered for;
+            // SwiftUI may dismiss the native sheet before its button callback.
+            .alert(row.confirmation.map { localization.string($0.title) } ?? "",
+                   isPresented: .constant(question != nil), presenting: question) { asked in
+                Button(localization.string(asked.intent.button), role: asked.intent.role) {
+                    model.answerActionQuestion(asked.id, approved: true)
+                }
+                Button(localization.string("host.cancel"), role: .cancel) { model.answerActionQuestion(asked.id, approved: false) }
+            } message: { _ in
+                Text(row.confirmation.map { localization.string($0.message) } ?? "")
             }
-            Button(localization.string("host.cancel"), role: .cancel) { model.answerActionQuestion(asked.id, approved: false) }
-        } message: { _ in
-            Text(row.confirmation.map { localization.string($0.message) } ?? "")
-        }
-        .onReceive(model.services.$targetObservation) { latest in
-            if let question, question.target != latest { model.cancelActionQuestion(question.id) }
-        }
-        .onDisappear { if let question { model.cancelActionQuestion(question.id) } }
+            .onReceive(model.services.$targetObservation) { latest in
+                if let question, question.target != latest { model.cancelActionQuestion(question.id) }
+            }
+            .onDisappear { if let question { model.cancelActionQuestion(question.id) } }
     }
 }
 
@@ -632,9 +644,11 @@ struct TrainerPackChoiceEditor: View {
             helpText: issue.map { localization.string($0) } ?? row.help.map { localization.string($0) } ?? "",
             role: intent.role
         ) {
-            model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+            if row.confirmation == nil { model.perform(row, intent: intent, generation: generation, keepingInputs: true) }
+            else { model.askAction(row, intent: intent, generation: generation, keepingInputs: true) }
         }
         .accessibilityIdentifier("trainer.action." + row.id)
+        .modifier(TrainerPackActionQuestion(model: model, row: row))
         .trainerControlTarget(row.id)
     }
 }

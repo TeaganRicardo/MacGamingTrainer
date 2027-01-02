@@ -180,6 +180,21 @@ final class BackendTransportTests: XCTestCase {
         }
     }
 
+    func testProfileRevisionMetadataIsExplicitAndOptional() throws {
+        let decoder = JSONDecoder()
+        let legacy = try decoder.decode(BackendProfileInventory.self, from: Data(#"{"profiles":[]}"#.utf8))
+        XCTAssertNil(legacy.profileRevisionProtection)
+        let empty = try decoder.decode(BackendProfileInventory.self,
+            from: Data(#"{"profiles":[],"profileRevisionProtection":true}"#.utf8))
+        XCTAssertEqual(empty.profileRevisionProtection, true)
+        let digest = String(repeating: "a", count: 64)
+        let response = #"{"profiles":[{"id":"one","name":"Sample","updatedAt":"now","revision":"\#(digest)"}],"profileRevisionProtection":true}"#
+        let inventory = try decoder.decode(BackendProfileInventory.self, from: Data(response.utf8))
+        XCTAssertEqual(inventory.profiles.first?.revision, digest)
+        XCTAssertEqual(inventory.profileRevisionProtection, true)
+        XCTAssertEqual(try decoder.decode(BackendProfileInventory.self, from: JSONEncoder().encode(inventory)).profiles.first?.revision, digest)
+    }
+
     @MainActor
     func testMixedProfileMetadataKeepsOpaqueObservationAndLegacyFallback() async throws {
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))

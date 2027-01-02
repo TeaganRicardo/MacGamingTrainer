@@ -84,6 +84,12 @@ class CurrentPackDeclarations(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("reference_pack: remove shortcuts.slots, storageVersion and actionPrefix.", result.stderr)
             plan = json.loads(original)
+            plan["sections"][0]["groups"][0]["columns"] = 4
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("reference_pack: remove columns from metrics groups.", result.stderr)
+            plan = json.loads(original)
             plan["sections"][0]["groups"][0]["metrics"][0]["title"] = "referencePack.missing"
             workbench.write_text(json.dumps(plan))
             result = check()

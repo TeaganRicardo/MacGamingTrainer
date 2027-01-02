@@ -165,10 +165,11 @@ private struct TrainerSaveManagerToolbar: View {
         .disabled(model.busy || model.retention?.writtenByNewerVersion != false)
         TrainerPrimaryActionButton(
             title: localization.localized("host.save.createBackup"),
-            enabled: !model.busy,
+            enabled: !model.busy && model.backupIssue == nil,
             widthRole: .sheet,
             action: { model.backup() }
         )
+        .help(model.backupIssue.map { localization.localized($0) } ?? "")
     }
 }
 

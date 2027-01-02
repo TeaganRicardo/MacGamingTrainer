@@ -1080,6 +1080,17 @@ package enum BackendManagementCommand: String {
     case diagnostics
 }
 
+/// A namespaced revision condition for the ordinary Profile store.
+enum BackendProfileRevision {
+    static let absent = "absent"
+
+    static func isRevision(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+
+    static func isCondition(_ value: String) -> Bool { value == absent || isRevision(value) }
+}
+
 /// Game-neutral metadata. The shortcut layout belongs to its own versioned
 /// contract; transporting it must not discard a future layout's fields.
 package struct BackendProfileEntry: Codable {
@@ -1089,10 +1100,12 @@ package struct BackendProfileEntry: Codable {
     package let newerSchemaVersion: String?
     package let newerPayloadVersion: String?
     let shortcuts: BackendFields?
+    package var revision: String? = nil
 }
 
 package struct BackendProfileInventory: Codable {
     package let profiles: [BackendProfileEntry]
+    package var profileRevisionProtection: Bool? = nil
 }
 
 /// Unsolicited lifecycle messages carry no game log lines, request receipts,

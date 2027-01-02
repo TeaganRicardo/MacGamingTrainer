@@ -701,6 +701,62 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(previous?["Gems"]?["active"])
     }
 
+    func testTightDeadlineLockFollowsTheObservedCountdown() throws {
+        var saved = HadesPreferences.defaults
+        func issue(_ row: [String: Any]?) -> String? { (row?["issue"] as? [String: String])?["key"] }
+        func controls(_ receipt: HadesPreferences.Fields) -> (time: [String: Any]?, lock: [String: Any]?) {
+            let all = HadesPackReadings.controls(receipt)
+            return (all["biomeTime"], all["biomeTimeLock"])
+        }
+        var offline = controls(HadesPreferences.detached(saved))
+        XCTAssertNil(offline.time?["value"])
+        XCTAssertEqual(issue(offline.time), "hades.error.notConnected")
+        XCTAssertEqual(issue(offline.lock), "hades.error.notConnected")
+
+        func live(_ time: Double?, frozen: Bool, active: Bool) -> HadesPreferences.Fields {
+            saved["freezeTightDeadline"] = frozen
+            var receipt = HadesPreferences.detached(saved)
+            receipt["connected"] = true
+            receipt["heroReady"] = true
+            receipt["target"] = ["heroId": "first"]
+            receipt["metricOwner"] = "run"
+            receipt["biomeTime"] = time
+            receipt["activeFeatures"] = ["freezeTightDeadline": active]
+            receipt["dormantFeatures"] = ["freezeTightDeadline": frozen && !active]
+            return receipt
+        }
+        // Without the Pact condition there is no reading, never an invented zero.
+        var row = controls(live(nil, frozen: false, active: false))
+        XCTAssertNil(row.time?["value"])
+        XCTAssertEqual(issue(row.time), "hades.biomeTime.inactive")
+        XCTAssertEqual(issue(row.lock), "hades.biomeTime.inactive")
+        row = controls(live(31.5, frozen: false, active: false))
+        XCTAssertEqual(row.time?["value"] as? Double, 31.5)
+        XCTAssertNil(issue(row.time))
+        XCTAssertNotNil(row.time?["binding"])
+        XCTAssertEqual(row.lock?["value"] as? Bool, false)
+        XCTAssertNil(issue(row.lock))
+        row = controls(live(31.5, frozen: true, active: true))
+        XCTAssertEqual(row.lock?["active"] as? Bool, true)
+        // An expired countdown accepts time again but cannot be frozen there.
+        row = controls(live(-4, frozen: false, active: false))
+        XCTAssertNil(issue(row.time))
+        XCTAssertEqual(issue(row.lock), "hades.biomeTime.expired")
+        // A saved freeze waits for the next countdown and can always be released.
+        for time in [nil, -4] as [Double?] {
+            row = controls(live(time, frozen: true, active: false))
+            XCTAssertEqual(row.lock?["value"] as? Bool, true)
+            XCTAssertEqual(row.lock?["active"] as? Bool, false)
+            XCTAssertEqual(row.lock?["dormant"] as? Bool, true)
+            XCTAssertNil(issue(row.lock))
+        }
+        saved["freezeTightDeadline"] = true
+        offline = controls(HadesPreferences.detached(saved))
+        XCTAssertEqual(offline.lock?["value"] as? Bool, true)
+        XCTAssertEqual(offline.lock?["active"] as? Bool, false)
+        XCTAssertNil(issue(offline.lock))
+    }
+
     func testMetricLockReceiptsAndReleasePreserveTheConfiguredValue() throws {
         for id in HadesPreferences.metricFeatures {
             let gate = id + "Locked", lock = id + "Lock"
@@ -738,12 +794,13 @@ final class HadesPreferenceTests: XCTestCase {
             "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
             "dashIntervalMultiplier", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier",
             "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+            "chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier",
         ]
         let gains: Set<String> = ["moneyMultiplier", "resourceMultiplier"]
         let bonus: Set<String> = ["criticalBonus", "dodgeBonus"]
         let workbench = try declaredWorkbench()
         let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let metrics, _, _) = group { return metrics }; return []
+            if case .metrics(let metrics, _) = group { return metrics }; return []
         }
         var fields: [String: TrainerPercentField] = [:]
         var specs: [String: GamePackWorkbench.Percent] = [:]
@@ -776,11 +833,11 @@ final class HadesPreferenceTests: XCTestCase {
             }
         }
         XCTAssertEqual(actualToggles, expectedToggles)
-        XCTAssertEqual(counts, ["dashBonus", "health", "maxHealth", "money", "rerolls", "godGauge"])
+        XCTAssertEqual(counts, ["dashBonus", "health", "maxHealth", "money", "rerolls", "godGauge", "biomeTime"])
         XCTAssertEqual(Set(fields.keys), combat.union(gains).union(bonus))
         let locked = combat.union(bonus).union(["dashBonus"])
         XCTAssertEqual(Set(metrics.compactMap { $0.lock?.id }),
-                       Set(locked.map { $0 + "Lock" }).union(["healthLock", "moneyLock", "rerollsLock"]))
+                       Set(locked.map { $0 + "Lock" }).union(["healthLock", "moneyLock", "rerollsLock", "biomeTimeLock"]))
         for metric in metrics where locked.contains(metric.id) {
             let lock = try XCTUnwrap(metric.lock)
             XCTAssertEqual(lock.id, metric.id + "Lock")
@@ -887,7 +944,8 @@ final class HadesPreferenceTests: XCTestCase {
             "attackSpeedMultiplier": "inverseAttackPeriod", "dashIntervalMultiplier": "dashRecoveryInterval",
             "enemyProjectileSpeedMultiplier": "enemyProjectileSpeed", "enemyHealthMultiplier": "enemyHealth",
             "attackHitboxMultiplier": "attackHitbox", "specialHitboxMultiplier": "specialHitbox",
-            "castDurationMultiplier": "castEffectDuration", "moneyMultiplier": "eligibleObolGain",
+            "castDurationMultiplier": "castEffectDuration", "chargeSpeedMultiplier": "inverseChargeTime",
+            "castHitboxMultiplier": "castDamageRadius", "dashSpeedMultiplier": "inverseDashTime", "moneyMultiplier": "eligibleObolGain",
             "resourceMultiplier": "eligiblePermanentResourceGain"]
         let matrixRows = try String(contentsOfFile: matrix, encoding: .utf8).split(separator: "\n").dropFirst()
             .map { $0.components(separatedBy: "\t") }.filter { $0[0] == "hades" && $0[1] == "workbench" }

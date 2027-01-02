@@ -193,10 +193,13 @@ private final class MetricGateValues: ObservableObject {
     @Published var language = TrainerPresentationLanguage.en
     @Published var long = false
     @Published var multiplier = "375"
+    @Published var currentDraft: String?
+    @Published var maximumDraft: String?
     @Published var vitalLocked = false
     @Published var maximumEditable = false
     @Published var multiplierLocked = true
     @Published var featureEnabled = false
+    @Published var accessoryDetail: String? = nil
     var commits = 0
 
     var titles: [String] {
@@ -235,12 +238,15 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
 
         var body: some View {
             let titles = values.titles
-            TrainerMetricGrid(columns: 4) {
+            TrainerMetricGrid() {
                 TrainerVitalMetricCard(
                     title: titles[0], icon: .heart, tint: .red,
-                    current: .constant(values.digits), maximum: .constant(values.digits),
-                    focus: $focused, currentField: "vital.cur", maximumField: "vital.max",
-                    editable: true, maximumEditable: values.maximumEditable,
+                    current: Binding(get: { values.currentDraft ?? values.digits }, set: { values.currentDraft = $0 }),
+                    maximum: Binding(get: { values.maximumDraft ?? values.digits }, set: { values.maximumDraft = $0 }),
+                    focus: $focused, currentField: "vital.cur",
+                    onCurrentCommit: { values.commits += 1; return $0.text },
+                    onMaximumCommit: { values.commits += 1; return $0.text },
+                    maximumField: "vital.max", editable: true, maximumEditable: values.maximumEditable,
                     accessory: .lock(locked: values.vitalLocked, enabled: true,
                                      accessibilityIdentifier: lockIDs[0], action: { values.vitalLocked.toggle() })
                 )
@@ -258,7 +264,7 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                 TrainerCounterMetricCard(
                     title: titles[2], icon: .coin, tint: .yellow,
                     text: .constant(values.digits), focus: $focused, focusValue: "counter",
-                    accessory: .readOnly(), editable: true
+                    accessory: .readOnly(detail: values.accessoryDetail), editable: true
                 )
                 .background { GeometryReader { proxy in MetricCardBounds(id: 2).frame(width: proxy.size.width, height: proxy.size.height) } }
                 TrainerStatMetricCard(
@@ -346,6 +352,13 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                       height: CGFloat(height) * rect.height / CGFloat(bitmap.pixelsHigh))
     }
 
+    func vitalName(_ title: String, maximum: Bool = false) -> String {
+        switch values.language {
+        case .en: title + (maximum ? ", Maximum Value" : ", Current Value")
+        case .zhCN: title + (maximum ? "，上限" : "，当前值")
+        }
+    }
+
     struct Sample {
         let cards: [NSRect]
         let text: [NSRect]
@@ -401,10 +414,12 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             fail("Read-only field or full card width was lost")
         }
         let controls = nativeAccessibilityControls(page)
-        for field in sample.fields {
+        for (index, field) in sample.fields.enumerated() {
             let id = field.accessibilityIdentifier()
-            guard controls.filter({ $0.role == "AXTextField" && $0.identifier == id }).count == 1 else {
-                fail("Expected one native editor for \(id)")
+            let expected = index == 0 ? vitalName(values.titles[0]) : values.titles[index]
+            let matches = controls.filter { $0.role == "AXTextField" && $0.identifier == id }
+            guard matches.count == 1, matches[0].label == expected else {
+                fail("Expected named native editor \(expected) for \(id); got \(matches.map { $0.label ?? "nil" })")
             }
         }
         guard !controls.contains(where: { $0.role == "AXCheckBox" || $0.role == "AXSwitch" }) else {
@@ -416,7 +431,11 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             fail("Metric header did not render exactly the genuine locks")
         }
         for (index, id) in zip([0, 1, 4], lockIDs) {
-            let lock = shown(locks.first { $0.identifier == id }!)
+            let control = locks.first { $0.identifier == id }!
+            let locked = index == 0 ? values.vitalLocked : index == 1 ? values.multiplierLocked : values.featureEnabled
+            let expectedLabel = localization.localized(locked ? "host.unlockValue" : "host.lockValue", arguments: [values.titles[index]])
+            guard control.label == expectedLabel else { fail("Metric header button has no localized accessibility label: \(id)") }
+            let lock = shown(control)
             guard abs(lock.width - 26) <= 1.5, abs(lock.height - 24) <= 1.5,
                   abs(cards[index].maxX - lock.maxX - 12) <= 1.5,
                   abs(lock.midY - sample.text[index].midY) <= 2 else {
@@ -473,18 +492,65 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             guard values.multiplier == "375", values.commits == 0 else { fail("Escape committed a draft") }
         }
     }
-    values.maximumEditable = true
+    // A clipped accessory description must remain available as complete help.
     values.long = false
     for language in TrainerPresentationLanguage.allCases {
         localization.language = language
         values.language = language
+        let detail = language == .en ? "Additional information about this read-only summary" : "这是一条较长的只读摘要补充说明"
+        values.accessoryDetail = detail
+        wait("the full accessory help is accessible in \(language)") {
+            nativeAccessibilityControls(page).contains { $0.role == "AXStaticText" && $0.text == detail && $0.help == detail }
+        }
+    }
+    values.accessoryDetail = nil
+    values.maximumEditable = true
+    values.long = false
+    func hasVitalNames() -> Bool {
         let title = values.titles[0]
-        wait("current and maximum are independently editable in \(language)") {
-            let controls = nativeAccessibilityControls(page)
-            return [".current", ".maximum"].allSatisfy { suffix in
-                controls.contains { $0.role == "AXTextField" && $0.identifier == title + suffix && $0.enabled }
+        let controls = nativeAccessibilityControls(page)
+        return [false, true].allSatisfy { maximum in
+            let suffix = maximum ? ".maximum" : ".current"
+            return controls.contains {
+                $0.role == "AXTextField" && $0.identifier == title + suffix && $0.enabled
+                    && $0.label == vitalName(title, maximum: maximum)
             }
         }
+    }
+    for language in TrainerPresentationLanguage.allCases {
+        localization.language = language
+        values.language = language
+        wait("current and maximum have distinct accessible names in \(language)") { hasVitalNames() }
+    }
+    // Renaming only the AX label, including a live language change, must
+    // leave each native field, its editor, the draft and caret in place.
+    for maximum in [false, true] {
+        let from: TrainerPresentationLanguage = maximum ? .zhCN : .en
+        let to: TrainerPresentationLanguage = maximum ? .en : .zhCN
+        let suffix = maximum ? ".maximum" : ".current"
+        localization.language = from
+        values.language = from
+        wait("vital labels before editing \(suffix)") { hasVitalNames() }
+        guard let mounted = field(values.titles[0] + suffix), window.makeFirstResponder(mounted),
+              let editor = mounted.currentEditor() as? NSTextView else { fail("Cannot focus named vital field") }
+        editor.insertText("007", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        func draft() -> String? { maximum ? values.maximumDraft : values.currentDraft }
+        wait("vital accessibility draft \(suffix)") { draft() == "007" }
+        let caret = NSRange(location: 2, length: 0)
+        editor.setSelectedRange(caret)
+        localization.language = to
+        values.language = to
+        wait("vital labels after language change \(suffix)") { hasVitalNames() }
+        guard field(values.titles[0] + suffix) === mounted, mounted.currentEditor() === editor,
+              window.firstResponder === editor, editor.string == "007", editor.selectedRange() == caret,
+              draft() == "007", values.commits == 0 else { fail("Naming a vital field replaced or submitted its draft") }
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("cancel the named vital draft \(suffix)") {
+            mounted.currentEditor() == nil && mounted.stringValue == values.digits && draft() == values.digits
+        }
+        guard values.commits == 0 else { fail("Naming a vital field submitted its draft on Escape") }
+        values.currentDraft = nil
+        values.maximumDraft = nil
     }
     values.long = true
     wait("a long value and a long maximum share one card") {
@@ -622,6 +688,11 @@ private func verifyUnsupportedGame(_ source: TrainerPackModel, _ localization: T
         return model.hostCurrentIssues.first { $0.id == WorkbenchState.CurrentIssue.unsupportedGameID }
     }
     let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, supportedBuild: supported)
+    let translated = GamePackManifest.SupportedBuild(architecture: "x86_64", uuid: "", originalExecutableSHA256: "")
+    guard model.approvalDelay == nil, TrainerPackModel(workbench: plan, commands: source.commands, services: source.services,
+                                                       supportedBuild: translated).approvalDelay != nil else {
+        fail("Only a translated game can wait for the player's approval")
+    }
     for (installed, text) in [
         ("1.3.0 · Steam 300", TrainerTextToken(key: "host.gameBuild.other", arguments: ["1.3.0 · Steam 300", named])),
         (named, .init(key: "host.gameBuild.changed", arguments: [named])), ("", .init(key: "host.gameBuild.changed", arguments: [named])),
@@ -971,6 +1042,21 @@ struct DeclaredPackJourney {
         sendKey(53)
         wait("Escape restores the speed badge") { badge("decreaseGameSpeed")?.text == decreaseBefore }
         guard model.shortcutText("decreaseGameSpeed") == decreaseBefore else { fail("Escape assigned a shortcut") }
+
+        // Both events arrive before the queued assignment can run.
+        let beforePending = model.shortcuts.store.chords
+        record("decreaseGameSpeed")
+        sendKey(105)
+        guard recording.capturingActionID == "decreaseGameSpeed" else { fail("the chord did not queue its assignment") }
+        sendKey(53)
+        guard recording.capturingActionID == nil else { fail("Escape did not retire the pending assignment") }
+        var pendingDrained = false
+        DispatchQueue.main.async { pendingDrained = true }
+        wait("Escape cancels a chord that has not yet been assigned") {
+            pendingDrained && badge("decreaseGameSpeed")?.text == decreaseBefore
+        }
+        guard model.shortcuts.store.chords == beforePending else { fail("a queued chord survived Escape") }
+
         record("decreaseGameSpeed")
         sendKey(105)
         wait("the decrease-speed badge records its exact chord") { badge("decreaseGameSpeed")?.text == "F13" && model.shortcutText("decreaseGameSpeed") == "F13" }
@@ -1025,7 +1111,7 @@ struct DeclaredPackJourney {
         }
         let unobserved = observation(payload)
         let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }; return []
+            if case .metrics(let cards, _) = group { return cards }; return []
         }.first { $0.id == "health" }!
         // The established declaration accepts positive local grant metadata
         // only for editable metrics, not arbitrary controls or fake owners.

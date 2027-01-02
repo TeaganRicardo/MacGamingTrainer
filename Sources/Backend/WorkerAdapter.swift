@@ -157,6 +157,7 @@ struct OfflineProfileMetadataResponse: WorkerResponse {
         var shortcuts: BackendFields?
         var desired: BackendFields?
         var profileRecoveryPath: String?
+        var profileRevisionProtection: Bool?
     }
 
     let reply: WorkerReply
@@ -179,13 +180,15 @@ struct OfflineProfileMetadataResponse: WorkerResponse {
                 return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
                     newerSchemaVersion: row["newerSchemaVersion"] as? String,
                     newerPayloadVersion: row["newerPayloadVersion"] as? String,
-                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
+                    revision: row["revision"] as? String)
             }
             body = Body(profiles: profiles, saved: payload["saved"] as? Bool, deleted: payload["deleted"] as? Bool,
                         name: payload["name"] as? String, profileBytes: payload["profileBytes"] as? String,
                         shortcuts: try (payload["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
                         desired: try (payload["desired"] as? [String: Any])?.mapValues(BackendValue.init),
-                        profileRecoveryPath: payload["profileRecoveryPath"] as? String)
+                        profileRecoveryPath: payload["profileRecoveryPath"] as? String,
+                        profileRevisionProtection: payload["profileRevisionProtection"] as? Bool)
         }
         return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
     }

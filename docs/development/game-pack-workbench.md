@@ -17,14 +17,16 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 
 | Group `kind` | Fields |
 | --- | --- |
-| `metrics` | `metrics`; `columns` 1–5 (default 4); a `collapsed: true` group continues the preceding metrics grid and uses its `columns`; each collapsible grid shows one row until expanded |
+| `metrics` | `metrics`; a `collapsed: true` group continues the preceding metrics grid; each collapsible grid shows one row until expanded |
 | `rows` | `rows` |
 | `acquisition` | One action `row`: last input is searched choice; up to two preceding settings; retains inputs |
 | `editor` | Choice editor `editor` |
 | `resourceEditor` | Resource `editor` |
 | `management` | Core management, exactly once |
 
-For Values, keep the primary metrics in a noncollapsed group followed immediately by the extra metrics in a `collapsed: true` group. This two-group wire form remains compatible with released Core 0.7.2 and earlier, where collapse hides the entire extra group. New Core joins consecutive collapsed groups with the grid before them, then chooses the visible first row by width. A standalone collapsed group shows a first row only on the new Core; do not replace the compatible Values pair with it. Separate noncollapsed grids or other group kinds remain separate.
+Core alone decides the columns, the same in every game. Released packs may contain `columns`; Core ignores it and the builder refuses it in current sources.
+
+For Values, keep the four primary metrics in a noncollapsed group followed immediately by the extra metrics in a `collapsed: true` group. This two-group wire form remains compatible with released Core 0.7.2 and earlier, where collapse hides the entire extra group. New Core joins consecutive collapsed groups with the grid before them, then chooses the visible first row by width. A standalone collapsed group shows a first row only on the new Core; do not replace the compatible Values pair with it. Separate noncollapsed grids or other group kinds remain separate.
 
 ### Shared terminology
 
@@ -100,6 +102,7 @@ Action rows accept one input, two choices, or a choice then number; send only wi
 | `subject` | Choice acted on, must be in `allowedSubjects` |
 | `changes` | Edited inputs; refuse if all unchanged |
 | `confirmAdjustment` | Button for second press after retained-choice adjustment |
+| `confirmation` | `{title,message}` asked before sending, for an edit the player cannot undo; not with `confirmAdjustment`. Requires `editor_confirmation_v1` |
 
 | Input extras | Meaning |
 | --- | --- |
@@ -134,7 +137,7 @@ Catalog display order: `groups` (`id`,`names`) and `items` (`id`,`group`,`names`
 | `saveEditor` | Optional domain `icons`; requires `saveManagement` | `save_editor_` + `inventory`, `open`, `target`, `query`, `detail`, `stage`, `unstage`, `review`, `cancel`, `apply`, `close` |
 | `maintenance` | List `{id,title,icon,action,confirm?}` | Each action command |
 
-Use shared `ProfileStore`, `WorkerDiagnosticsReport`, `WorkerSave`. `load_profile` returns full workbench, profiles and saved shortcuts; a committed profile with failed live application returns shortcuts even on failure; ordinary refusal returns none. Declare both `save_editor_preview_recovery` and `save_editor_confirm_recovery` to replace damaged saves. Maintenance is stopped-game file work: Core checks state and prompts if `confirm`, Worker rechecks before changing anything; report `issue` when nothing to do.
+Use shared `ProfileStore`, `WorkerDiagnosticsReport`, `WorkerSave`. Core requests `profileRevisionProtection: true` from `list_profiles`; a matching response reports a byte revision for every profile, including opaque newer formats. Legacy requests keep their prior shape. Save and delete from Core require the freshly observed revision (or `absent` for a new name) in `expectedProfileRevision`; the shared store checks it under the writer lock. New Core never sends an unguarded save of current settings (new name or replacement) or deletion to a Worker without that advertisement. Loading, and opaque newer-format Export Original and exclusive Save a Copy, remain available where declared. An older Core keeps its existing wire and behavior with a newer Worker; the on-disk Profile format is unchanged. `load_profile` returns full workbench, profiles and saved shortcuts; a committed profile with failed live application returns shortcuts even on failure; ordinary refusal returns none. Declare both `save_editor_preview_recovery` and `save_editor_confirm_recovery` to replace damaged saves. Maintenance is stopped-game file work: Core checks state and prompts if `confirm`, Worker rechecks before changing anything; report `issue` when nothing to do.
 
 ### Shortcuts
 

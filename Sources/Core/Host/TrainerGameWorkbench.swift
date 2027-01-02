@@ -70,6 +70,7 @@ package final class TrainerModuleServices: ObservableObject {
     package let launch: TrainerGameLaunch
     @Published package internal(set) var targetObservation: TrainerTargetObservation {
         didSet {
+            saveManager.observeTarget(running: targetObservation.isRunning)
             if targetObservation.isRunning {
                 launch.gameAppeared()
                 feedback.setLaunchUnconfirmed(false)
@@ -97,7 +98,8 @@ package final class TrainerModuleServices: ObservableObject {
         self.logSink = logSink
         self.feedback = resolvedFeedback
         self.diagnostics = resolvedDiagnostics
-        saveManager = TrainerSaveManagerModel(session: session)
+        saveManager = TrainerSaveManagerModel(session: session, backupNeedsClosedGame: descriptor.backupNeedsClosedGame)
+        saveManager.observeTarget(running: targetObservation.isRunning)
         self.refreshTargetPresence = refreshTargetPresence
         self.launch = launch ?? TrainerGameLaunch()
         self.targetObservation = targetObservation

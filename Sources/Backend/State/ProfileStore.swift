@@ -101,6 +101,18 @@ struct ProfileStore {
 
     var writerLock: URL { root.appendingPathComponent(".profiles.lock") }
 
+    // Approval refers to the exact observed file bytes, never the displayed timestamp.
+    static func revision(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func checkRevision(_ expected: String?, data: Data?) throws {
+        guard let expected else { return } // Legacy command clients omit the condition.
+        guard expected == (data.map(Self.revision) ?? BackendProfileRevision.absent) else {
+            throw BackendStorageError.fileChanged
+        }
+    }
+
     private func unsupported(_ future: (key: String, version: String)) -> Error {
         if let futureError { return futureError(future.key, future.version) }
         guard let value = Int(future.version) else { return BackendStorageError.oversizedVersion }
@@ -147,7 +159,7 @@ struct ProfileStore {
                                        recoverSection: OpaqueProfile.withoutFutureShortcutBody)
     }
 
-    private func read(_ url: URL, listing: Bool) throws -> Fields {
+    private func read(_ url: URL, listing: Bool, includeRevision: Bool = false) throws -> Fields {
         guard let data = try BackendFiles.read(url) else { throw ProfileFailure.notFound }
         do {
             let raw = try document(data)
@@ -159,12 +171,15 @@ struct ProfileStore {
                 let valid = updated.unicodeScalars.count <= 128 && !updated.unicodeScalars.contains {
                     CharacterSet.controlCharacters.contains($0)
                 }
-                return ["id": id, "name": display, "updatedAt": valid ? updated : "", future.key: future.version]
+                var record: Fields = ["id": id, "name": display, "updatedAt": valid ? updated : "", future.key: future.version]
+                if includeRevision { record["revision"] = Self.revision(data) }
+                return record
             }
             var record = try decode(raw, at: url)
             if listing {
                 record.removeValue(forKey: payloadKey)
                 record["id"] = id
+                if includeRevision { record["revision"] = Self.revision(data) }
                 if !includeShortcuts { record.removeValue(forKey: "shortcuts") }
             }
             return record
@@ -183,13 +198,13 @@ struct ProfileStore {
         try read(path(Self.name(name)), listing: false)
     }
 
-    func list() throws -> [Fields] {
+    func list(includeRevision: Bool = false) throws -> [Fields] {
         let files: [URL]
         do { files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
         catch CocoaError.fileReadNoSuchFile { return [] }
         var rows: [Fields] = []
         for url in files.sorted(by: { $0.path < $1.path }) where url.pathExtension == "json" {
-            do { rows.append(try read(url, listing: true)) }
+            do { rows.append(try read(url, listing: true, includeRevision: includeRevision)) }
             catch {
                 // One unavailable profile must not hide the rest of the inventory.
                 FileHandle.standardError.write(Data("Skipped profile \(url.lastPathComponent): \(BackendDiagnostic.detail(for: error))\n".utf8))
@@ -211,12 +226,14 @@ struct ProfileStore {
         return raw
     }
 
-    func save(_ name: Any?, payload: Fields, shortcuts: Any? = nil) throws -> [Fields] {
-        try save(name, payload: payload, shortcuts: shortcuts, repairingCorruptJSON: false).profiles
+    func save(_ name: Any?, payload: Fields, shortcuts: Any? = nil,
+              expectedRevision: String? = nil) throws -> [Fields] {
+        try save(name, payload: payload, shortcuts: shortcuts, repairingCorruptJSON: false,
+                 expectedRevision: expectedRevision).profiles
     }
 
     func save(_ name: Any?, payload: Fields, shortcuts: Any?,
-              repairingCorruptJSON: Bool) throws -> (profiles: [Fields], recovery: URL?) {
+              repairingCorruptJSON: Bool, expectedRevision: String? = nil) throws -> (profiles: [Fields], recovery: URL?) {
         let name = try Self.name(name)
         let url = path(name)
         let payloadSchema = payloadVersion?.current ?? versions.upperBound
@@ -239,6 +256,7 @@ struct ProfileStore {
                 }
             }
             let previous = try BackendFiles.read(url)
+            try Self.checkRevision(expectedRevision, data: previous)
             var backup: URL?
             var keepOpaqueShortcuts = false
             if let previous {
@@ -283,22 +301,24 @@ struct ProfileStore {
             if let previous, keepOpaqueShortcuts {
                 bytes = try OpaqueProfile.preservingShortcuts(from: previous, in: bytes)
             }
-            try BackendFiles.write(bytes, to: url) {
+            try BackendFiles.write(bytes, to: url, exclusive: expectedRevision == BackendProfileRevision.absent) {
                 guard try BackendFiles.read(url) == previous else { throw BackendStorageError.fileChanged }
             }
             return backup
         }
-        return (try list(), recovery)
+        return (try list(includeRevision: expectedRevision != nil), recovery)
     }
 
-    func delete(_ name: Any?) throws -> [Fields] {
+    func delete(_ name: Any?, expectedRevision: String? = nil) throws -> [Fields] {
         let url = try path(Self.name(name))
         try BackendFiles.withLock(at: writerLock) {
             guard let data = try BackendFiles.read(url) else { throw ProfileFailure.notFound }
+            try Self.checkRevision(expectedRevision, data: data)
             _ = try editable(data)
+            guard try BackendFiles.read(url) == data else { throw BackendStorageError.fileChanged }
             try FileManager.default.removeItem(at: url)
             BackendFiles.syncDirectory(root)
         }
-        return try list()
+        return try list(includeRevision: expectedRevision != nil)
     }
 }

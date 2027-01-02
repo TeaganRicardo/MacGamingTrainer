@@ -389,6 +389,27 @@ do
   near(unit.properties.ClipRegenInterval, 0.74)
   expectError("invalidValue", function() runtime.set_feature("dodgeBonus", 101) end)
   expectError("invalidValue", function() runtime.set_feature("dashIntervalMultiplier", 0) end)
+  -- A faster Dash covers the same distance in less time.
+  near(unit.properties.BlinkDuration, 0.21)
+  assert(runtime.set_feature("dashSpeedMultiplier", 2).activeFeatures.dashSpeedMultiplierLocked)
+  near(unit.properties.BlinkDuration, 0.105)
+  near(unit.properties.ClipRegenInterval, 0.74)
+  assert(EquipPlayerWeapon() == "equipped")
+  near(unit.properties.BlinkDuration, 0.105)
+  runtime.set_feature("dashSpeedMultiplier", 0.5)
+  near(unit.properties.BlinkDuration, 0.42)
+  runtime.set_feature("dashSpeedMultiplierLocked", false)
+  near(unit.properties.BlinkDuration, 0.21)
+  runtime.set_feature("dashSpeedMultiplierLocked", true)
+  near(unit.properties.BlinkDuration, 0.42)
+  MapState, unit.properties.BlinkDuration = {}, 0.147
+  assert(not runtime.status().activeFeatures.dashSpeedMultiplier)
+  SetupHeroObject(CurrentRun, "preserveCombat")
+  near(unit.properties.BlinkDuration, 0.294)
+  runtime.disable_all()
+  near(unit.properties.BlinkDuration, 0.147)
+  unit.properties.BlinkDuration = 0.21
+  expectError("invalidValue", function() runtime.set_feature("dashSpeedMultiplier", 0) end)
   unit.Weapons.RushWeapon = nil
 end
 runtime.set_feature("invincibility", true)

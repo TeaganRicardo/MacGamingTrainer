@@ -47,6 +47,8 @@ enum ProfileCommands {
         } catch BackendStorageError.malformed {
             if let mapped = errors.malformed { throw mapped }
             throw errors.fallback(BackendStorageError.malformed, isWriting(action, params))
+        } catch BackendStorageError.fileChanged where params["expectedProfileRevision"] != nil {
+            throw WorkerFailure("profile_changed", "host.profile.revisionChanged")
         } catch BackendStorageError.invalidPayload {
             if let mapped = errors.invalidPayload { throw mapped }
             throw errors.fallback(BackendStorageError.invalidPayload, isWriting(action, params))
@@ -77,30 +79,45 @@ enum ProfileCommands {
             let name = params["name"]
             switch action {
             case .list:
-                return ["profiles": try store.list()]
+                let protectsRevision = params["profileRevisionProtection"] as? Bool == true
+                var result: [String: Any] = ["profiles": try store.list(includeRevision: protectsRevision)]
+                if protectsRevision { result["profileRevisionProtection"] = true }
+                return result
             case .save:
+                let revision = try expectedRevision(params)
                 try beforeWrite(true)
                 let payload = try savePayload()
                 let saved = try store.save(name, payload: payload, shortcuts: params["shortcuts"],
-                                           repairingCorruptJSON: repairingCorruptJSON)
+                                           repairingCorruptJSON: repairingCorruptJSON, expectedRevision: revision)
                 return saveResult(try ProfileStore.name(name), saved)
             case .load:
                 let record = try store.load(name)
                 return try loadResult(record)
             case .delete:
+                let revision = try expectedRevision(params)
                 try beforeWrite(true)
-                let profiles = try store.delete(name)
+                let profiles = try store.delete(name, expectedRevision: revision)
                 return deleteResult(try ProfileStore.name(name), profiles)
             case .manageNewer:
                 let subaction = params["action"] as? String ?? ""
+                let revision = try expectedRevision(params)
                 try beforeWrite(subaction != "export")
                 return try store.manageNewer(
                     action: subaction,
                     identifier: params["profileId"] as? String ?? "",
-                    name: name
+                    name: name, expectedRevision: revision,
+                    includeRevision: params["profileRevisionProtection"] as? Bool == true
                 )
             }
         }
+    }
+
+    private static func expectedRevision(_ params: [String: Any]) throws -> String? {
+        guard let raw = params["expectedProfileRevision"] else { return nil }
+        guard let revision = raw as? String, BackendProfileRevision.isCondition(revision) else {
+            throw BackendStorageError.invalidPayload
+        }
+        return revision
     }
 
     private static func isWriting(_ action: ProfileCommandAction, _ params: [String: Any]) -> Bool {

@@ -132,6 +132,7 @@ struct TrainerLockButton: View {
         .controlSize(.mini)
         .frame(width: TrainerLockSlot.width, height: TrainerLockSlot.height)
         .accessibilityIdentifier(accessibilityIdentifier ?? "trainer.lock." + title)
+        .accessibilityLabel(Text(verbatim: label))
         .help(label)
     }
 }

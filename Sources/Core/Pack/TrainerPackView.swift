@@ -99,8 +99,8 @@ private struct TrainerPackSection: View {
         } content: {
             ForEach(section.groups.indices, id: \.self) { index in
                 switch section.groups[index] {
-                case .metrics(let metrics, let collapsed, let columns):
-                    TrainerMetricCards(metrics, columns: columns, isExpanded: !collapsed || expanded.wrappedValue) {
+                case .metrics(let metrics, let collapsed):
+                    TrainerMetricCards(metrics, isExpanded: !collapsed || expanded.wrappedValue) {
                         TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id)
                     }
                 case .rows(let rows):
@@ -258,18 +258,12 @@ private struct TrainerPackMetric: View {
                 stat
             }
         case .count:
-            if let capacity = control?.capacity {
-                TrainerStatMetricCard(
-                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
-                    unit: .capacity(capacity), supported: true, available: observed, editable: editable,
-                    accessory: cardAccessory, onCommit: commit
-                )
-            } else {
-                TrainerCounterMetricCard(
-                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
-                    accessory: cardAccessory, detail: lockedDetail, onCommit: commit, editable: editable
-                )
-            }
+            // A newly observed capacity is only a suffix, not a replacement editor.
+            TrainerCounterMetricCard(
+                title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
+                accessory: cardAccessory, detail: lockedDetail, capacity: control?.capacity,
+                available: observed, onCommit: commit, editable: editable
+            )
         }
     }
 

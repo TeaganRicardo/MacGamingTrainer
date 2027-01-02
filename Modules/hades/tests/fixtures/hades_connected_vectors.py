@@ -11,12 +11,13 @@ ALIASES = {"infiniteHealth": "fullHealth", "infiniteMoney": "moneyNoDecrease",
 TOGGLES = (
     "invincibility", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteHealth", "infiniteAmmo",
     "forceEnableRerolls", "autoFishing", "freezeTightDeadline", "boonRarityEnabled", "moneyMultiplierEnabled",
-    "resourceMultiplierEnabled",
+    "resourceMultiplierEnabled", "infiniteCast",
 )
 MULTIPLIERS = (
     "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
     "dashIntervalMultiplier", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier", "attackHitboxMultiplier",
-    "specialHitboxMultiplier", "castDurationMultiplier",
+    "specialHitboxMultiplier", "castDurationMultiplier", "chargeSpeedMultiplier", "castHitboxMultiplier",
+    "dashSpeedMultiplier",
 )
 METRIC_GATES = tuple(name + "Locked" for name in (*MULTIPLIERS, "dashBonus", "dodgeBonus", "criticalBonus"))
 

@@ -880,9 +880,9 @@ extension MountedPackParity {
     func checkGlobalSearchDestination(_ context: TrainerPackContext) {
         let model = context.model
         guard let section = model.workbench.sections.first(where: { section in
-            section.groups.contains { if case .metrics(_, true, _) = $0 { return true }; return false }
+            section.groups.contains { if case .metrics(_, true) = $0 { return true }; return false }
         }), let metric = section.groups.flatMap({ group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let metrics, true, _) = group { return metrics }
+            if case .metrics(let metrics, true) = group { return metrics }
             return []
         }).last(where: { $0.edit != nil && $0.style != .clock }),
         let catalog = context.resolvedWorkbenchSearch(localization: localization) else {
@@ -1076,7 +1076,7 @@ extension MountedPackParity {
     /// and a computed reading without what single precision leaves behind.
     func checkMetricValues(_ source: TrainerPackModel) {
         let metrics = source.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let metrics, _, _) = group { return metrics.filter { $0.style != .clock } }
+            if case .metrics(let metrics, _) = group { return metrics.filter { $0.style != .clock } }
             return []
         }
         guard !metrics.isEmpty else { return }
@@ -1158,12 +1158,11 @@ extension MountedPackParity {
         TrainerPackView(model: model).frame(width: width).environmentObject(localization).trainerTheme(.standard)
     }
 
-    /// Some older dashboards fit four cards across even with their longest English header.
-    /// Only pinned consumers that promise this layout opt in. Other groups can wrap.
+    /// Released packs get the same four columns, even with their longest English header.
     func checkReleasedMetricRows(_ model: TrainerPackModel, sectionID: String) {
         let groups = model.workbench.sections.filter { $0.id == sectionID }.flatMap(\.groups)
         let grids = groups.compactMap { group -> [GamePackWorkbench.Metric]? in
-            if case .metrics(let metrics, collapsed: true, columns: 4) = group { return metrics }
+            if case .metrics(let metrics, collapsed: true) = group { return metrics }
             return nil
         }
         // The published pins have four primary cards ahead of the two rows

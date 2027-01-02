@@ -425,7 +425,7 @@ public enum GamePackValidator {
         "outcome_recovery_v1",
         GamePackWorkbench.coreCapability, GamePackWorkbench.subjectSettingsCapability,
         GamePackWorkbench.ownerRetainedChoiceCapability, GamePackWorkbench.pageOrderShortcutsCapability,
-        GamePackWorkbench.sharedControlTitlesCapability,
+        GamePackWorkbench.sharedControlTitlesCapability, GamePackWorkbench.editorConfirmationCapability,
     ]
 
     private static let supportedArchitectures: Set<String> = ["arm64", "x86_64"]

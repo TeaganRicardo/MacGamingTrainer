@@ -28,6 +28,65 @@ func checkProfileStoreContract(_ root: URL) throws {
     }
     func retained(_ path: URL, _ bytes: Data) throws { verify(try Data(contentsOf: path) == bytes, path.lastPathComponent) }
 
+    // Approval is byte-conditional, independent of the displayed clock and of
+    // whether an unreadable file was omitted from the ordinary list.
+    func revision(_ name: String) throws -> String {
+        try direct.list(includeRevision: true).first { ($0["name"] as? String) == name }!["revision"] as! String
+    }
+    let guarded = "Conditional", guardedPath = direct.path(guarded)
+    let oldBytes = try encoded(envelope(guarded))
+    try oldBytes.write(to: guardedPath)
+    let oldRevision = try revision(guarded)
+    verify(try direct.list().allSatisfy { $0["revision"] == nil }, "legacy inventory gained revision metadata")
+    let changed = envelope(guarded).merging(["features": ["count": 8]]) { _, new in new }
+    let changedBytes = try encoded(changed)
+    try changedBytes.write(to: guardedPath)
+    let changedRevision = try revision(guarded)
+    verify(oldRevision != changedRevision, "same timestamp different file revision")
+    expectRefusal("new name is now taken") {
+        _ = try direct.save(guarded, payload: payload, expectedRevision: BackendProfileRevision.absent)
+    }
+    expectRefusal("stale replacement") {
+        _ = try direct.save(guarded, payload: payload, expectedRevision: oldRevision)
+    }
+    expectRefusal("stale deletion") {
+        _ = try direct.delete(guarded, expectedRevision: oldRevision)
+    }
+    try retained(guardedPath, changedBytes)
+    _ = try direct.save(guarded, payload: payload, expectedRevision: changedRevision)
+    let savedRevision = try revision(guarded)
+    _ = try direct.delete(guarded, expectedRevision: savedRevision)
+    expectRefusal("approved replacement disappeared") {
+        _ = try direct.save(guarded, payload: payload, expectedRevision: savedRevision)
+    }
+    verify(!fm.fileExists(atPath: guardedPath.path), "a stale replacement recreated a missing file")
+    _ = try direct.save(guarded, payload: payload, expectedRevision: BackendProfileRevision.absent)
+    verify(fm.fileExists(atPath: guardedPath.path), "new name not written")
+    _ = try direct.delete(guarded, expectedRevision: revision(guarded))
+
+    let hidden = direct.path("Hidden")
+    let hiddenBytes = Data("not an inventory row".utf8)
+    try hiddenBytes.write(to: hidden)
+    verify(try !direct.list().contains { $0["name"] as? String == "Hidden" }, "malformed row not omitted")
+    expectRefusal("unlisted file still occupies the name") {
+        _ = try direct.save("Hidden", payload: payload, expectedRevision: BackendProfileRevision.absent)
+    }
+    try retained(hidden, hiddenBytes)
+    try fm.removeItem(at: hidden)
+
+    let futureName = "Conditional Future", futurePath = direct.path(futureName)
+    let futureID = futurePath.deletingPathExtension().lastPathComponent
+    try Data(#"{"schemaVersion":9,"name":"Conditional Future","opaque":1}"#.utf8).write(to: futurePath)
+    let oldFutureRevision = try revision(futureName)
+    let changedFuture = Data(#"{"schemaVersion":9,"name":"Conditional Future","opaque":2}"#.utf8)
+    try changedFuture.write(to: futurePath)
+    expectRefusal("stale opaque deletion") {
+        _ = try direct.manageNewer(action: "delete", identifier: futureID, expectedRevision: oldFutureRevision)
+    }
+    try retained(futurePath, changedFuture)
+    _ = try direct.manageNewer(action: "delete", identifier: futureID, expectedRevision: revision(futureName))
+    verify(!fm.fileExists(atPath: futurePath.path), "approved opaque delete did not run")
+
     // The ordinary envelope, opaque newer versions and exact raw-copy semantics.
     let futureNumbers = ["9", "9223372036854775808", "18446744073709551617", String(repeating: "9", count: 350)]
     for (index, version) in futureNumbers.enumerated() {

@@ -5,6 +5,98 @@ private protocol PageProbeID { static var id: String { get } }
 private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
+// A changing capacity annotation must not exchange the native numeric editor.
+@MainActor
+private func verifyCounterCapacityTransition() {
+    final class Values: ObservableObject {
+        @Published var capacity: Int?
+        @Published var width: CGFloat = 280
+        @Published var draft = "100"
+        var commits = 0
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @State private var focus: Int?
+        var body: some View {
+            TrainerCounterMetricCard(
+                title: "Fixture Count", icon: .gauge, tint: TrainerTheme.standard.accent,
+                text: $values.draft, focus: $focus, focusValue: 0,
+                accessory: .readOnly(detail: nil), detail: "Fixture detail", capacity: values.capacity,
+                onCommit: { values.commits += 1; return $0.text }, editable: true
+            )
+            .frame(width: values.width)
+        }
+    }
+    let values = Values()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values).environmentObject(strings).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 360, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func field(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == "Fixture Count" { return field }
+        return view.subviews.lazy.compactMap { field(in: $0) }.first
+    }
+    // The previous capacity presentation was a stat card. Measure that
+    // mounted field at the same proposed widths instead of assuming that an
+    // NSTextField's bounds are identical to its SwiftUI wrapper's frame.
+    func referenceWidth(capacity: Int, width: CGFloat) -> CGFloat {
+        let reference = NSHostingView(rootView: TrainerStatMetricCard(
+            title: "Fixture Count", icon: .gauge, tint: TrainerTheme.standard.accent,
+            text: .constant("007"), focus: .constant(nil), focusValue: 0,
+            unit: .capacity(capacity), supported: true, available: true, editable: true,
+            accessory: .readOnly(detail: nil)
+        ).frame(width: width).environmentObject(strings).trainerTheme(.standard))
+        let referenceWindow = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 360, height: 200),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+        referenceWindow.isReleasedWhenClosed = false
+        referenceWindow.contentView = reference
+        referenceWindow.orderBack(nil)
+        defer { referenceWindow.contentView = nil; referenceWindow.close() }
+        waitWindow(reference, message: "reference capacity field at \(width)pt") {
+            (field(in: reference)?.bounds.width ?? 0) > 0
+        }
+        pump()
+        guard let measured = field(in: reference), measured.bounds.width > 0 else { fail("missing reference capacity field") }
+        return measured.bounds.width
+    }
+    let referenceWidths = [400: referenceWidth(capacity: 400, width: 280),
+                           123456789: referenceWidth(capacity: 123456789, width: 176)]
+    waitWindow(host, message: "the count has its original annotation") {
+        field(in: host) != nil && hasAXText("Fixture detail", in: host)
+    }
+    guard let original = field(in: host), window.makeFirstResponder(original),
+          let editor = original.currentEditor() as? NSTextView else { fail("missing count editor") }
+    editor.selectAll(nil)
+    editor.insertText("007", replacementRange: editor.selectedRange())
+    waitWindow(host, message: "count draft") { values.draft == "007" }
+    let caret = editor.selectedRange()
+    for (capacity, width) in [(400, CGFloat(280)), (123456789, 176), (nil, 280)] as [(Int?, CGFloat)] {
+        values.width = width
+        values.capacity = capacity
+        let annotation = capacity.map { "/ \($0)" } ?? "Fixture detail"
+        waitWindow(host, message: "the count annotation \(annotation) at \(width)pt") {
+            hasAXText(annotation, in: host)
+        }
+        pump()
+        check(field(in: host) === original && original.currentEditor() === editor && window.firstResponder === editor
+              && editor.string == "007" && editor.selectedRange() == caret && values.draft == "007" && values.commits == 0,
+              "the count annotation \(annotation) replaced the editor, changed its draft or submitted it")
+        if let capacity, let expected = referenceWidths[capacity] {
+            let measured = original.bounds.width
+            check(measured > 0 && abs(measured - expected) <= 2,
+                  "capacity field at \(width)pt measured \(measured)pt, previous presentation \(expected)pt")
+        }
+    }
+    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    waitWindow(host, message: "cancel count edit") { original.currentEditor() == nil }
+    check(values.commits == 0, "an annotation change completed the count edit")
+}
+
 @MainActor
 private func verifyShortcutColumns() {
     prepareNativeFixture()
@@ -185,13 +277,12 @@ private func verifyMetricReflow() {
     final class Values: ObservableObject {
         @Published var pointSize: CGFloat = 14
         @Published var width: CGFloat = 400
-        @Published var columns = 2
         @Published var count = 3
     }
     struct Panel: View {
         @ObservedObject var values: Values
         var body: some View {
-            TrainerMetricGrid(columns: values.columns) {
+            TrainerMetricGrid() {
                 ForEach(0..<values.count, id: \.self) { index in
                     TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "cell.\(index)",
                                      font: .systemFont(ofSize: index == 0 ? values.pointSize : 14))
@@ -230,18 +321,17 @@ private func verifyMetricReflow() {
             && rect(third).minY == grown.maxY + 12
     }
     values.width = 624
-    values.columns = 3
     values.count = 4
-    waitWindow(host, message: "new column and partial final row used the updated width") {
+    waitWindow(host, message: "a wider grid adds a column and keeps a partial final row") {
         guard let fourth = field(3, in: host) else { return false }
         return rect(first).width == 200 && rect(third).minX == rect(first).minX + 424
             && rect(fourth).minY == rect(first).maxY + 12
     }
-    values.columns = 2
+    values.width = 400
     values.pointSize = 14
     values.count = 3
     waitWindow(host, message: "shrunken fields released the old row height") {
-        rect(first).height == initial.height && rect(first).width == 306 && rect(third).minY == initial.maxY + 12
+        rect(first).height == initial.height && rect(first).width == 194 && rect(third).minY == initial.maxY + 12
     }
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
@@ -251,9 +341,7 @@ private func verifyMetricReflow() {
 @MainActor
 private func verifyCollapsedMetrics() {
     final class Values: ObservableObject {
-        @Published var columns = 4
         @Published var width: CGFloat = 760
-        @Published var compact = false
         @Published var expanded = false
         @Published var tallerCard: Int?
         @Published var drafts: [Int: String] = [:]
@@ -274,7 +362,7 @@ private func verifyCollapsedMetrics() {
         @ObservedObject var values: Values
         @State private var focus: Int?
         var body: some View {
-            TrainerMetricCards((0..<11).map(Card.init), columns: values.columns, isExpanded: values.expanded) { card in
+            TrainerMetricCards((0..<11).map(Card.init), isExpanded: values.expanded) { card in
                 let id = card.id
                 TrainerStatMetricCard(
                     title: "Value", icon: .gauge,
@@ -288,14 +376,13 @@ private func verifyCollapsedMetrics() {
                 .background { Bounds(id: "bounds.\(id)").allowsHitTesting(false) }
             }
             .background { Bounds(id: "section").allowsHitTesting(false) }
-            .environment(\.trainerWorkbenchCompact, values.compact)
             .frame(width: values.width)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
     let values = Values(), strings = TrainerLocalizationStore(defaults: InMemoryDefaults())
     let host = NSHostingView(rootView: Panel(values: values).environmentObject(strings))
-    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 800, height: 700), styleMask: [.titled],
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1200, height: 700), styleMask: [.titled],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
@@ -331,11 +418,7 @@ private func verifyCollapsedMetrics() {
 
     // The width decides the columns, and with them how many cards one row has.
     let narrow = TrainerTheme.standard.contentMinWidth
-    for (columns, compact, width, shown) in [(4, false, 760, 4), (5, false, 760, 5), (5, true, 740, 4), (4, true, 740, 4),
-                                             (4, true, narrow, 3), (5, true, narrow, 3), (2, true, narrow, 2), (4, false, 760, 4)]
-        as [(Int, Bool, CGFloat, Int)] {
-        values.columns = columns
-        values.compact = compact
+    for (width, shown) in [(760, 4), (740, 4), (narrow, 3), (400, 2), (1160, 4), (760, 4)] as [(CGFloat, Int)] {
         values.width = width
         waitWindow(host, message: "collapsed to one row of \(shown) cards at \(Int(width)) points") {
             shows(rows: 1, columns: shown, height: 80)
@@ -353,7 +436,6 @@ private func verifyCollapsedMetrics() {
     }
     editor.selectAll(nil)
     editor.insertText("007", replacementRange: editor.selectedRange())
-    values.compact = true
     values.width = narrow
     waitWindow(host, message: "the card that no longer fits keeps its draft") {
         shows(rows: 1, columns: 3, height: 80) && fields[3].currentEditor() == nil && values.drafts[3] == "007"
@@ -368,7 +450,6 @@ private func verifyCollapsedMetrics() {
         FixtureSheetGesture.click(in: window, at: point)
         waitWindow(host, message: "lock \(card) received its click") { values.lockHits.contains(card) }
     }
-    values.compact = false
     values.width = 760
     waitWindow(host, message: "an expanded section keeps every card at another width") {
         shows(rows: 3, columns: 4, height: 3 * 80 + 2 * 12)
@@ -2109,9 +2190,11 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
     verifyShortcutColumns()
     verifyLocalizedNumberRejection()
+    verifyCounterCapacityTransition()
     verifyMetricReflow()
     verifyCollapsedMetrics()
     verifyLocalizedMetricLayout()
+    verifyLongMetricValueHelp()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession.unavailableFixture())
@@ -2613,7 +2696,6 @@ private func verifyLocalizedMetricLayout() {
     final class Values: ObservableObject {
         @Published var width = TrainerTheme.standard.contentRegularWidth
         @Published var compact = false
-        @Published var columns = 4
         let cards = 6
         @Published var title = "Speed"
         @Published var reading = "100"
@@ -2627,7 +2709,7 @@ private func verifyLocalizedMetricLayout() {
         @State private var draft = "100"
 
         var body: some View {
-            TrainerMetricGrid(columns: values.columns, minimumCardWidth: values.compact ? TrainerMetricCardSize.compactMinimum : 0) {
+            TrainerMetricGrid() {
                 ForEach(0..<values.cards, id: \.self) { index in
                     TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
@@ -2717,10 +2799,71 @@ private func verifyLocalizedMetricLayout() {
     check(field(0, in: host)!.bounds.width >= regular, "a compact page squeezed a reading")
     values.compact = false
     values.width = TrainerTheme.standard.contentRegularWidth
-    values.columns = 5
-    expectColumns(5)
+    expectColumns(4)
     check(active === field(2, in: host) && active.currentEditor() === editor && editor.string == "0137"
           && values.commits == 0, "metric reflow replaced the editor, lost the draft or submitted it")
     editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     waitWindow(host, message: "Escape after reflow") { active.currentEditor() == nil && active.stringValue == "100" }
+}
+
+/// A value that cannot fit a narrow card remains readable without focusing the field.
+@MainActor
+private func verifyLongMetricValueHelp() {
+    final class Values: ObservableObject {
+        @Published var current = "18446744073709551615.125"
+        @Published var editable = false
+        @Published var reason: String? = "Fixture unavailable"
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        let maximum: String
+        var body: some View {
+            TrainerVitalMetricCard(
+                title: "Fixture Vital", icon: .gauge, tint: TrainerTheme.standard.accent,
+                current: .constant(values.current), maximum: .constant(maximum),
+                focus: .constant(nil as Int?), currentField: 0, maximumField: 1,
+                editable: values.editable, maximumEditable: false, accessory: .readOnly()
+            )
+            .environment(\.trainerUnavailableFieldHelp, values.reason)
+            .frame(width: 150)
+        }
+    }
+    let values = Values()
+    let maximum = "18446744073709551614"
+    let names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values, maximum: maximum).environmentObject(names).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 210, height: 160),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func field(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == "Fixture Vital.current" { return field }
+        return view.subviews.lazy.compactMap { field(in: $0) }.first
+    }
+    waitWindow(host, message: "complete formatted readings are available without an editor") {
+        guard let value = field(in: host) else { return false }
+        return !value.isEnabled && value.toolTip == "Fixture unavailable\n18446744073709551615"
+            && nativeAccessibilityControls(host).contains {
+                $0.role == "AXStaticText" && $0.text == maximum && $0.help == maximum
+            }
+    }
+    values.current = "12345678901234567890.125"
+    values.reason = "New fixture reason"
+    waitWindow(host, message: "a replacement reading and reason update the same help") {
+        field(in: host)?.toolTip == "New fixture reason\n12345678901234567890"
+    }
+    values.editable = true
+    values.reason = nil
+    waitWindow(host, message: "an enabled long reading still has its complete hover value") {
+        guard let value = field(in: host) else { return false }
+        return value.isEnabled && value.toolTip == "12345678901234567890"
+    }
+    values.current = "12"
+    waitWindow(host, message: "a short editable reading has no redundant tooltip") {
+        guard let value = field(in: host) else { return false }
+        return value.isEnabled && value.stringValue == "12" && value.toolTip == nil
+    }
 }

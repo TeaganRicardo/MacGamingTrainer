@@ -528,7 +528,7 @@
     "demonicMahjong.diagnostics.saves": "Save Files",
     "demonicMahjong.diagnostics.saves.count": "{0} save slot(s) found.",
     "demonicMahjong.diagnostics.unreadable": "Could not read this location.",
-    "demonicMahjong.confirm.unlockAllCharacters": "Permanently unlock every locally available character in the current profile? You can back up your save first in Save Management.",
+    "demonicMahjong.confirm.unlockAllCharacters": "Permanently unlock every locally available character in the current profile? To be able to go back, quit the game and create a backup in Save Management first.",
     "demonicMahjong.confirm.maxCharacterLevels": "Raise all owned characters to level 7 and their skills to level 3 in the current profile? This change is permanent on the profile.",
     "demonicMahjong.confirm.unlockAllCollections": "Mark all figurine, relic, tribute, and tile encyclopedia entries as discovered in the current profile?",
     "demonicMahjong.confirm.unlockAllAvailability": "Permanently unlock drop eligibility for all locally unlockable figurines and relics in the current profile?",
