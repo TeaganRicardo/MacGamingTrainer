@@ -17,7 +17,7 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 
 | Group `kind` | Fields |
 | --- | --- |
-| `metrics` | `metrics`; `columns` 1–5 (default 4); `collapsed` hides until expanded |
+| `metrics` | `metrics`; `columns` 1–5 (default 4); `collapsed` shows one row until expanded, and continues a `metrics` group before it as one grid with that group's `columns` |
 | `rows` | `rows` |
 | `acquisition` | One action `row`: last input is searched choice; up to two preceding settings; retains inputs |
 | `editor` | Choice editor `editor` |

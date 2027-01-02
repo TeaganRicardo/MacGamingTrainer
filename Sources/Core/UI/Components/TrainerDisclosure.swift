@@ -6,103 +6,100 @@ import SwiftUI
 package struct TrainerDisclosure<Content: View>: View {
 
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
-    @Environment(\.trainerDisclosureExpanded) private var parentExpanded
     @Environment(\.trainerSectionScroll) private var sectionScroll
-    let isExpanded: Bool
-    let content: Content
-    let forwardsHeightProposal: Bool
+    private let isExpanded: Bool
+    private let collapsedEdge: VerticalAlignment
+    private let content: (TrainerDisclosedContent) -> Content
     @State private var layoutExpanded: Bool
     @State private var expandedHeight: CGFloat?
     @State private var transition = TrainerDisclosureTransition()
 
-    package init(isExpanded: Bool, forwardsHeightProposal: Bool = false, @ViewBuilder content: () -> Content) {
+    /// Collapses to `collapsedEdge` of the content, which applies the given
+    /// modifier to whatever it shows below that edge.
+    package init(isExpanded: Bool, collapsedEdge: VerticalAlignment,
+                 @ViewBuilder content: @escaping (TrainerDisclosedContent) -> Content) {
         self.isExpanded = isExpanded
-        self.content = content()
-        self.forwardsHeightProposal = forwardsHeightProposal
+        self.collapsedEdge = collapsedEdge
+        self.content = content
         _layoutExpanded = State(initialValue: isExpanded)
     }
 
-    private func measuring(_ child: some View) -> some View {
-        // Measure at full height, even while clipped.
-        child.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            guard height.isFinite, height != expandedHeight else { return }
-            if !forwardsHeightProposal && isExpanded && layoutExpanded && transition.inFlight {
-                animate(transition.retarget()) { expandedHeight = height }
-            } else {
-                expandedHeight = height
-            }
-        }
-    }
-
-    @ViewBuilder private var clippedContent: some View {
-        if forwardsHeightProposal {
-            TrainerDisclosureClipLayout(progress: layoutExpanded ? 1 : 0) { measuring(content) }
-        } else {
-            measuring(content.fixedSize(horizontal: false, vertical: true))
-                .frame(height: layoutExpanded ? expandedHeight : 0, alignment: .top)
-        }
+    /// Hides all of its content when collapsed.
+    package init<Hidden: View>(isExpanded: Bool, @ViewBuilder content: () -> Hidden)
+    where Content == ModifiedContent<Hidden, TrainerDisclosedContent> {
+        let hidden = content()
+        self.init(isExpanded: isExpanded, collapsedEdge: .top) { hidden.modifier($0) }
     }
 
     package var body: some View {
-        clippedContent
-            .clipped()
-            .contentShape(Rectangle())
-            .opacity(layoutExpanded ? 1 : 0)
-            .allowsHitTesting(isExpanded && parentExpanded)
-            .disabled(!isExpanded || !parentExpanded)
-            .environment(\.trainerDisclosureExpanded, isExpanded && parentExpanded)
-            .background(TrainerDisclosureLayoutProbe(anchor: transition).allowsHitTesting(false))
-            .onChange(of: isExpanded) { _, expanded in
-                if expanded, !transition.inFlight, let height = expandedHeight, let probe = transition.probe,
-                   sectionScroll?.prepareOffscreenReveal(probe, height: height) == true {
-                    layoutExpanded = true
-                    return
-                }
-                animate(transition.begin(visible: pageVisibility?.isVisible ?? true)) {
-                    layoutExpanded = expanded
-                }
+        TrainerDisclosureLayout(progress: layoutExpanded ? 1 : 0, collapsedEdge: collapsedEdge) {
+            content(TrainerDisclosedContent(isExpanded: isExpanded, isRevealed: layoutExpanded))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { expandedHeight = $0 }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+        .background(TrainerDisclosureLayoutProbe(anchor: transition).allowsHitTesting(false))
+        .onChange(of: isExpanded) { _, expanded in
+            if expanded, !transition.inFlight, let height = expandedHeight, let probe = transition.probe,
+               sectionScroll?.prepareOffscreenReveal(probe, addedHeight: height - probe.bounds.height) == true {
+                layoutExpanded = true
+                return
             }
-            .background {
-                TrainerGamePageVisibilityObserver { visible in
-                    if !visible { transition.cancel() }
-                }
+            let generation = transition.begin(visible: pageVisibility?.isVisible ?? true)
+            var transaction = TrainerMotion.transaction(.disclosure)
+            // A spring keeps moving past logical completion. Follow the editor
+            // through its last frame, including any reversal.
+            transaction.addAnimationCompletion(criteria: .removed) { transition.finish(generation) }
+            withTransaction(transaction) { layoutExpanded = expanded }
+        }
+        .background {
+            TrainerGamePageVisibilityObserver { visible in
+                if !visible { transition.cancel() }
             }
-            .onDisappear { transition.cancel() }
-    }
-
-    private func animate(_ generation: UInt, _ update: () -> Void) {
-        var transaction = TrainerMotion.transaction(.disclosure)
-        // A spring keeps moving past logical completion. Follow the editor
-        // through its last frame, including any reversal or retarget.
-        transaction.addAnimationCompletion(criteria: .removed) { transition.finish(generation) }
-        withTransaction(transaction, update)
+        }
+        .onDisappear { transition.cancel() }
     }
 }
 
-/// Continued metric rows need the same height on each side of a disclosure.
-/// Measure and place the full child with its parent's row-height proposal;
-/// animate only the clipped fraction, without replacing the retained editor.
-private struct TrainerDisclosureClipLayout: Layout {
+/// What a disclosure hides when collapsed. It fades with the layout, but gives
+/// up clicks, focus and its live draft at once.
+package struct TrainerDisclosedContent: ViewModifier {
+    @Environment(\.trainerDisclosureExpanded) private var parentExpanded
+    fileprivate let isExpanded: Bool
+    fileprivate let isRevealed: Bool
+
+    /// Content can move in and out of the hidden part without being replaced.
+    package func when(_ hides: Bool) -> Self {
+        hides ? self : Self(isExpanded: true, isRevealed: true)
+    }
+
+    package func body(content: Content) -> some View {
+        content
+            .opacity(isRevealed ? 1 : 0)
+            .allowsHitTesting(isExpanded && parentExpanded)
+            .disabled(!isExpanded || !parentExpanded)
+            .environment(\.trainerDisclosureExpanded, isExpanded && parentExpanded)
+    }
+}
+
+/// Keeps the content at its full height and animates only how much of it takes
+/// up room, so nothing inside moves or resizes while it opens.
+private struct TrainerDisclosureLayout: Layout {
     var progress: CGFloat
+    let collapsedEdge: VerticalAlignment
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let natural = subviews[0].sizeThatFits(proposal)
-        return CGSize(width: natural.width, height: max(0, progress) * natural.height)
+        let full = subviews[0].dimensions(in: .init(width: proposal.width, height: nil))
+        let collapsed = full[collapsedEdge]
+        return CGSize(width: full.width, height: collapsed + max(0, progress) * (full.height - collapsed))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, anchor: .topLeading,
-                         proposal: .init(width: bounds.width, height: proposal.height))
-    }
-
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout ()) -> CGFloat? {
-        guard guide == .trainerSharedRowHeight else { return nil }
-        return subviews[0].dimensions(in: .init(width: bounds.width, height: nil))[explicit: guide]
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: .init(width: bounds.width, height: nil))
     }
 }
 
@@ -211,10 +208,6 @@ private final class TrainerDisclosureTransition {
             field = candidate
             probe.monitorInput()
         }
-        return retarget()
-    }
-
-    func retarget() -> UInt {
         generation &+= 1
         inFlight = true
         return generation
