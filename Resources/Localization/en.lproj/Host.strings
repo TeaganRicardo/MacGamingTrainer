@@ -237,6 +237,8 @@
 "host.hotkeys.captureUnavailable" = "Shortcut capture could not start. Reopen shortcut settings and try again.";
 "host.hotkeys.listenerFailed" = "Hotkey listener initialization failed ({0}).";
 "host.hotkeys.registrationFailed" = "Some hotkeys could not be registered because they may already be used by the system or another app: {0}";
+"host.hotkeys.refusedKeys" = "macOS did not accept these shortcuts, so they do nothing: {0}. They may already be in use. Choose other keys in Shortcut Settings.";
+"host.hotkeys.sessionOnly" = "Changed shortcuts last until the App closes. Save a Profile to keep them.";
 "host.lock.currentValue" = "Keeps this value while the lock is active.";
 "host.feature.phase.waiting" = "This setting will stay on and take effect automatically when available.";
 "host.feature.phase.detached" = "The enabled state is retained and restores automatically after reconnecting.";

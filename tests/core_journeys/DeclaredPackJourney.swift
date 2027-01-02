@@ -844,6 +844,22 @@ struct DeclaredPackJourney {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         guard keysChanged(), !managementChanged() else { fail("a shortcut's keys redrew the management actions") }
         model.resetShortcuts()
+        // Keys that macOS refuses are a lasting problem, also while the shortcut sheet is closed.
+        do {
+            func refused() -> [TrainerCurrentIssue] { model.hostCurrentIssues.filter { $0.id == "host.shortcuts" } }
+            let taken = HotkeyChord(keyCode: 105, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier
+                                    | HotkeyChord.shiftModifier | HotkeyChord.commandModifier, keyLabel: "F13")
+            GlobalHotkeys.selectGame(model.services.descriptor.id)
+            defer { GlobalHotkeys.selectGame(nil) }
+            let owner = GlobalHotkeys(gameID: model.services.descriptor.id) { _ in }
+            guard owner.register([HotkeyBinding(actionID: "taken", chord: taken)]) == nil, refused().isEmpty,
+                  model.setShortcut(entry.action.rawValue, chord: taken) == .applied,
+                  refused().map(\.text) == [.init(key: "host.hotkeys.refusedKeys", arguments: [taken.displayText])] else {
+                fail("a shortcut that macOS refused is not a current issue: \(refused())")
+            }
+            model.resetShortcuts()
+            guard refused().isEmpty else { fail("free shortcuts stayed a current issue: \(refused())") }
+        }
 
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields

@@ -13,7 +13,7 @@ Every page follows this order:
 3. Game sections, with short titles (about 1–3 English words or 2–6 Chinese characters).
 4. **Game Management** (`host.section.management`), last and `separated`.
 
-A duplicated control must share its name and state (`feature` links a card to a toggle). Default keys follow page order, so put mid-fight switches in the first ten positions (`⌃⌥1`–`⌃⌥0`). Speed has its own pair. Keys are physical; Disable All has one fixed global binding (`⌃⌥⌫`). Assigning keys in use swaps the two controls. Changes last until the App closes; only an explicitly saved Profile keeps them. See the [shortcut contract](game-pack-workbench.md#shortcuts).
+A duplicated control must share its name and state (`feature` links a card to a toggle). Default keys follow page order, so put mid-fight switches in the first ten positions (`⌃⌥1`–`⌃⌥0`). Speed has its own pair. Keys are physical; Disable All has one fixed global binding (`⌃⌥⌫`). Assigning keys in use swaps the two controls. Changes last until the App closes; only an explicitly saved Profile keeps them, and Shortcut Settings says so once a key was changed. Keys that macOS refuses are a Current Issue. See the [shortcut contract](game-pack-workbench.md#shortcuts).
 
 ### What to show
 
@@ -57,6 +57,7 @@ These changes affect all games. Check the App in both languages at minimum width
 - Never scroll the workbench sideways or shrink text to fit. On a narrow page, rows continue on a second line and metric cards use three columns. Expanded cards follow the visible ones without a gap.
 - The top bar holds only the window buttons, with either sidebar. In full screen it is the standard title bar, hidden until the pointer reaches the top edge. The compact sidebar shows Current Issues below its icons.
 - In the compact sidebar, the leading bar marks the selected game. Click another icon to select it, or click the selected icon to open the same connection controls as its card. Keep activation separate from drag sorting in both layouts.
+- The page follows the game being played: a game that comes to the front selects its page, and the App opens on a game that already runs, else on the first in the sidebar. An open sheet, edit or shortcut recording keeps its page. Shortcuts act on the game in front all the same, and on the page shown while the App is in front.
 - Verb buttons have no icons; padlocks have no border. Consistent picker/action widths use `TrainerPickerWidthRole`/`TrainerActionWidthRole`.
 
 ### Rows keep their height
@@ -67,7 +68,7 @@ Connection, selection and warnings must not change row height. Only disclosure, 
 | --- | --- |
 | Unavailable reason | Control hover help |
 | Choice status/warning | Muted picker note, full help |
-| Action result | Toast |
+| Action result | Toast; a warning stays until the App is in front and its time has passed |
 | Lasting problem | Current Issues, removed once resolved |
 | Sheet/tool guidance | `TrainerInlineNotice` |
 

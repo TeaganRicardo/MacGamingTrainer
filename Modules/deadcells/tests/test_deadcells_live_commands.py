@@ -1291,7 +1291,7 @@ def check_pack_workbench(binary, work):
         disabled = h.ok("pack_disable_all")
         packet(disabled, 101, run=13)
         state = report(disabled)
-        assert state["shortcutFeedback"] == "completed"
+        assert state["shortcutFeedback"] == "disabled"
         assert not state["controls"]["infiniteHealth"]["active"] and not state["settings"]["infiniteHealth"]
         assert not h.ok("pack_quit")["calls"]
     finally:

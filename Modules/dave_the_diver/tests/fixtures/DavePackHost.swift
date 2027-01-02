@@ -1076,7 +1076,7 @@ private struct DavePackHost {
         var sounds: [TrainerHotkeyFeedback] = []
         model.performShortcut("oxygen", play: { sounds.append($0) })
         waitForPack("native shortcut receipt") {
-            sounds == [.completed] && probe.active.contains("oxygen") && probe.ready && probe.context.session.hasNothingPending
+            sounds == [.enabled] && probe.active.contains("oxygen") && probe.ready && probe.context.session.hasNothingPending
         }
         let statusReads = try requestCount(log, "status", sink: logSink)
         RunLoop.current.run(until: Date().addingTimeInterval(1.8))

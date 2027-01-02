@@ -125,7 +125,7 @@ final class PortableControlTests: XCTestCase {
         XCTAssertFalse(Feedback.isUnconfirmed(failure))
         let active: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": true]]]
         let inactive: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": false]]]
-        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .completed)
+        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .enabled)
         XCTAssertEqual(Feedback.confirm(inactive, controlID: "flag", expectedToggle: true), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(inactive.merging(["shortcutFeedback": "deferred"]) { _, value in value },
                                         controlID: "flag", expectedToggle: true), .deferred)
@@ -144,7 +144,11 @@ final class PortableControlTests: XCTestCase {
             XCTAssertEqual(toggle(false, nil, tag), .unconfirmed)
         }
         XCTAssertEqual(toggle(false, false, "disabled"), .disabled)
-        XCTAssertEqual(toggle(false, false), .completed)
+        // A switch sounds different on and off, also for a pack that only says "completed".
+        for tag in [nil, "completed"] as [String?] {
+            XCTAssertEqual(toggle(false, false, tag), .disabled)
+            XCTAssertEqual(toggle(true, true, tag, expected: true), .enabled)
+        }
         XCTAssertEqual(toggle(true, true, "enabled", expected: true), .enabled)
         XCTAssertEqual(toggle(false, false, "enabled"), .unconfirmed)
         XCTAssertEqual(toggle(true, true, "disabled", expected: true), .unconfirmed)

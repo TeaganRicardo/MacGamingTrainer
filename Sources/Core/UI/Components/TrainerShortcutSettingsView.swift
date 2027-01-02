@@ -23,6 +23,7 @@ package struct TrainerShortcutSettingsView: View {
     @Binding private var isPresented: Bool
     let entries: [TrainerShortcutSettingsEntry]
     let registrationFailure: TrainerHotkeyRegistrationFailure?
+    let keysChanged: Bool
     let resetTitle: String?
     let onReset: (() -> Void)?
     let onAssign: (String, HotkeyChord) -> TrainerShortcutAssignmentResult
@@ -38,6 +39,7 @@ package struct TrainerShortcutSettingsView: View {
         isPresented: Binding<Bool>,
         entries: [TrainerShortcutSettingsEntry],
         registrationFailure: TrainerHotkeyRegistrationFailure? = nil,
+        keysChanged: Bool = false,
         resetTitle: String? = nil,
         onReset: (() -> Void)? = nil,
         onAssign: @escaping (String, HotkeyChord) -> TrainerShortcutAssignmentResult
@@ -45,6 +47,7 @@ package struct TrainerShortcutSettingsView: View {
         _isPresented = isPresented
         self.entries = entries
         self.registrationFailure = registrationFailure
+        self.keysChanged = keysChanged
         self.resetTitle = resetTitle
         self.onReset = onReset
         self.onAssign = onAssign
@@ -102,6 +105,14 @@ package struct TrainerShortcutSettingsView: View {
                 }
             }
             .frame(maxHeight: 560)
+            if keysChanged {
+                TrainerInlineNotice(color: theme.info) {
+                    Text(localization.localized("host.hotkeys.sessionOnly"))
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             if let message = issueText {
                 Text(message)
                     .foregroundStyle(theme.warning)

@@ -96,7 +96,8 @@ struct WorkbenchState: Codable, Equatable {
             guard let active = control["active"], (try? BackendValue(active)) == .bool(expected) else {
                 return .unconfirmed
             }
-            return declared ?? .completed
+            // The player hears which way the switch went, whatever the tag.
+            return expected ? .enabled : .disabled
         }
     }
 

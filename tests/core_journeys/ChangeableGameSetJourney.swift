@@ -102,6 +102,7 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     func runGame(_ id: String, pid: pid_t?, launch: UInt = 0) {
         observed[id] = TrainerTargetObservation(isRunning: pid != nil, launchGeneration: launch, processIdentifier: pid)
     }
+    var followsWorkspace = false
     var built = 0
     weak var stopping: TrainerBackendSession?
     func game<Spec: GameSpec>(_ spec: Spec.Type, _ version: String) -> TrainerModuleVersion {
@@ -117,9 +118,11 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
             return FixtureGameContext(
                 session: session, backendScriptURL: worker,
                 logSink: TrainerLogSink(url: folder.appendingPathComponent(UUID().uuidString)),
-                targetMonitor: TrainerTargetProcessMonitor(snapshot: {
-                    observed[Spec.id] ?? TrainerTargetObservation(isRunning: false, launchGeneration: 0)
-                }),
+                targetMonitor: followsWorkspace
+                    ? TrainerTargetProcessMonitor(processName: Spec.id, bundleIdentifier: "test." + Spec.id)
+                    : TrainerTargetProcessMonitor(snapshot: {
+                        observed[Spec.id] ?? TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+                    }),
                 startsBackendOnDemand: true, version: version,
                 makeModel: { SetModel(services: $0, version: version) })
         }
@@ -476,6 +479,89 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     change(Gamma.self)
     change(Alpha.self)
     change(Beta.self)
+
+    recordPhase("game-set.running-at-launch")
+    runGame(Beta.id, pid: 41201)
+    application.openGamesAtLaunch {
+        check(application.addGame(game(Alpha.self, "1")) == nil && application.addGame(game(Beta.self, "1")) == nil
+              && application.selectedGameID == nil, "opening the first games selected one too early")
+    }
+    check(application.selectedGameID == Beta.id && application.mountedGameIDs == [Beta.id]
+          && !context(Alpha.self).session.isStarted, "the App did not open on the game that was already running")
+    runGame(Beta.id, pid: nil)
+    context(Beta.self).targetMonitor.refresh()
+    change(Beta.self)
+    change(Alpha.self)
+
+    recordPhase("game-set.game-in-front")
+    followsWorkspace = true
+    check(application.addGame(game(Alpha.self, "1")) == nil && application.addGame(game(Beta.self, "1")) == nil,
+          "could not add the games to play")
+    /// Registration answers only the game that holds the keys.
+    func holdsKeys<Spec: GameSpec>(_ spec: Spec.Type) -> Bool {
+        var holds = false
+        GlobalHotkeys(gameID: Spec.id, registrationChanged: { _ in holds = true }) { _ in }.register([])
+        return holds
+    }
+    func comesToFront<Spec: GameSpec>(_ spec: Spec.Type, pid: pid_t) {
+        autoreleasepool {
+            NSWorkspace.shared.notificationCenter.post(
+                name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared,
+                userInfo: [NSWorkspace.applicationUserInfoKey:
+                    FakeRunningApp(pid: pid, bundle: "test." + Spec.id, url: nil, name: Spec.id)])
+        }
+    }
+    func returnToApp() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+    comesToFront(Gamma.self, pid: 41300)
+    check(application.selectedGameID == Alpha.id && holdsKeys(Alpha.self), "a game without a module moved the page")
+    comesToFront(Beta.self, pid: 41301)
+    check(application.selectedGameID == Beta.id && holdsKeys(Beta.self) && !holdsKeys(Alpha.self),
+          "the page and keys did not follow the game in front")
+    waitPage("the page of the game in front") { field(Beta.id) != nil }
+    // What the player has open stays open. The keys must still never reach the other game.
+    func stays(_ held: String, _ release: () -> Void) {
+        comesToFront(Alpha.self, pid: 41302)
+        check(application.selectedGameID == Beta.id && !holdsKeys(Beta.self), "\(held) lost its page or kept the other game's keys")
+        returnToApp()
+        release()
+        check(application.selectedGameID == Beta.id && holdsKeys(Beta.self), "the page shown in the App did not get its keys back")
+    }
+    autoreleasepool {
+        let page = field(Beta.id)!
+        check(window.makeFirstResponder(page), "could not edit the page in front")
+        (page.currentEditor() as! NSTextView).insertText("draft", replacementRange: NSRange(location: 0, length: 0))
+        stays("an edit") {
+            check(page.currentEditor() != nil && page.stringValue == "draft", "a game in front ended an edit")
+            window.makeFirstResponder(nil)
+        }
+    }
+    // Its own window: AppKit keeps the fields of a page that had a sheet, and
+    // the release checks below would see them.
+    let sheets = (0..<2).map { _ in
+        NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    }
+    sheets.forEach { $0.isReleasedWhenClosed = false }
+    sheets[0].orderFront(nil)
+    sheets[0].beginSheet(sheets[1])
+    waitUntil(message: "the sheet opens") { sheets[0].attachedSheet === sheets[1] }
+    stays("a sheet") {
+        sheets[0].endSheet(sheets[1])
+        sheets[1].orderOut(nil)
+        waitUntil(message: "the sheet closes") { sheets[0].attachedSheet == nil }
+        sheets[0].orderOut(nil)
+    }
+    let recording = GlobalHotkeys.beginShortcutCapture()
+    comesToFront(Alpha.self, pid: 41302)
+    check(application.selectedGameID == Beta.id, "a shortcut recording lost its page")
+    GlobalHotkeys.endShortcutCapture(recording)
+    check(holdsKeys(Alpha.self), "the keys of the game in front did not return after a recording")
+    comesToFront(Alpha.self, pid: 41302)
+    check(application.selectedGameID == Alpha.id && holdsKeys(Alpha.self), "a released page did not follow the next game")
+    change(Alpha.self)
+    change(Beta.self)
+    comesToFront(Beta.self, pid: 41301)
+    check(application.selectedGameID == nil, "a removed game came back with its process")
+    followsWorkspace = false
 
     recordPhase("game-set.quit")
     check(application.addGame(game(Alpha.self, "1")) == nil && application.addGame(game(Beta.self, "1")) == nil

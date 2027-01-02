@@ -2055,6 +2055,7 @@ struct Runner {
                 waitWindow(shortcutHost, message: "shortcut settings chrome & registration conflict in \(language)") {
                     hasAXText(expectedTitle, in: shortcutHost)
                         && !hasAXText(expectedHelp, in: shortcutHost)
+                        && !hasAXText(localization.localized("host.hotkeys.sessionOnly"), in: shortcutHost)
                         && hasAXText(expectedRegFailed, in: shortcutHost)
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)?.enabled == true
                         && namedNativeControl(shortcutHost, role: "AXButton", name: expectedReset)?.help == expectedHelp
@@ -2126,6 +2127,7 @@ struct Runner {
                         isPresented: .constant(true),
                         entries: entries,
                         registrationFailure: .listenerInitialization(status: -50),
+                        keysChanged: true,
                         onAssign: { _, _ in .applied }
                     )
                     .environmentObject(localization)
@@ -2138,6 +2140,7 @@ struct Runner {
                 )
                 waitWindow(listenerHost, message: "listenerInitialization failure in \(language)") {
                     hasAXText(expectedListenerFailed, in: listenerHost)
+                        && hasAXText(localization.localized("host.hotkeys.sessionOnly"), in: listenerHost)
                 }
                 listenerWindow.contentView = nil
                 listenerWindow.close()
