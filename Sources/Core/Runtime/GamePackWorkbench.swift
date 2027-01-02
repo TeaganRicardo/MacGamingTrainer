@@ -982,7 +982,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
     public enum Group: Decodable, Hashable, Sendable {
         /// `collapsed` cards show one row until the player expands their section.
-        case metrics([Metric], collapsed: Bool, columns: Int)
+        case metrics([Metric], collapsed: Bool)
         case rows([Row])
         /// A panel with a search field for one action. The last input is the
         /// searched item; the inputs before it are settings.
@@ -992,6 +992,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// The Host's own management actions for this game.
         case management
 
+        /// Released packs may set `columns`. Core ignores it: every game has the same cards.
         private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row, columns, editor }
 
         public init(from decoder: Decoder) throws {
@@ -1002,8 +1003,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             case "metrics":
                 allowed = [.kind, .metrics, .collapsed, .columns]
                 self = .metrics(try fields.decode([Metric].self, forKey: .metrics),
-                                collapsed: try fields.decodeStrictOptional(Bool.self, forKey: .collapsed) ?? false,
-                                columns: try fields.decodeStrictOptional(Int.self, forKey: .columns) ?? 4)
+                                collapsed: try fields.decodeStrictOptional(Bool.self, forKey: .collapsed) ?? false)
             case "rows":
                 allowed = [.kind, .rows]
                 self = .rows(try fields.decode([Row].self, forKey: .rows))
@@ -1045,11 +1045,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             separated = try fields.decodeStrictOptional(Bool.self, forKey: .separated) ?? false
             groups = try fields.decode([Group].self, forKey: .groups).reduce(into: []) { groups, group in
                 // Consecutive collapsed cards continue the grid before them.
-                // The width decides which cards show; the first group's column
-                // count governs the whole grid. Invalid groups stay for `check`.
-                if case .metrics(let more, collapsed: true, let moreColumns) = group, !more.isEmpty, (1...5).contains(moreColumns),
-                   case .metrics(let first, _, let columns)? = groups.last, !first.isEmpty, (1...5).contains(columns) {
-                    groups[groups.count - 1] = .metrics(first + more, collapsed: true, columns: columns)
+                // The width decides which cards show. Empty groups stay for `check`.
+                if case .metrics(let more, collapsed: true) = group, !more.isEmpty,
+                   case .metrics(let first, _)? = groups.last, !first.isEmpty {
+                    groups[groups.count - 1] = .metrics(first + more, collapsed: true)
                 } else {
                     groups.append(group)
                 }
@@ -1057,7 +1056,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
 
         public var isExpandable: Bool {
-            groups.contains { if case .metrics(_, true, _) = $0 { true } else { false } }
+            groups.contains { if case .metrics(_, true) = $0 { true } else { false } }
         }
     }
 
@@ -1348,11 +1347,6 @@ extension GamePackWorkbench {
         // exponent tokens that Codable might round to an integer. Count bounds
         // are deliberately real numbers.
         for case .object(let fields) in index.nodes {
-            if fields["metrics"] != nil, let slot = fields["columns"] {
-                guard case .number(let ordinal) = index.nodes[slot], Int(token(ordinal)) != nil else {
-                    throw GamePackValidationError.invalidField("Pack workbench metric columns must be an integer token.")
-                }
-            }
             if let slot = fields["params"], case .object(let params) = index.nodes[slot] {
                 for case .number(let ordinal) in params.values.map({ index.nodes[$0] }) {
                     guard Int(token(ordinal)) != nil else {
@@ -1600,8 +1594,7 @@ extension GamePackWorkbench {
             for group in section.groups {
                 switch group {
                 case .management: management += 1
-                case .metrics(let metrics, _, let columns):
-                    try require((1...5).contains(columns), "section \(section.id) needs one to five metric columns.")
+                case .metrics(let metrics, _):
                     try require(!metrics.isEmpty, "section \(section.id) has an empty group.")
                     for metric in metrics {
                         try control(metric.id)
@@ -1701,7 +1694,7 @@ extension GamePackWorkbench {
                         let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))
                         let otherResources = resourceEditors.filter { $0.id != editor.id }.flatMap { [$0.action, $0.lock, $0.refresh].compactMap { $0 } }
                         let metricActions = sections.flatMap(\.groups).flatMap { group -> [Action] in
-                            if case .metrics(let metrics, _, _) = group {
+                            if case .metrics(let metrics, _) = group {
                                 return metrics.flatMap { [$0.edit?.action, $0.maximumEdit?.action, $0.lock?.action, $0.relative?.clear.action].compactMap { $0 } }
                             }
                             return []

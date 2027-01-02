@@ -14,7 +14,7 @@ final class DeadCellsPreferenceTests: XCTestCase {
 
     private func metrics(_ workbench: GamePackWorkbench) -> [GamePackWorkbench.Metric] {
         workbench.sections.flatMap(\.groups).flatMap { group in
-            if case let .metrics(metrics, _, _) = group { return metrics }
+            if case let .metrics(metrics, _) = group { return metrics }
             return []
         }
     }

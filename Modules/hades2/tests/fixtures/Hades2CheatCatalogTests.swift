@@ -19,7 +19,7 @@ final class FixtureContracts: XCTestCase {
             try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CATALOG"]))))
         let layout = try XCTUnwrap(workbench.shortcuts)
         let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let cards, _, _) = group { return cards }; return []
+            if case .metrics(let cards, _) = group { return cards }; return []
         }
         struct Observed {
             let kind: String

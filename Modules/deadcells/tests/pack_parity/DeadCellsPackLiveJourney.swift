@@ -81,7 +81,7 @@ enum DeadCellsPackLiveJourney {
         func owner(_ id: String) -> Double? { model.state?.controls[id]?.binding?["runId"]?.number }
         let health = model.workbench.toggles.first { $0.id == "infiniteHealth" }!
         let gold = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case let .metrics(metrics, _, _) = group { return metrics }; return []
+            if case let .metrics(metrics, _) = group { return metrics }; return []
         }.first { $0.id == "gold" }!
 
         wait("actual offline report") { model.state != nil && !session.currentStatus.busy }

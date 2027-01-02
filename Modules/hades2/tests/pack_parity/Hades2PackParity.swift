@@ -143,16 +143,23 @@ enum Hades2PackParity: MountedPackParityOwner {
             let ids = ["hades2.vital.health","hades2.vital.mana","hades2.vital.runGold","hades2.vital.armor","hades2.vital.primedMana"].enumerated().map {
                 journey.localization.string($0.element) + ($0.offset < 2 ? ".current" : "")
             }
-            journey.wait("four leading metrics followed by primed Magick at regular width") {
-                let fields = ids.compactMap { journey.field($0) }
-                guard fields.count == 5, let clip = fields[0].enclosingScrollView?.contentView,
+            func measured() -> [NSRect] {
+                ids.compactMap { journey.field($0) }.map { $0.convert($0.bounds,to:journey.host) }
+            }
+            journey.wait("one row of four leading metrics at regular width") {
+                let frames = measured()
+                guard frames.count == 4, let clip = journey.field(ids[0])?.enclosingScrollView?.contentView,
                       abs(clip.bounds.width - (theme.contentRegularWidth + 2 * theme.pagePadding)) <= 1,
                       abs(journey.host.bounds.width - width) <= 1 else { return false }
-                let frames = fields.map { $0.convert($0.bounds,to:journey.host) }
-                let primed = frames[4], armor = frames[3]
-                guard abs(primed.midY - armor.midY) >= 8 || armor.maxX < primed.minX else { return false }
-                return zip(frames.prefix(3),frames.dropFirst()).allSatisfy { abs($0.0.midY - $0.1.midY) < 8 && $0.0.maxX < $0.1.maxX }
+                return zip(frames,frames.dropFirst()).allSatisfy { abs($0.0.midY - $0.1.midY) < 8 && $0.0.maxX < $0.1.maxX }
             }
+            model.expandedSections.insert("values")
+            journey.wait("primed Magick starts the second row") {
+                let frames = measured()
+                return frames.count == 5 && frames[4].minX < frames[1].minX
+                    && abs(frames[4].midY - frames[0].midY) >= frames[0].height
+            }
+            model.expandedSections.remove("values")
         }
         journey.changeLanguage(.en)
         func reading(_ id: String) -> Double? { model.state?.controls[id]?.value?.number }

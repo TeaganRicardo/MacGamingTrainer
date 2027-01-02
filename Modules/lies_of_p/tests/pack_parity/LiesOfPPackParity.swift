@@ -20,7 +20,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         func metric(_ id: String) -> GamePackWorkbench.Metric {
             for section in workbench.sections {
                 for group in section.groups {
-                    if case .metrics(let metrics, _, _) = group,
+                    if case .metrics(let metrics, _) = group,
                        let metric = metrics.first(where: { $0.id == id }) { return metric }
                 }
             }

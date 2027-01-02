@@ -21,7 +21,7 @@ final class FixtureContracts: XCTestCase {
         }
         for section in workbench.sections {
             for group in section.groups {
-                guard case .metrics(let metrics, _, _) = group else { continue }
+                guard case .metrics(let metrics, _) = group else { continue }
                 for metric in metrics {
                     let edit = try XCTUnwrap(metric.edit)
                     switch edit.bounds {

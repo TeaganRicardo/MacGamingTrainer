@@ -81,7 +81,7 @@ struct TrainerPackSearchEntry {
         for section in workbench.sections {
             for group in section.groups {
                 switch group {
-                case .metrics(let metrics, _, _):
+                case .metrics(let metrics, _):
                     for metric in metrics {
                         entries.append(entry(section,metric.id,metric.title,metric.help,metric.searchTerms,metric.icon,.metric(metric)))
                         if let maximum = metric.maximumEdit, let title = maximum.title {

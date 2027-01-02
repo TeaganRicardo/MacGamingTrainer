@@ -57,7 +57,7 @@
           "kind": "metrics", "collapsed": true,
           "metrics": [
             {
-              "id": "damageMultiplier", "style": "percent", "title": "host.control.damageMultiplier", "icon": "hit",
+              "id": "damageMultiplier", "style": "percent", "title": "host.control.damageMultiplier", "icon": "burst",
               "tint": "impact", "help": "liesOfP.feature.damageMultiplier.help",
               "edit": {
                 "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},

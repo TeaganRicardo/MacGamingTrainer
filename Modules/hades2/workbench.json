@@ -112,7 +112,6 @@
       "groups": [
         {
           "kind": "metrics",
-          "columns": 5,
           "metrics": [
             {
               "id": "health",
@@ -272,7 +271,12 @@
                   "valueParam": "locked"
                 }
               }
-            },
+            }
+          ]
+        },
+        {
+          "kind": "metrics",
+          "metrics": [
             {
               "id": "primedMana",
               "title": "hades2.vital.primedMana",
@@ -304,12 +308,7 @@
                   "valueParam": "locked"
                 }
               }
-            }
-          ]
-        },
-        {
-          "kind": "metrics",
-          "metrics": [
+            },
             {
               "id": "damageMultiplier",
               "title": "host.control.damageMultiplier",
@@ -1523,8 +1522,7 @@
                 }
               }
             }
-          ],
-          "columns": 5
+          ]
         },
         {
           "kind": "editor",
@@ -2325,7 +2323,7 @@
               "id": "spawnSpecial",
               "repeatableChoice": "specialReward",
               "title": "hades2.spawn.characterRewards",
-              "icon": "people",
+              "icon": "person",
               "action": {
                 "command": "spawn_reward",
                 "params": {

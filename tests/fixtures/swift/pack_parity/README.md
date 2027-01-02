@@ -13,12 +13,11 @@ checks fresh scoped replies, retains distinct page/Worker identities and
 retires every Worker. No current game owner assertion code is compiled.
 
 A pin can set `fourColumnSectionEn760` to the section whose expanded dashboard
-must keep four columns in English at 760 points. The same co-install run
-measures its first three rows, including the two overflow rows the published
-LoP pins originally checked, using the released Pack's controls and
-translations. This opt-in keeps adaptive wrapping
-available to other dashboards. Each selected tag gets one layout check,
-even when it appears in multiple cohorts.
+is measured in English at 760 points, where every game has four columns. The
+same co-install run measures its first three rows, including the two overflow
+rows the published LoP pins originally checked, using the released Pack's
+controls and translations. Each selected tag gets one layout check, even when
+it appears in multiple cohorts.
 
 ```sh
 # CI provides a read-only GH_TOKEN to download the immutable release assets.

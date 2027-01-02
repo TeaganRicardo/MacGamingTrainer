@@ -67,7 +67,7 @@ private func requestCount(_ log: URL, _ command: String, sink: TrainerLogSink) t
     var editGeneration: UInt64 { actual.controlGeneration("oxygenLevel") }
     var metrics: [Metric] {
         actual.workbench.sections.flatMap(\.groups).flatMap { group in
-            if case .metrics(let values, _, _) = group { return values }
+            if case .metrics(let values, _) = group { return values }
             return []
         }
     }
@@ -871,10 +871,11 @@ private struct DavePackHost {
             verifyMetrics(language: language, width: width, rows: standardRows)
         }
         resize(to: narrowWidth)
-        // The longer English duration caption takes a second line here. It
-        // changes neither the columns nor a row's alignment.
-        verifyMetrics(language: .zhCN, width: narrowWidth, rows: standardRows)
-        verifyMetrics(language: .en, width: narrowWidth, rows: standardRows)
+        // Three cards per row here. The longer English duration caption takes
+        // a second line, which changes neither that nor a row's alignment.
+        let narrowRows = [5] + Array(repeating: 3, count: 8)
+        verifyMetrics(language: .zhCN, width: narrowWidth, rows: narrowRows)
+        verifyMetrics(language: .en, width: narrowWidth, rows: narrowRows)
         precondition(field(fieldID(.gold))?.stringValue == "100",
                      "Dave's narrowed workbench lost the readable gold value")
         verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .neutral)

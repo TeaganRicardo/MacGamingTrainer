@@ -114,24 +114,24 @@ final class CatalogAndShortcutTests: XCTestCase {
         }
         func shape(_ groups: [GamePackWorkbench.Group]) -> [String] {
             groups.map {
-                guard case .metrics(let metrics, let collapsed, let columns) = $0 else { return "other" }
-                return metrics.map(\.id).joined() + (collapsed ? " collapsed " : " ") + "\(columns)"
+                guard case .metrics(let metrics, let collapsed) = $0 else { return "other" }
+                return metrics.map(\.id).joined() + (collapsed ? " collapsed" : "")
             }
         }
         let rows = #"{"kind":"management"}"#
-        XCTAssertEqual(shape(try groups(cards(["a", "b"], #","columns":5"#) + "," + cards(["c"], #","collapsed":true"#))), ["abc collapsed 5"])
-        XCTAssertEqual(shape(try groups(cards(["a"], #","collapsed":true"#))), ["a collapsed 4"])
-        XCTAssertEqual(shape(try groups([cards(["a"], #","columns":5"#), cards(["b"], #","collapsed":true"#),
-                                        cards(["c"], #","collapsed":true,"columns":3"#)].joined(separator: ","))), ["abc collapsed 5"])
-        XCTAssertEqual(shape(try groups([cards(["a"], #","collapsed":true"#), cards(["b"], #","collapsed":true"#)].joined(separator: ","))), ["ab collapsed 4"])
-        XCTAssertEqual(shape(try groups(cards(["a"]) + "," + cards(["b"]))), ["a 4", "b 4"])
+        // A released pack may set its own columns. That changes nothing.
+        XCTAssertEqual(shape(try groups(cards(["a", "b"], #","columns":5"#) + "," + cards(["c"], #","collapsed":true"#))), ["abc collapsed"])
+        XCTAssertEqual(shape(try groups(cards(["a"], #","collapsed":true"#))), ["a collapsed"])
+        XCTAssertEqual(shape(try groups([cards(["a"]), cards(["b"], #","collapsed":true"#),
+                                        cards(["c"], #","collapsed":true,"columns":3"#)].joined(separator: ","))), ["abc collapsed"])
+        XCTAssertEqual(shape(try groups([cards(["a"], #","collapsed":true"#), cards(["b"], #","collapsed":true"#)].joined(separator: ","))), ["ab collapsed"])
+        XCTAssertEqual(shape(try groups(cards(["a"]) + "," + cards(["b"]))), ["a", "b"])
         XCTAssertEqual(shape(try groups([cards(["a"]), rows, cards(["b"], #","collapsed":true"#)].joined(separator: ","))),
-                       ["a 4", "other", "b collapsed 4"])
-        // Nothing invalid may disappear into a valid group.
-        XCTAssertEqual(shape(try groups(cards(["a"]) + "," + cards(["b"], #","collapsed":true,"columns":0"#))), ["a 4", "b collapsed 0"])
-        XCTAssertEqual(shape(try groups(cards(["a"]) + "," + cards([], #","collapsed":true"#))), ["a 4", " collapsed 4"])
-        XCTAssertEqual(shape(try groups([cards(["a"]), cards(["b"], #","collapsed":true,"columns":0"#),
-                                        cards(["c"], #","collapsed":true"#)].joined(separator: ","))), ["a 4", "b collapsed 0", "c collapsed 4"])
+                       ["a", "other", "b collapsed"])
+        // An empty group stays apart, to be refused.
+        XCTAssertEqual(shape(try groups(cards(["a"]) + "," + cards([], #","collapsed":true"#))), ["a", " collapsed"])
+        XCTAssertEqual(shape(try groups([cards(["a"]), cards([], #","collapsed":true"#),
+                                        cards(["b"], #","collapsed":true"#)].joined(separator: ","))), ["a", " collapsed", "b collapsed"])
     }
 
     func testResourceSearchResolvesSharedLabelsOncePerEditorAndQuery() throws {
