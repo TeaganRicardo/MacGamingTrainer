@@ -178,7 +178,7 @@ struct TrainerFeatureToggleRow: View {
     var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
                                 emphasized: state.isOn, opacity: state.opacity, helpText: helpText) {
-            TrainerShortcutBadgeSlot(text: shortcutText)
+            TrainerShortcutBadgeSlot(text: shortcutText, actionID: toggleID)
             TrainerToggleControl(
                 title: title,
                 isOn: state.isOn,
@@ -241,7 +241,7 @@ struct TrainerFeatureMultiplierRow: View {
             if let reset {
                 TrainerResetButton(title: reset.label, enabled: state.canEditValue && reset.enabled, action: reset.action)
             }
-            TrainerShortcutBadgeSlot(text: shortcutText)
+            TrainerShortcutBadgeSlot(text: shortcutText, actionID: toggleID)
             TrainerToggleControl(
                 title: title,
                 isOn: state.isOn,

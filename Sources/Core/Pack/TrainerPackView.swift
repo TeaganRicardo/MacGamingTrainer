@@ -1,3 +1,5 @@
+import AppKit
+import Combine
 import SwiftUI
 
 /// The page of a game whose workbench its pack declares, built from the same
@@ -20,6 +22,23 @@ struct TrainerPackView: View {
 private struct TrainerPackPresentations: ViewModifier {
     let model: TrainerPackModel
     @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerGamePageVisibility) private var pageVisibility
+    @Environment(\.trainerSectionScroll) private var sectionScroll
+    private var shortcutCapture: TrainerShortcutCaptureController { model.inlineShortcutCapture }
+
+    private func beginCapture(_ id: String) {
+        let current = { [weak model = model, weak pageVisibility = pageVisibility] in
+            guard let model else { return false }
+            return pageVisibility?.isVisible != false && !model.shortcutSettingsPresented && model.canAssignShortcut(id)
+        }
+        guard current(), let window = sectionScroll?.workbenchWindow else { return }
+        shortcutCapture.begin(actionID: id, in: window, visibility: pageVisibility?.$isVisible.eraseToAnyPublisher(),
+                              whileCurrent: { [weak sectionScroll = sectionScroll, weak window] in
+            current() && window != nil && sectionScroll?.workbenchWindow === window
+        }, onAssign: { [weak model = model] action, chord in
+            model?.setShortcut(action, chord: chord) ?? .rejected(messageKey: "host.hotkeys.captureUnavailable")
+        })
+    }
 
     func body(content: Content) -> some View {
         @Bindable var sheets = model
@@ -27,6 +46,17 @@ private struct TrainerPackPresentations: ViewModifier {
         let confirming = management.confirming
         let question = confirming.map { localization.string($0.entry.title) } ?? ""
         content
+        .environment(\.trainerShortcutBadgeEditing, TrainerShortcutBadgeEditing(
+            capture: shortcutCapture, canEdit: model.canAssignShortcut, begin: beginCapture))
+        .onReceive(shortcutCapture.$issue) { issue in
+            guard let issue else { return }
+            model.services.feedback.present(issue.text { actionID in
+                model.shortcuts.entries.first { $0.action.rawValue == actionID }.map { localization.string($0.title) } ?? actionID
+            }, tone: .warning)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in shortcutCapture.cancel() }
+        .onChange(of: sheets.shortcutSettingsPresented) { _, visible in if visible { shortcutCapture.cancel() } }
+        .onDisappear { shortcutCapture.cancel() }
         .sheet(isPresented: $sheets.shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }
         .sheet(isPresented: $management.profilesPresented) {
             TrainerPackProfiles(model: model, help: model.workbench.management?.profiles?.help ?? "")

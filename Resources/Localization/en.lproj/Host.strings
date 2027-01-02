@@ -234,7 +234,7 @@
 "host.hotkeys.help" = "Select a shortcut, then press a new key combination. A combination already in use swaps with the other control. Changes last until the App closes; save a Profile to keep them. Esc cancels capture; Control / Option / Shift / Command with numbers, letters, arrow keys, and function keys are supported.";
 "host.hotkeys.pressNew" = "Press new shortcut…";
 "host.hotkeys.unrecognized" = "That key could not be recognized. Try another combination.";
-"host.hotkeys.captureUnavailable" = "Shortcut capture could not start. Reopen shortcut settings and try again.";
+"host.hotkeys.captureUnavailable" = "Shortcut capture could not start. Try again.";
 "host.hotkeys.listenerFailed" = "Hotkey listener initialization failed ({0}).";
 "host.hotkeys.registrationFailed" = "Some hotkeys could not be registered because they may already be used by the system or another app: {0}";
 "host.lock.currentValue" = "Keeps this value while the lock is active.";

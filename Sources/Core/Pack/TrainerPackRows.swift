@@ -43,7 +43,7 @@ struct TrainerPackRow: View {
                 } secondPicker: {
                     TrainerPackInput(model: model, row: row, input: inputs[1], role: .layoutAllocated)
                 } shortcut: {
-                    TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+                    TrainerShortcutBadgeSlot(text: model.shortcutText(row.id), actionID: row.id)
                 } action: {
                     action(intent, enabled: reason == nil, hint: hint)
                 }
@@ -57,7 +57,7 @@ struct TrainerPackRow: View {
                     }
                     // The row's layout sizes a leading picker.
                     ForEach(inputs) { TrainerPackInput(model: model, row: row, input: $0, role: $0 == inputs.first ? .layoutAllocated : .rowAction) }
-                    TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+                    TrainerShortcutBadgeSlot(text: model.shortcutText(row.id), actionID: row.id)
                     action(intent, enabled: reason == nil, hint: hint)
                 }
             }
@@ -697,6 +697,7 @@ private struct TrainerPackPercentRow: View {
             },
             actionLabel: paired.map { localization.string($0.button) },
             actionShortcutText: paired.flatMap { model.shortcutText($0.id) },
+            actionShortcutID: paired?.id,
             actionHelp: actionIssue.map { localization.string($0) } ?? paired?.help.map { localization.string($0) } ?? "",
             actionEnabled: paired != nil && actionIssue == nil,
             onAction: paired.map { action in {
@@ -752,7 +753,7 @@ private struct TrainerPackOptionToggleRow: View {
                     .help(help)
                 ForEach(toggles, content: checkbox)
                 TrainerPackBoundPicker(model: model, row: picker, role: .compactValue).equatable()
-                TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+                TrainerShortcutBadgeSlot(text: model.shortcutText(row.id), actionID: row.id)
                 TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
                                      helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
                     model.toggle(row, generation: generation)

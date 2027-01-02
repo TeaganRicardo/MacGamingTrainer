@@ -342,6 +342,7 @@ final class TrainerPackModel: TrainerHostModel {
     var shortcuts: TrainerPackShortcuts
     let shortcutDraft: TrainerShortcutDraft
     var shortcutSettingsPresented = false
+    @ObservationIgnored let inlineShortcutCapture = TrainerShortcutCaptureController()
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored private(set) lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] in
         self?.shortcutRegistrationFailure = $0
