@@ -500,18 +500,30 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     // Partial-load warnings remain discoverable even when there is no row to hover.
     let warning = localization.localized("host.hotkeys.profileLayoutInvalid")
     var calls: [String] = []
+    var sentRevisions: [String] = []
+    var supported = true
     var exportReply: ((String?, Bool) -> Void)?
     /// What is stored, which the shown list can lag behind. Nothing when it cannot be read.
     var stored: [TrainerProfileEntry]? = []
-    func sheet(_ entries: [TrainerProfileEntry] = [], dismiss: @escaping () -> Void = {}) -> some View {
+    func row(id: String, name: String, updatedAt: String, newerPayloadVersion: String? = nil,
+             revision: String? = nil) -> TrainerProfileEntry {
+        .init(id: id, name: name, updatedAt: updatedAt, newerPayloadVersion: newerPayloadVersion,
+              revision: revision ?? String(repeating: updatedAt, count: 64))
+    }
+    func sheet(_ entries: [TrainerProfileEntry] = [], advertised: Bool? = true, dismiss: @escaping () -> Void = {}) -> some View {
         TrainerProfileManagerView(
             labels: TrainerProfileManagerLabels(localization: localization, explanation: "Instructions"),
-            entries: entries, busy: false, enabled: true, warning: warning,
+            entries: entries, busy: false, enabled: true, revisionProtection: advertised, warning: warning,
             actions: TrainerProfileManagerActions(
-                refresh: {}, read: { done in DispatchQueue.main.async { done(stored) } }, save: { name, done in calls.append("save " + name); done(true) },
-                load: { calls.append("load " + $0) }, delete: { calls.append("delete " + $0) },
-                manageNewer: { action, id, _, done in
+                refresh: {}, read: { done in
+                    DispatchQueue.main.async { done(stored.map { TrainerProfileInventory(entries: $0, revisionProtection: supported) }) }
+                }, save: { name, revision, done in
+                    calls.append("save " + name); sentRevisions.append(revision); done(true)
+                },
+                load: { calls.append("load " + $0) }, delete: { name, revision in calls.append("delete " + name); sentRevisions.append(revision) },
+                manageNewer: { action, id, _, revision, done in
                     calls.append(action.rawValue + " " + id)
+                    if let revision { sentRevisions.append(revision) }
                     if action == .export { exportReply = done } else { done(nil, false) }
                 },
                 dismiss: dismiss
@@ -563,9 +575,9 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
         drainMainQueue()
     }
 
-    show(.init(id: "slot", name: "Original", updatedAt: "1"))
+    show(row(id: "slot", name: "Original", updatedAt: "1"))
     let oldDelete = button("host.delete"), oldLoad = button("host.profile.load")
-    show(.init(id: "slot", name: "Replacement", updatedAt: "2"))
+    show(row(id: "slot", name: "Replacement", updatedAt: "2"))
     _ = oldDelete.press()
     _ = oldLoad.press()
     drainMainQueue()
@@ -573,8 +585,8 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     _ = button("host.profile.load").press()
     waitUntil(message: "current profile load") { calls == ["load Replacement"] }
 
-    let first = TrainerProfileEntry(id: "slot", name: "Future", updatedAt: "3", newerPayloadVersion: "8")
-    let second = TrainerProfileEntry(id: "slot", name: "Future", updatedAt: "4", newerPayloadVersion: "8")
+    let first = row(id: "slot", name: "Future", updatedAt: "3", newerPayloadVersion: "8")
+    let second = row(id: "slot", name: "Future", updatedAt: "4", newerPayloadVersion: "8")
     show(first)
     let oldExport = button("host.profile.exportOriginal")
     _ = oldExport.press()
@@ -620,22 +632,22 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     // Legacy profiles without explicit IDs can differ only by their UTF-8 spelling.
     let newerDelete = button("host.delete")
     let composed = "Caf\u{e9}", decomposed = "Cafe\u{301}"
-    show(.init(id: composed, name: composed, updatedAt: "5"),
-         additional: [.init(id: decomposed, name: decomposed, updatedAt: "6")])
+    show(row(id: composed, name: composed, updatedAt: "5"),
+         additional: [row(id: decomposed, name: decomposed, updatedAt: "6")])
     _ = newerDelete.press()
     drainMainQueue()
     check(calls.count == 2, "A newer-profile button deleted an ordinary profile without confirmation")
     editName(decomposed)
     // Saving over a profile asks first. So does deleting one.
-    _ = button("host.cancel", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
+    _ = button("host.cancel", in: question(row(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
     waitUntil(message: "cancel replacing a profile") { window.attachedSheet == nil }
-    _ = button("host.cancel", in: question(.init(id: composed, name: composed, updatedAt: "5"))).press()
+    _ = button("host.cancel", in: question(row(id: composed, name: composed, updatedAt: "5"))).press()
     waitUntil(message: "cancel deleting a profile") { window.attachedSheet == nil }
     check(calls.count == 2, "a profile was replaced or deleted without the player's answer")
 
     // The shown list does not prove that a name is free, and an answer is only about the profile it was given for.
-    let listed = [TrainerProfileEntry(id: composed, name: composed, updatedAt: "5"), .init(id: decomposed, name: decomposed, updatedAt: "6")]
-    let unseen = TrainerProfileEntry(id: "unseen", name: "Unseen", updatedAt: "7")
+    let listed = [row(id: composed, name: composed, updatedAt: "5"), row(id: decomposed, name: decomposed, updatedAt: "6")]
+    let unseen = row(id: "unseen", name: "Unseen", updatedAt: "7")
     editName("Unseen")
     stored = nil
     _ = button("host.profile.save").press()
@@ -643,18 +655,18 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     check(calls.count == 2 && window.attachedSheet == nil, "a profile was saved although the stored ones could not be read")
     stored = listed + [unseen]
     var asked = question(unseen, pressing: "host.profile.save")
-    stored = listed + [.init(id: "unseen", name: "Unseen", updatedAt: "8")]
+    stored = listed + [row(id: "unseen", name: "Unseen", updatedAt: "7", revision: String(repeating: "8", count: 64))]
     _ = button("host.profile.replace", in: asked).press()
     waitUntil(message: "ask again about a profile that changed") { window.attachedSheet.map { $0 !== asked } ?? false }
     asked = window.attachedSheet!
     check(calls.count == 2, "an answer replaced a profile that had changed since")
-    host.rootView = sheet(listed + [.init(id: "unseen", name: "Unseen", updatedAt: "9")])
+    host.rootView = sheet(listed + [row(id: "unseen", name: "Unseen", updatedAt: "7", revision: String(repeating: "9", count: 64))])
     waitUntil(message: "retire the question about a changed profile") { window.attachedSheet == nil }
     check(calls.count == 2, "a retired question replaced a profile")
     stored = listed
     host.rootView = sheet(listed)
     editName(decomposed)
-    _ = button("host.profile.replace", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
+    _ = button("host.profile.replace", in: question(row(id: decomposed, name: decomposed, updatedAt: "6"), pressing: "host.profile.save")).press()
     waitWindow(host, message: "exact saved profile selection") {
         hasAXText(decomposed + " · 6", in: host)
     }
@@ -662,9 +674,42 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     waitUntil(message: "load exact saved profile") { calls.count == 4 }
     check(calls[2].utf8.elementsEqual(("save " + decomposed).utf8)
           && calls[3].utf8.elementsEqual(("load " + decomposed).utf8), "Saved and loaded profile names diverged")
-    _ = button("host.delete", in: question(.init(id: decomposed, name: decomposed, updatedAt: "6"))).press()
+    _ = button("host.delete", in: question(row(id: decomposed, name: decomposed, updatedAt: "6"))).press()
     waitUntil(message: "delete an ordinary profile once") { calls.count == 5 }
     check(calls[4].utf8.elementsEqual(("delete " + decomposed).utf8), "The wrong profile was deleted")
+    check(sentRevisions == [String(repeating: "4", count: 64), String(repeating: "6", count: 64),
+                            String(repeating: "6", count: 64)], "the confirmed mutations did not carry their exact revisions")
+
+    // Even absent names must be conditional. The actual file check is the Worker's job.
+    editName("New")
+    _ = button("host.profile.save").press()
+    waitUntil(message: "new name conditional save") { calls.count == 6 }
+    check(sentRevisions.last == BackendProfileRevision.absent, "a new name was not conditionally saved")
+
+    // A legacy reply has no conditional-write guarantee even if the previous UI
+    // had a protected row. Neither save nor delete may silently drop the condition.
+    supported = false
+    host.rootView = sheet(listed, advertised: nil)
+    drainMainQueue()
+    editName("Legacy New")
+    _ = button("host.profile.save").press()
+    waitWindow(host, message: "legacy write unavailable") { hasAXText(localization.localized("host.profile.revisionUnavailable"), in: host) }
+    check(calls.count == 6, "legacy reply permitted an unconditional save")
+    _ = button("host.delete", in: question(listed[1])).press()
+    drainMainQueue()
+    check(calls.count == 6, "legacy reply permitted an unconditional delete")
+    let legacy = TrainerProfileEntry(id: "legacy", name: "Legacy", updatedAt: "10")
+    stored = [legacy]
+    host.rootView = sheet([legacy], advertised: false)
+    waitWindow(host, message: "legacy profile is readable") {
+        nativeAccessibilityControls(host).contains {
+            $0.role == "AXPopUpButton" && $0.valueText?.hasPrefix("Legacy · 10") == true
+        }
+    }
+    _ = button("host.profile.load").press()
+    waitUntil(message: "legacy profile load") { calls.count == 7 }
+    check(calls.last == "load Legacy", "legacy profile could not be read")
+
     let saved = TrainerProfileEntry(id: "slot", name: "Late", updatedAt: "2026-12-31T22:30:00+00:00")
     let shown = saved.title(in: .en, timeZone: TimeZone(secondsFromGMT: 2 * 3600)!)
     check(shown.contains("Jan 1, 2027") && shown.contains("12:30") && !shown.contains("T22"), "A profile shows the time as \(shown)")

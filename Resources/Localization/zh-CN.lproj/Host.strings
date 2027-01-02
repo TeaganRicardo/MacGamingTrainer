@@ -139,6 +139,8 @@
 "host.profile.replace" = "替换";
 "host.profile.deleteNewer" = "删除此较新格式的配置？";
 "host.profile.exportFailed" = "无法导出配置原件。";
+"host.profile.revisionUnavailable" = "此模块无法验证配置能否安全替换或删除。请更新模块后再保存或删除配置。";
+"host.profile.revisionChanged" = "此配置在你确认后已发生变化。请刷新列表后重新确认。";
 "host.profile.damagedCopy" = "已将损坏的配置原件保留在：{0}。";
 "host.save.recoveryCopiesWarning" = "检测到上次恢复中断后保留的恢复副本。请先检查这些文件，再决定是否继续恢复。";
 "host.save.leftover.setAsideRestore" = "一次排队中的恢复无法使用，已被搁置，不会执行。如仍需要，请重新恢复备份。";
