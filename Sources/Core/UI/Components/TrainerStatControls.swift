@@ -264,6 +264,8 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let focusValue: Field
     let accessory: TrainerMetricAccessory
     let detail: String?
+    /// Capacity is a presentation annotation; its appearance must not replace the editor.
+    let capacity: Int?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
 
@@ -277,6 +279,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         focusValue: Field,
         accessory: TrainerMetricAccessory,
         detail: String? = nil,
+        capacity: Int? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
         editable: Bool
     ) {
@@ -289,6 +292,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         self.focusValue = focusValue
         self.accessory = accessory
         self.detail = detail
+        self.capacity = capacity
         self.onCommit = onCommit
         self.editable = editable
     }
@@ -310,10 +314,10 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
             )
             .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
-                if let detail {
-                    Text(detail).font(.caption2).foregroundStyle(.secondary)
+                if let annotation = capacity.map({ "/ \($0)" }) ?? detail {
+                    Text(annotation).font(capacity == nil ? .caption2 : .caption).foregroundStyle(.secondary)
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75).truncationMode(.tail)
-                        .help(detail)
+                        .help(annotation)
                 }
             }
         }
