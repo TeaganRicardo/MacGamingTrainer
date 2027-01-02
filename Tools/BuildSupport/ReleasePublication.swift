@@ -26,9 +26,25 @@ enum BuildIndependentRelease {
                    : "MacGamingTrainer-\(id)-\(version)-\(shortRevision).zip"
         }
 
-        var notes: String {
-            let product = latest ? "Core-only App. Install game packs separately." : "\(displayName) game pack. Requires compatible Core."
-            return "Requires macOS \(minimumMacOS) or later (\(architectures.joined(separator: ", "))).\n\n\(product)\n\nSource: \(revision)\n"
+        /// What a player has to know before downloading. What changed is written by hand.
+        func notes(repository: String) throws -> String {
+            var lines: [String]
+            if latest {
+                lines = ["The App, without any game. Add a module for each game you play."]
+            } else {
+                let source = try MGTBuildManifest.json(BuildIO.root.appendingPathComponent("Modules/\(id)/module.json"))
+                let build = source["supportedBuild"] as? [String: Any] ?? [:]
+                let steam = (build["steamBuildID"] as? String).map { "Steam build \($0)" }
+                let game = (build["buildVersion"] ?? build["bundleVersion"]) as? String
+                let supported = game.map { version in version + (steam.map { " (\($0))" } ?? "") } ?? steam
+                lines = ["The module for \(displayName)" + (supported.map { " \($0). It cannot connect to another version of the game." } ?? ".")]
+                // The published App that this module was tested with.
+                let app = try MGTBuildManifest.json(BuildIO.root.appendingPathComponent("tests/fixtures/core_compatibility/release.json"))
+                lines.append("Needs App \(try MGTBuildManifest.string(app["version"], "App version")) or later. Update the App first.")
+            }
+            lines += ["[How to install](https://\(repository)#download) · [安装说明](https://\(repository)/blob/main/docs/README.zh-CN.md)",
+                      "Requires macOS \(minimumMacOS) or later (\(architectures.joined(separator: ", "))).", "Source: \(revision)"]
+            return lines.joined(separator: "\n\n") + "\n"
         }
     }
 
@@ -206,6 +222,8 @@ enum BuildIndependentRelease {
         _ = try git("fetch", "--tags", "origin")
         try MGTBuildManifest.check(try plan(target) == selected, "Release plan changed while verifying the artifact.")
         _ = try requireRepository(env, repository: repository)
+        // Nothing may fail for its text once the tag is claimed.
+        let notes = try selected.notes(repository: releaseRepository)
 
         // Git refuses to overwrite an existing tag on a non-force push.
         // It can return success for an existing identical ref, so only a
@@ -228,14 +246,6 @@ enum BuildIndependentRelease {
             try MGTBuildManifest.check(remote == "\(revision)\t\(ref)", "The claimed release tag does not point to the dispatched source.")
             let (archive, checksum) = try candidate(archive, digest: digest, plan: selected)
             let title = selected.latest ? selected.tag : "\(selected.displayName) Pack v\(selected.version)"
-            var notes = selected.notes
-            if selected.latest {
-                notes += "\nDownload individual game packs from https://\(releaseRepository)/releases. Extract each ZIP in Finder and drop its pack folder on the Core App.\n"
-            } else {
-                let core = try plist(Data(contentsOf: BuildIO.root.appendingPathComponent("Info.plist")))
-                let version = try MGTBuildManifest.string(core["CFBundleShortVersionString"], "Core version")
-                notes += "\nMatched Core source version: \(version). Extract the ZIP in Finder, then drop the pack folder on the compatible Core App.\n"
-            }
             try BuildIO.run(["gh", "release", "create", selected.tag, archive.path, checksum.path,
                              "--repo", releaseRepository, "--verify-tag", "--title", title, "--notes", notes,
                              selected.latest ? "--latest=true" : "--latest=false"])

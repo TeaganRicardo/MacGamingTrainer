@@ -63,6 +63,11 @@ Dispatch [Publish](../../.github/workflows/release.yml) on the same final `main`
 
 [Publication](../../Tools/publish_tested_release.sh) verifies source/tag identity, versions, inner bytes, native signatures, SDK and entitlements before claiming any selected tag. It never rebuilds or re-signs. Core tags are `vX.Y.Z` (or `vX.Y.Z+bN`); `pack-GAME_ID-vX.Y.Z` tags are never repository Latest. Protect both tag formats. On failure inspect the remote tag, release/draft and retained artifacts. Recover with the original accepted bytes; never overwrite or move a tag. A changed candidate needs a new verified version.
 
+Each release page states the supported game version and the App version it needs. Then write for players:
+
+- Add a short "What changed" in English and Chinese to the release page with `gh release edit TAG --notes-file FILE`, keeping the published facts. Name what a player sees, not commits.
+- Update the versions in [README](../../README.md#download) and its [Chinese page](../README.zh-CN.md).
+
 ### Signing and downloads
 
 Distribution uses ad hoc signing, without Hardened Runtime, secure timestamp or notarization. The App and native libraries have no entitlements; Workers have only `com.apple.security.cs.debugger`. Developer ID requires a separate signing/verification policy.
@@ -77,5 +82,7 @@ Do not claim download support until the following passes on a fresh Mac with Gat
    codesign --verify --deep --strict --all-architectures "$APP"
    spctl --assess --type exec -vv "$APP"
    ```
+
+   Core installs a pack with the download mark still on its Worker, and approving the App does not cover that file. Gatekeeper must be on for this check: `spctl --status`.
 
 3. Install each pack; open its page and get a Worker response with the game closed. Check quarantine and signature on downloaded and installed Workers. Quit, reopen and revisit the pages. A manual approval is not a clean first start.
