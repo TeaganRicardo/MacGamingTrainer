@@ -170,7 +170,7 @@ if __name__ == "__main__":
     detached["features"].update(dict.fromkeys(METRIC_GATES, False))
     # The archive predates these values; they start neutral.
     detached["features"].update(dict.fromkeys(
-        ("chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"), 1))
+        ("chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"), 1), infiniteCast=False)
     cases = catalog_cases(identity, HadesCatalogContract(tests.parent / "data"), hello, detached)
     if label == "moved-package":
         cases = cases[:2]

@@ -18,7 +18,7 @@ def definition(identifier, kind, command, value=None, shortcut=False):
 
 
 published = [definition(name, "toggle", "set_feature", "value", True) for name in (
-    "invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteAmmo",
+    "invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "infiniteCast", "fullGodGauge", "infiniteAmmo",
     "forceEnableRerolls", "autoFishing", "boonRarityEnabled", "moneyMultiplierEnabled",
     "resourceMultiplierEnabled",
 )]

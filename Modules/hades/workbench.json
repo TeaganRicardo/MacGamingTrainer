@@ -866,6 +866,21 @@
             },
             {
               "kind": "toggle",
+              "id": "infiniteCast",
+              "title": "hades.infiniteCast",
+              "icon": "field",
+              "help": "hades.infiniteCastHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteCast"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
               "id": "fullGodGauge",
               "title": "hades.fullGodGauge",
               "icon": "fullGauge",

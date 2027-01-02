@@ -8,7 +8,7 @@ end
 local trainerFlag = "MacGamingTrainer.Hades"
 local defaults = {
   invincibility = false, moneyNoDecrease = false, rerollsNoDecrease = false,
-  fullGodGauge = false, fullHealth = false, infiniteAmmo = false, forceRerolls = false,
+  fullGodGauge = false, fullHealth = false, infiniteAmmo = false, infiniteCast = false, forceRerolls = false,
   autoFishing = false, freezeTightDeadline = false,
   boonRarityEnabled = false, moneyMultiplierEnabled = false, resourceMultiplierEnabled = false,
   damageMultiplier = 1, incomingDamageMultiplier = 1, moveSpeedMultiplier = 1,
@@ -260,7 +260,7 @@ end
 -- GunWeapon natively supports non-consuming ammo via MaxAmmo = -1 (matching
 -- GunInfiniteAmmoTrait). RangedWeapon (Cast) ammo debit is engine-internal
 -- and coupled to bloodstone drop/recovery (#230), so infiniteAmmo scopes to
--- GunWeapon rather than refilling Cast ammo after discharge.
+-- GunWeapon. infiniteCast answers the Cast through its own native events.
 local function mountInfiniteAmmo(unit, mounted, enabled)
   if mounted.ammoMap ~= MapState then
     mounted.ammoMap, mounted.gunMaxAmmo = MapState, nil
@@ -285,6 +285,46 @@ local function mountInfiniteAmmo(unit, mounted, enabled)
         ChangeValue = restore, ChangeType = "Absolute" })
     end
   end
+end
+-- Infinite Cast gives one Bloodstone back when the last one is fired, with the
+-- call LoadAmmo itself uses to refund a Cast. Firing, lodging, drops and
+-- pickups stay native. Drops beyond the hero's capacity are withheld, or free
+-- Casts would leave Bloodstones that nobody can pick up (#230).
+local infiniteCast = { hooks = { "RangedLastAmmoPresentation", "UpdateAmmoUI", "CheckAmmoDrop", "ReloadRangedAmmo" } }
+function infiniteCast.unit()
+  local unit = hero()
+  if runtime.features.infiniteCast and playable(unit) and type(unit.Weapons) == "table" and unit.Weapons.RangedWeapon then
+    return unit
+  end
+end
+function infiniteCast.ammo(unit)
+  return GetWeaponProperty({ Id = unit.ObjectId, WeaponName = "RangedWeapon", Property = "Ammo" })
+end
+-- Bloodstones loaded into the Aspect of Hera's bow or Beowulf's shield come
+-- back by themselves when the next Attack or Bull Rush releases them.
+function infiniteCast.loaded()
+  local room = CurrentRun.CurrentRoom
+  return type(room) == "table" and finite(room.LoadedAmmo) and room.LoadedAmmo or 0
+end
+function infiniteCast.refill(unit)
+  if infiniteCast.loaded() > 0 then return false end
+  RunWeaponMethod({ Id = unit.ObjectId, Weapon = "RangedWeapon", Method = "AddAmmo", Parameters = { 1 } })
+  thread(UpdateAmmoUI)
+  return true
+end
+function infiniteCast.space(unit)
+  local current = infiniteCast.ammo(unit)
+  local capacity = GetWeaponMaxAmmo({ Id = unit.ObjectId, WeaponName = "RangedWeapon" })
+  if not finite(current) or not finite(capacity) then return nil end
+  local dropped = 0
+  for _ in pairs(GetIdsByType({ Name = "AmmoPack" }) or {}) do dropped = dropped + 1 end
+  return math.max(0, capacity - current - dropped - infiniteCast.loaded())
+end
+function infiniteCast.owned()
+  for _, name in ipairs(infiniteCast.hooks) do
+    if runtime.hooks[name] == nil or runtime.hooks[name] ~= rawget(_G, name) then return false end
+  end
+  return true
 end
 local function attackChanges(factor)
   assert(type(TraitData) == "table" and type(TraitData.HermesWeaponTrait) == "table",
@@ -509,6 +549,10 @@ local function mount(unit, rebuilt)
   mountForceImmunity(unit, desired.invincibility)
   mountIncomingDamage(unit)
   mountInfiniteAmmo(unit, mounted, desired.infiniteAmmo)
+  -- A rebuilt hero gets its Bloodstones from the game after this.
+  if not rebuilt and infiniteCast.unit() == unit and infiniteCast.owned() and infiniteCast.ammo(unit) == 0 then
+    infiniteCast.refill(unit)
+  end
   if healthLockValid(runtime.healthLock) and playable(unit) then
     enforceHealthLock(unit)
     UpdateHealthUI()
@@ -764,6 +808,53 @@ local function installHooks()
     return function(...)
       if deadlineHeld() then return true end
       return original(...)
+    end
+  end)
+  -- The native Cast event calls this exactly when no Bloodstone is left.
+  hook("RangedLastAmmoPresentation", function(original)
+    return function(...)
+      local unit = infiniteCast.unit()
+      if unit and infiniteCast.refill(unit) then return end
+      return original(...)
+    end
+  end)
+  -- That event then draws the count from before the refill.
+  hook("UpdateAmmoUI", function(original)
+    return function(args, ...)
+      if type(args) == "table" and args.Ammo == 0 and infiniteCast.unit() then
+        return original({ MaxAmmo = args.MaxAmmo }, ...)
+      end
+      return original(args, ...)
+    end
+  end)
+  hook("CheckAmmoDrop", function(original)
+    return function(run, targetId, data, numDrops, ...)
+      local unit = infiniteCast.unit()
+      local count = type(data) == "table" and (numDrops or data.Count)
+      if unit and finite(count) and count > 0 and finite(data.Count) and data.Count > 0 then
+        local space = infiniteCast.space(unit)
+        if space and space < count then
+          -- The native function also settles the count when nothing spawns.
+          data.Count = data.Count - (count - space)
+          if space == 0 then return end
+          numDrops = space
+        end
+      end
+      return original(run, targetId, data, numDrops, ...)
+    end
+  end)
+  -- With Stygian Soul every Cast also schedules its own Bloodstone. One that
+  -- the refill already replaced must not exceed the hero's capacity.
+  hook("ReloadRangedAmmo", function(original)
+    return function(delay, ...)
+      if not infiniteCast.unit() then return original(delay, ...) end
+      wait(delay, RoomThreadName)
+      local unit = infiniteCast.unit()
+      if unit and IsWeaponAmmoFull({ Id = unit.ObjectId, WeaponName = "RangedWeapon" }) then
+        if IsMetaUpgradeActive("ReloadAmmoMetaUpgrade") then EndAmmoReloadPresentation() end
+        return
+      end
+      return original(0, ...)
     end
   end)
   -- DoSpearCharge times the two later Spin Attack stages in Lua, not through
@@ -1450,6 +1541,7 @@ function runtime.status()
     and mounted.objectId == unit.ObjectId and mounted.ammoMap == MapState
     and mounted.gunMaxAmmo ~= nil
     and GetWeaponDataValue({ Id = unit.ObjectId, WeaponName = "GunWeapon", Property = "MaxAmmo" }) == -1 or false
+  activeFeatures.infiniteCast = activeFeatures.infiniteCast and infiniteCast.unit() ~= nil and infiniteCast.owned()
   activeFeatures.fullGodGauge = activeFeatures.fullGodGauge and runtime.hooks.DecrementSuperMeter ~= nil and runtime.hooks.DecrementSuperMeter == DecrementSuperMeter
     and runtime.hooks.PostEncounterDrainSuper ~= nil and runtime.hooks.PostEncounterDrainSuper == PostEncounterDrainSuper and type(IsSuperValid) == "function" and IsSuperValid() or false
   activeFeatures.moneyMultiplierEnabled = activeFeatures.moneyMultiplierEnabled and runtime.hooks.AddMoney ~= nil or false
@@ -1507,10 +1599,11 @@ function runtime.status()
   metricStatus("enemyProjectileSpeedMultiplier", enemyGateReady)
   metricStatus("enemyHealthMultiplier", enemyGateReady)
   if alive then
-    -- These intents also wait for their native environment: an available Aid
-    -- and an equipped GunWeapon for native MaxAmmo = -1.
+    -- These intents also wait for their native environment: an available Aid,
+    -- an equipped GunWeapon for native MaxAmmo = -1, and a Cast.
     dormantFeatures.fullGodGauge = runtime.features.fullGodGauge and not activeFeatures.fullGodGauge or false
     dormantFeatures.infiniteAmmo = runtime.features.infiniteAmmo and not activeFeatures.infiniteAmmo or false
+    dormantFeatures.infiniteCast = runtime.features.infiniteCast and not activeFeatures.infiniteCast or false
   end
   for _, name in ipairs(resourceNames) do
     resources[name] = type(GameState) == "table" and type(GameState.Resources) == "table" and tonumber(GameState.Resources[name]) or 0

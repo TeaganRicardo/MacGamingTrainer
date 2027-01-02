@@ -47,7 +47,7 @@ enum HadesPackParity: MountedPackParityOwner {
         ], "Hades numeric cards or their order changed")
         journey.require(order("common") == [
             "invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
-            "fullGodGauge", "infiniteAmmo", "autoFishing", "gameSpeed"
+            "infiniteCast", "fullGodGauge", "infiniteAmmo", "autoFishing", "gameSpeed"
         ], "Hades Common Controls order changed")
         journey.require(order("boons") == ["boonRarityEnabled", "openSellTraits", "exactAcquisition", "currentEffects"],
                         "Hades boon task order changed")

@@ -60,8 +60,9 @@ def check_profile_worker(native, run, records):
     # Keep the v10 archive immutable. Its legacy settings always applied
     # non-neutral effects. The edit batch can return a target to neutral
     # without releasing its already enabled lock. Values added in v12 stay neutral.
-    added = dict.fromkeys(("chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"), 1)
-    metrics = added | {key: value for key, value in FEATURES.items()
+    added_metrics = dict.fromkeys(("chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"), 1)
+    added = added_metrics | {"infiniteCast": False}
+    metrics = added_metrics | {key: value for key, value in FEATURES.items()
                        if key.endswith(("Multiplier", "Bonus")) and key not in ("moneyMultiplier", "resourceMultiplier")}
     editing = False
     armed = set()

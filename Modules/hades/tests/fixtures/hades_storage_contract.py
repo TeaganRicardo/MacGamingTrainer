@@ -95,6 +95,7 @@ def profiles(home, host, worker, manifest):
         for feature in ("attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
                         "chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"):
             assert result["features"][feature] == 1
+        assert result["features"]["infiniteCast"] is False
 
     loaded, saved, off, *refused = exchange(
         home, host, worker, manifest,

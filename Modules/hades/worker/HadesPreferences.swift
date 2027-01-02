@@ -11,7 +11,7 @@ enum HadesPreferences {
     static let toggles: Set<String> = [
         "invincibility", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteHealth",
         "autoFishing", "freezeTightDeadline",
-        "infiniteAmmo", "forceEnableRerolls", "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
+        "infiniteAmmo", "infiniteCast", "forceEnableRerolls", "boonRarityEnabled", "moneyMultiplierEnabled", "resourceMultiplierEnabled",
     ]
     static let multipliers: Set<String> = [
         "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier", "dashIntervalMultiplier",
@@ -103,7 +103,7 @@ enum HadesPreferences {
         var required = Set(defaults.keys)
         if version < 12 {
             let added = ["chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier"]
-            required.subtract(added + added.map(metricGate))
+            required.subtract(added + added.map(metricGate) + ["infiniteCast"])
         }
         if version < 11 { required.subtract(metricGates) }
         if version < 10 { required.subtract(["attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"]) }

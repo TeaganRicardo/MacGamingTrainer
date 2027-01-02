@@ -11,7 +11,7 @@ ALIASES = {"infiniteHealth": "fullHealth", "infiniteMoney": "moneyNoDecrease",
 TOGGLES = (
     "invincibility", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteHealth", "infiniteAmmo",
     "forceEnableRerolls", "autoFishing", "freezeTightDeadline", "boonRarityEnabled", "moneyMultiplierEnabled",
-    "resourceMultiplierEnabled",
+    "resourceMultiplierEnabled", "infiniteCast",
 )
 MULTIPLIERS = (
     "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",

@@ -16,7 +16,7 @@ ADDED = {
     9: {"criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"},
     10: {"attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"},
     12: {name + suffix for name in ("chargeSpeedMultiplier", "castHitboxMultiplier", "dashSpeedMultiplier")
-         for suffix in ("", "Locked")},
+         for suffix in ("", "Locked")} | {"infiniteCast"},
 }
 ADDED[11] = set(METRIC_GATES) - ADDED[12]
 LEGACY = {"infiniteHealth": True, "infiniteMoney": True, "forceEnableRerolls": True}
@@ -45,7 +45,8 @@ def run(binary):
                                                9: {"criticalBonus": 5}, 10: {"damageMultiplier": 1.5, "dashBonus": 3},
                                                11: {"damageMultiplier": 1.5, "dashBonusLocked": True,
                                                     "freezeTightDeadline": True},
-                                               12: {"chargeSpeedMultiplier": 2, "dashSpeedMultiplierLocked": True}}.get(version, {})
+                                               12: {"chargeSpeedMultiplier": 2, "dashSpeedMultiplierLocked": True,
+                                                    "infiniteCast": True}}.get(version, {})
         cases[str(version)] = {"schemaVersion": version, "features": historic(version, **changes)}
         expected[str(version)] = {"features": defaults(**changes)}
         if version < 11:
