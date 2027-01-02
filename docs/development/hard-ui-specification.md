@@ -33,7 +33,7 @@ Gray/open means off; orange/closed means chosen but unconfirmed; purple/closed m
 - Early edits require the same bound owner or [verified first acquisition](game-pack-workbench.md#control-state). Drafts never transfer owners; orange persists until game confirmation.
 - A waiting reversible plan is `latched` and its button says Cancel or Undo.
 
-Multiplier resets use stored units (1 for a 100% factor); editable percentage cards with resets need localized `resetTitle`. Keep the header slot for the padlock. Added percentage points have no implied 100% reset.
+Multiplier resets use stored units (1 for a 100% factor); editable percentage cards with resets need localized `resetTitle`. Keep the header slot for the padlock. Added percentage points show `%` like every percentage; the title says that the value is a bonus. They have no implied 100% reset.
 
 ### Wording
 

@@ -41,7 +41,7 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(zero.reset, 0)
         XCTAssertFalse(try percent("").resetsToNative)
         let points = try percent(#","meaning":"addedPoints""#).editor!
-        XCTAssertEqual(points.display(5.5), "5.5 pp")
+        XCTAssertEqual(points.display(5.5), "5.5%")
         XCTAssertEqual(try points.parse("5.5"), 5.5)
     }
 
