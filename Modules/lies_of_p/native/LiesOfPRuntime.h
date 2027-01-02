@@ -261,7 +261,6 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     // Once a mutation starts, every missing readback is uncertain.
     bool attempted = false;
     const bool metric = packet->operation == LOP_METRIC && lop_metric_is_command(packet->mask);
-    int32_t reached = packet->value; // a maximum can settle just below its target
     if(packet->binding && (packet->operation==LOP_ERGO || metric) &&
         (!lop_scope_stats(&scope) || scope.component_identity!=session->component ||
          scope.list_identity!=session->list)) return LOP_NOT_READY;
@@ -288,9 +287,9 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
                 break;
             }
             if (packet->mask >= LOP_METRIC_MAX_HEALTH) {
-                if (!lop_set_maximum_checked(&api->stats, scope.stat_owner, packet->mask - LOP_METRIC_MAX_HEALTH,
-                                             packet->value, fence, &reached, &attempted))
-                    return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
+                const int status = lop_maximum_status(lop_set_maximum_checked(&api->stats, scope.stat_owner,
+                    packet->mask - LOP_METRIC_MAX_HEALTH, packet->value, fence, &attempted));
+                if (status) return status;
                 break;
             }
             const uint32_t bit = 1u << packet->mask;
@@ -309,7 +308,7 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     }
     if (!lop_update(api, session, scene, false, true) ||
         (packet->operation == LOP_ERGO && scene->ergo != packet->value) ||
-        (metric && lop_metric_reading(scene, packet->mask) != reached))
+        (metric && lop_metric_reading(scene, packet->mask) != packet->value))
         return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
     return 0;
 }

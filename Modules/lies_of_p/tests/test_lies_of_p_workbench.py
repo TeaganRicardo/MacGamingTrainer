@@ -1365,9 +1365,9 @@ class Workbench(unittest.TestCase):
         def metric(name, value, token):
             return call("set_metric", token, metric=name, value=value, player="1")
 
-        (*_, raised, lowered, skipped, zero, over, vigor, level, low, high, gear) = self.exchange(
+        (*_, raised, lowered, skipped, afterSkipped, zero, over, vigor, level, low, high, gear) = self.exchange(
             *self.connect(), metric("maxHealth", 500, "raise"), metric("maxLegion", 10, "lower"),
-            metric("maxDurability", 200, "metric-skipped"),
+            metric("maxLegion", 11, "metric-skipped"), call("status"),
             metric("maxFable", 0, "zero"), metric("maxStamina", 1000000, "over"),
             metric("vigor", 20, "vigor"), metric("level", 30, "level"),
             metric("level", 9, "low"), metric("level", 544, "high"), metric("vitality", 8, "gear"),
@@ -1375,10 +1375,10 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(raised)["controls"]["maxHealth"], {"value": 500, "binding": {"player": "1"}})
         self.assertEqual(page(raised)["controls"]["health"], vital(20, 500))
         self.assertEqual(page(lowered)["controls"]["legion"], vital(10, 10))
-        # The card shows what the game reads, not what was typed.
-        self.assertEqual(page(skipped)["controls"]["maxDurability"]["value"], 199)
-        self.assertEqual(page(skipped)["controls"]["durability"], vital(30, 199))
-        self.assertEqual(page(skipped)["shortcutFeedback"], "completed")
+        # An unrepresentable maximum is refused; the old exact reading remains usable.
+        refused(skipped, "invalid_value")
+        self.assertEqual(page(afterSkipped)["controls"]["maxLegion"]["value"], 10)
+        self.assertEqual(page(afterSkipped)["controls"]["legion"], vital(10, 10))
         self.assertEqual(page(vigor)["controls"]["vigor"], progression(20))
         self.assertEqual(page(vigor)["controls"]["level"]["value"], 18)
         self.assertEqual(page(level)["controls"]["level"]["value"], 30)

@@ -182,6 +182,8 @@ final class LiesOfPReceiptChannel {
         do {
             receipt = try mailbox.execute(timeout: timeout, classifyError: { status, detail in
                 switch status {
+                case -41 where metric?.isMaximum == true:
+                    return .refusal(WorkerFailure("invalid_value", "liesOfP.error.maximumUnrepresentable"))
                 case -41: return .refusal(WorkerFailure.invalid(detail))
                 case -42: return .refusal(WorkerFailure("stale_action", "liesOfP.error.changed"))
                 case -44: return .refusal(Self.unavailable) // native all-four preflight, no recover attempted

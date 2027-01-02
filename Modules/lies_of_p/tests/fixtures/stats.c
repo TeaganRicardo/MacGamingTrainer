@@ -145,53 +145,75 @@ static void test_maximums(void) {
     const LOPOwnerFence open = {0};
     LOPStatsOwner owner;
     LOPStatsAPI api;
-    int32_t reached = 0;
     bool attempted = true;
-#define MAXIMUM(i, value) lop_set_maximum_checked(&api, owner, i, value, open, &reached, &attempted)
+#define MAXIMUM(i, value) lop_set_maximum_checked(&api, owner, i, value, open, &attempted)
     for (unsigned i = 0; i < LOP_STAT_COUNT; ++i) {
         api = lop_fixture_stats(&player);
         assert(lop_stats_owner(&api, &player, &owner));
         const LOPStatValue before = lop_fixture.values[i];
         // At 100% the difference is exact, heard once, and a raise keeps the current value.
-        assert(MAXIMUM(i, 999999) && attempted && reached == 999999);
+        assert(MAXIMUM(i, 999999) == LOP_MAX_EXACT && attempted);
         assert(lop_fixture.values[i].maximum == 999999 && lop_fixture.values[i].current == before.current);
         assert(lop_fixture.heard_adds == 1 && lop_fixture.heard.amount == 999999 - before.maximum && !lop_fixture.debits[i]);
         // A smaller maximum takes the current value down with it.
-        assert(MAXIMUM(i, before.current - 5) && lop_fixture.values[i].current == before.current - 5);
+        assert(MAXIMUM(i, before.current - 5) == LOP_MAX_EXACT && lop_fixture.values[i].current == before.current - 5);
         assert(lop_fixture.values[i].maximum == before.current - 5 && lop_fixture.debits[i] == 1 && !lop_fixture.recoveries[i]);
-        assert(MAXIMUM(i, 1) && lop_fixture.values[i].current == 1 && lop_fixture.values[i].maximum == 1);
+        assert(MAXIMUM(i, 1) == LOP_MAX_EXACT && lop_fixture.values[i].current == 1 && lop_fixture.values[i].maximum == 1);
         const unsigned heard = lop_fixture.heard_adds;
-        assert(MAXIMUM(i, 1) && !attempted && lop_fixture.heard_adds == heard);
-        assert(!MAXIMUM(i, 0) && !attempted && lop_fixture.heard_adds == heard);
+        assert(MAXIMUM(i, 1) == LOP_MAX_EXACT && !attempted && lop_fixture.heard_adds == heard);
+        assert(MAXIMUM(i, 0) == LOP_MAX_NOT_READY && !attempted && lop_fixture.heard_adds == heard);
     }
-    // With another multiplier the reading decides. 150% skips every third
-    // number, and 20% needs five points for each one.
+    // Independently enumerate the fixture's native integer readings. Skipped
+    // targets must leave both the underlying contribution and current gauge
+    // unchanged, with no native consume or notified write.
     const int32_t multipliers[] = {15000, 2000, 12345, 9999};
     for (unsigned m = 0; m < 4; ++m) for (int32_t target = 1; target < 400; target += 7) for (unsigned i = 0; i < LOP_STAT_COUNT; ++i) {
         api = lop_fixture_stats(&player);
         lop_fixture.multiplier = multipliers[m];
         lop_fixture.values[i].current = 1;
         const int32_t from = lop_fixture.values[i].maximum;
-        assert(MAXIMUM(i, target) && lop_fixture_maximum(i) == reached && reached <= target && reached >= 1);
-        assert(lop_fixture.values[i].current == 1);
-        assert(lop_fixture.heard_adds == (lop_fixture.values[i].maximum != from) && lop_fixture.quiet_adds < 80);
-        ++lop_fixture.values[i].maximum;
-        assert(reached == target || lop_fixture_maximum(i) > target);
+        bool possible = false;
+        for (int32_t candidate = 1; candidate <= 2000; ++candidate) {
+            lop_fixture.values[i].maximum = candidate;
+            if (lop_fixture_maximum(i) == target) { possible = true; break; }
+        }
+        lop_fixture.values[i].maximum = from;
+        const LOPMaximumResult result = MAXIMUM(i, target);
+        if (possible) {
+            assert(result == LOP_MAX_EXACT && lop_fixture_maximum(i) == target);
+            assert(lop_fixture.heard_adds == (lop_fixture.values[i].maximum != from));
+        } else {
+            assert(result == LOP_MAX_UNREPRESENTABLE && !attempted && lop_fixture.values[i].maximum == from);
+            assert(!lop_fixture.heard_adds && !lop_fixture.debits[i]);
+        }
+        assert(lop_fixture.values[i].current == 1 && lop_fixture.quiet_adds < 80);
     }
-    // 1 is skipped at 250%: never leave a maximum of zero.
+    // 1 is skipped at 250%: leave the underlying contribution and HP intact.
     api = lop_fixture_stats(&player);
     lop_fixture.multiplier = 25000;
-    assert(MAXIMUM(0, 1) && reached == 2 && lop_fixture.values[0].current == 2);
+    const LOPStatValue original = lop_fixture.values[0];
+    assert(MAXIMUM(0, 1) == LOP_MAX_UNREPRESENTABLE && !attempted);
+    assert(lop_fixture.values[0].maximum == original.maximum && lop_fixture.values[0].current == original.current &&
+           !lop_fixture.heard_adds && !lop_fixture.debits[0]);
+    const unsigned restore = lop_fixture.quiet_adds;
+    // The nearest representable target can still be accepted normally.
+    assert(MAXIMUM(0, 2) == LOP_MAX_EXACT && lop_fixture_maximum(0) == 2 && lop_fixture.values[0].current == 2);
+    // Losing ownership even on the final rollback cannot prove a refusal.
+    api = lop_fixture_stats(&player);
+    lop_fixture.multiplier = 25000;
+    assert(lop_set_maximum_checked(&api, owner, 0, 1, (LOPOwnerFence){owner_replaced_after_add, (void *)&restore},
+                                   &attempted) == LOP_MAX_UNKNOWN && attempted);
+    assert(lop_fixture.quiet_adds == restore && !lop_fixture.heard_adds && !lop_fixture.debits[0]);
     // A target out of reach keeps the original contribution.
     api = lop_fixture_stats(&player);
     lop_fixture.multiplier = 1;
     lop_fixture.values[0] = (LOPStatValue){1, 50000};
-    assert(!MAXIMUM(0, 500000) && !attempted && lop_fixture.values[0].maximum == 50000 && !lop_fixture.heard_adds);
+    assert(MAXIMUM(0, 500000) == LOP_MAX_UNREPRESENTABLE && !attempted && lop_fixture.values[0].maximum == 50000 && !lop_fixture.heard_adds);
 #undef MAXIMUM
     // Losing the owner at any addition leaves the result unconfirmed.
     for (unsigned lost = 1; lost <= 3; ++lost) {
         api = lop_fixture_stats(&player);
-        assert(!lop_set_maximum_checked(&api, owner, 0, 40, (LOPOwnerFence){owner_replaced_after_add, &lost}, &reached, &attempted));
+        assert(lop_set_maximum_checked(&api, owner, 0, 40, (LOPOwnerFence){owner_replaced_after_add, &lost}, &attempted) == LOP_MAX_UNKNOWN);
         assert(attempted && lop_fixture.quiet_adds + lop_fixture.heard_adds == lost);
     }
 }

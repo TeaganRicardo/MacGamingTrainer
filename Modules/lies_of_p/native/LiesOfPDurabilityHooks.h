@@ -248,15 +248,21 @@ static inline int lop_durability_set_maximum_with(LOPScene *scene,const LOPDurab
                                                   LOPDurabilityReadBounds read_bounds,int32_t desired) {
     LOPDurabilityScope scope;
     LOPDurabilityOwner owner;
-    int32_t point=-1,maximum=0,reached=0;
+    int32_t point=-1,maximum=0;
     bool attempted=false;
     if(!lop_durability_sample(scene,bindings,read_bounds,&scope,&owner,&point,&maximum) || !point) return LOP_NOT_READY;
     LOPStatBuff buff={.api=&api.stats,.owner=scope.stats.scope.stat_owner,.stat=LOP_STAT_SHARPNESS,
         .read=lop_durability_maximum_read,.context=owner.item,.fence=owner.current};
-    if(!lop_buff_settle(&buff,desired,&reached,&attempted)) return attempted?LOP_UNCONFIRMED:LOP_NOT_READY;
+    const LOPMaximumResult result=lop_buff_settle(&buff,desired,&attempted);
+    if(result==LOP_MAX_UNREPRESENTABLE) {
+        int32_t restored=-1,capacity=0;
+        if(!lop_durability_scope_current(&scope) || !read_bounds(owner.item,&restored,&capacity) ||
+           restored!=point || capacity!=maximum || !lop_durability_scope_current(&scope)) return LOP_UNCONFIRMED;
+    }
+    if(result!=LOP_MAX_EXACT) return lop_maximum_status(result);
     if(!buff.amount) return 0;
-    if(!lop_buff_announce(&buff,reached)) return LOP_UNCONFIRMED;
-    return lop_durability_store(scene,&scope,read_bounds,point<reached?point:reached,reached);
+    if(!lop_buff_announce(&buff,desired)) return LOP_UNCONFIRMED;
+    return lop_durability_store(scene,&scope,read_bounds,point<desired?point:desired,desired);
 }
 
 #if defined(__arm64__) || defined(__aarch64__)

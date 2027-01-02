@@ -2322,8 +2322,14 @@ static void metric_mailbox(MGTUnrealAPI *ue){
     // A maximum is heard once and takes a higher current value down with it.
     SET_OK(LOP_METRIC_MAX_HEALTH,250);SET_OK(LOP_METRIC_MAX_HEALTH+3,40);
     assert(strstr(report,"\"vitals\":[[1,250],[80,80],[0,300],[40,40]]")&&lop_fixture.heard_adds==2);
-    lop_fixture.multiplier=15000;SET_OK(LOP_METRIC_MAX_HEALTH+1,101);lop_fixture.multiplier=10000;
-    assert(strstr(report,"[80,100]")); // 101 does not exist at 150%
+    lop_fixture.multiplier=15000;
+    // 101 does not exist at 150%; retain the gauge and base contribution.
+    const unsigned heardBefore=lop_fixture.heard_adds;
+    SET_ENDS(LOP_METRIC_MAX_HEALTH+1,101,LOP_INVALID);
+    assert(lop_fixture.values[1].maximum==80&&lop_fixture.values[1].current==80&&lop_fixture.heard_adds==heardBefore);
+    SET_OK(LOP_METRIC_MAX_HEALTH+1,102);assert(strstr(report,"[80,102]"));
+    SET_OK(LOP_METRIC_MAX_HEALTH+1,120); // restore the base before reverting the fixture multiplier
+    lop_fixture.multiplier=10000;
     token^=1;SET_ENDS(LOP_METRIC_MAX_HEALTH,50,LOP_CHANGED);token^=1;assert(lop_fixture.values[0].maximum==250);
 
     int32_t points=25;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
@@ -2333,7 +2339,12 @@ static void metric_mailbox(MGTUnrealAPI *ue){
     SET_OK(LOP_METRIC_MAX_DURABILITY,50);assert(fixture_weapon_points()==50&&strstr(report,"\"sharpness\":50,\"maxSharpness\":50"));
     SET_OK(LOP_METRIC_MAX_DURABILITY,250);assert(fixture_weapon_points()==50&&strstr(report,"\"sharpness\":50,\"maxSharpness\":250"));
     lop_fighter.zones[0]=lop_fighter.zones[1]=lop_fighter.zones[2]=40; // equal zones only move together
-    SET_OK(LOP_METRIC_MAX_DURABILITY,200);assert(strstr(report,"\"sharpness\":50,\"maxSharpness\":198"));
+    const int32_t sameSharpness=lop_fixture.sharpness;
+    const unsigned writesBefore=lop_fighter.sharpness_writes, heardBeforeDurability=lop_fixture.heard_adds;
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,200,LOP_INVALID);
+    assert(lop_fixture.sharpness==sameSharpness&&fixture_weapon_points()==50&&
+           lop_fighter.sharpness_writes==writesBefore&&lop_fixture.heard_adds==heardBeforeDurability);
+    SET_OK(LOP_METRIC_MAX_DURABILITY,198);assert(strstr(report,"\"sharpness\":50,\"maxSharpness\":198"));
     points=0;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
     SET_ENDS(LOP_METRIC_DURABILITY,50,LOP_NOT_READY);assert(!fixture_weapon_points()); // a broken weapon is not repaired
     int32_t sharpness=lop_fixture.sharpness;

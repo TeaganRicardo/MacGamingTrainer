@@ -682,12 +682,18 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         if mode.hasPrefix("event-metric") {
             let set = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: .legion, requestID: "metric-1", current: current) }
             if mode.hasPrefix("event-metric-maximum") {
-                // The game's rounding can skip a maximum. Only the closest one below is the edit.
+                // Only the exact requested maximum confirms a successful edit.
                 let cap = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: .maxLegion, requestID: "metric-1", current: current) }
                 if mode == "event-metric-maximum" {
                     let after = try cap()
-                    try require(after.legion == .init(current: 35, maximum: 89) && clear())
+                    try require(after.legion == .init(current: 35, maximum: 90) && clear())
                     return WorkerReply(["confirmed": true]).wireResponse
+                }
+                if mode == "event-metric-maximum-skipped" {
+                    try expect("invalid_value") { _ = try cap() }
+                    let after = try read()
+                    try require(after.legion == .init(current: 35, maximum: 100) && clear())
+                    return WorkerReply(["refused": true]).wireResponse
                 }
                 try expect("outcome_unknown", completed: true) { _ = try cap() }
                 try unconfirmedRow("metric-1")

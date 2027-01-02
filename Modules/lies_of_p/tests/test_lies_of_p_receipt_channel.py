@@ -368,6 +368,8 @@ class ReceiptTests(unittest.TestCase):
             ("event-metric-wrong", {"unconfirmed": True}, True),
             ("event-metric-maximum", {"confirmed": True}, False),
             ("event-metric-maximum-above", {"unconfirmed": True}, True),
+            ("event-metric-maximum-below", {"unconfirmed": True}, True),
+            ("event-metric-maximum-skipped", {"refused": True}, False),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -375,7 +377,8 @@ class ReceiptTests(unittest.TestCase):
                 journal, trace = work / "journal.json", work / "trace"
                 with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
                     self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
-                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "metric"])
+                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "metric"] +
+                                     (["read"] if mode == "event-metric-maximum-skipped" else []))
                     self.assertEqual(journal.exists(), pending)
 
     def test_exact_speed_ownership_and_restore(self):

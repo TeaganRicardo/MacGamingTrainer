@@ -431,11 +431,9 @@ enum LiesOfPMetric: UInt32, CaseIterable {
         }
     }
 
-    /// Whether a receipt proves the edit. The game's own multiplier can skip a
-    /// maximum. It then reads the closest one below, or the lowest there is.
+    /// An unrepresentable maximum is refused and rolled back natively.
     func confirms(_ value: Int, in observation: LiesOfPObservation) -> Bool {
-        guard let reading = reading(in: observation) else { return false }
-        return reading == value || (isMaximum && (reading < value || value == 1))
+        reading(in: observation) == value
     }
 
     /// Why a current reading cannot be edited.

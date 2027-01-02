@@ -252,7 +252,14 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             mark("read");
         } else if(words[0]==14&&words[1]==(capped?10u:3u)&&words[3]==90&&words[4]==17) {
             reservation("setMetric","metric-1");mark("metric");
-            if(capped)maximum=strcmp(mode,"event-metric-maximum-above")?89:91;
+            if(capped) {
+                if(!strcmp(mode,"event-metric-maximum-skipped")) {
+                    const char *reason="Invalid command";
+                    finishRequest(lease,request,MGT_MAILBOX_ERROR,-41,reason,strlen(reason),started);return;
+                }
+                maximum=!strcmp(mode,"event-metric-maximum-below")?89:
+                    !strcmp(mode,"event-metric-maximum-above")?91:90;
+            }
             else legion=strcmp(mode,"event-metric-wrong")?90:89;
         } else _exit(78);
         char result[768];

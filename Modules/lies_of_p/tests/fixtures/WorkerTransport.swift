@@ -536,10 +536,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
         func moved(_ vital: LiesOfPVital?) -> LiesOfPVital? {
             vital.map { LiesOfPVital(current: value, maximum: $0.maximum) }
         }
-        // The game's rounding can skip a maximum. A lower one takes the current value along.
+        // An unreachable maximum leaves the existing gauge intact.
+        if metric.isMaximum && requestID == "metric-skipped" {
+            throw WorkerFailure("invalid_value", "liesOfP.error.maximumUnrepresentable")
+        }
         func capped(_ vital: LiesOfPVital?) -> LiesOfPVital? {
-            let maximum = requestID == "metric-skipped" ? value - 1 : value
-            return vital.map { LiesOfPVital(current: min($0.current, maximum), maximum: maximum) }
+            vital.map { LiesOfPVital(current: min($0.current, value), maximum: value) }
         }
         func invest(_ index: Int, _ points: Int) {
             session.attributes?[index] += points

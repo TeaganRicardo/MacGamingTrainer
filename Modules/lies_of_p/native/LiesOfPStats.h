@@ -154,45 +154,41 @@ static inline bool lop_buff_try(LOPStatBuff *buff, int32_t amount, int32_t *read
     return lop_owner_current(buff->fence) && buff->read(buff->context, reading) && lop_owner_current(buff->fence);
 }
 
-// Silently find the contribution whose reading is the target. At 100% that is
-// the plain difference. Otherwise the reading still only rises with the
-// contribution: pass the target, then halve the gap. A skipped target ends on
-// the closest reading below it, but never below 1. A target out of reach puts
-// the original contribution back.
-static inline bool lop_buff_settle(LOPStatBuff *buff, int32_t target, int32_t *reached, bool *attempted) {
+// Silently find the contribution whose reading is exactly the target. At
+// 100% that is the plain difference; otherwise pass the target and halve the
+// gap. A skipped or unreachable integer is refused only after restoring and
+// reading the original contribution under the same owner.
+typedef enum { LOP_MAX_EXACT, LOP_MAX_NOT_READY, LOP_MAX_UNREPRESENTABLE, LOP_MAX_UNKNOWN } LOPMaximumResult;
+
+static inline LOPMaximumResult lop_buff_settle(LOPStatBuff *buff, int32_t target, bool *attempted) {
     int32_t before = 0, reading = 0;
     *attempted = false;
     if (!buff->api->add_stat || target < 1 || !lop_owner_current(buff->fence) ||
-        !buff->read(buff->context, &before) || !lop_owner_current(buff->fence)) return false;
-    *reached = before;
-    if (before == target) return true;
+        !buff->read(buff->context, &before) || !lop_owner_current(buff->fence)) return LOP_MAX_NOT_READY;
+    if (before == target) return LOP_MAX_EXACT;
     const bool raise = target > before;
     const int64_t difference = (int64_t)target - before;
-    if (difference > LOP_BUFF_LIMIT || difference < -LOP_BUFF_LIMIT) return false;
+    if (difference > LOP_BUFF_LIMIT || difference < -LOP_BUFF_LIMIT) return LOP_MAX_UNREPRESENTABLE;
     int32_t near = 0, far = (int32_t)difference; // near stays on the original side of the target
     *attempted = true;
-    if (!lop_buff_try(buff, far, &reading)) return false;
+    if (!lop_buff_try(buff, far, &reading)) return LOP_MAX_UNKNOWN;
     while (reading != target && (reading < target) == raise) {
-        if (far == LOP_BUFF_LIMIT || far == -LOP_BUFF_LIMIT) {
-            *attempted = !lop_buff_try(buff, 0, &reading) || reading != before;
-            return false;
-        }
+        if (far == LOP_BUFF_LIMIT || far == -LOP_BUFF_LIMIT) break;
         near = far;
         far = far > LOP_BUFF_LIMIT / 2 ? LOP_BUFF_LIMIT : far < -LOP_BUFF_LIMIT / 2 ? -LOP_BUFF_LIMIT : far * 2;
-        if (!lop_buff_try(buff, far, &reading)) return false;
+        if (!lop_buff_try(buff, far, &reading)) return LOP_MAX_UNKNOWN;
     }
-    while (reading != target && (raise ? far - near : near - far) > 1) {
+    const bool bracketed = (reading < target) != raise;
+    while (reading != target && bracketed && (raise ? far - near : near - far) > 1) {
         const int32_t middle = near + (far - near) / 2;
-        if (!lop_buff_try(buff, middle, &reading)) return false;
+        if (!lop_buff_try(buff, middle, &reading)) return LOP_MAX_UNKNOWN;
         if ((reading < target) == raise) near = middle;
         else far = middle;
     }
-    if (reading != target) {
-        if (!lop_buff_try(buff, raise ? near : far, &reading)) return false;
-        if (reading < 1 && !lop_buff_try(buff, raise ? far : near, &reading)) return false;
-    }
-    *reached = reading;
-    return true;
+    if (reading == target) return LOP_MAX_EXACT;
+    if (!lop_buff_try(buff, 0, &reading) || reading != before) return LOP_MAX_UNKNOWN;
+    *attempted = false;
+    return LOP_MAX_UNREPRESENTABLE;
 }
 
 // Repeat the settled contribution as one change, so the game's listeners hear
@@ -224,21 +220,31 @@ static inline bool lop_maximum_read(void *context, int32_t *reading) {
 
 // Set a gauge's maximum. The game does not lower the current value with it, so
 // that happens first, before any listener hears of the smaller maximum.
-static inline bool lop_set_maximum_checked(const LOPStatsAPI *api, LOPStatsOwner owner, unsigned index,
-                                           int32_t desired, LOPOwnerFence fence, int32_t *reached, bool *attempted) {
+static inline LOPMaximumResult lop_set_maximum_checked(const LOPStatsAPI *api, LOPStatsOwner owner, unsigned index,
+                                                        int32_t desired, LOPOwnerFence fence, bool *attempted) {
     *attempted = false;
-    LOPStatValue value;
+    LOPStatValue before, value;
     if (index >= LOP_STAT_COUNT || !api->consume_stat || !lop_owner_current(fence) ||
-        !lop_stats_sample_one(api, owner, index, &value)) return false;
+        !lop_stats_sample_one(api, owner, index, &before)) return LOP_MAX_NOT_READY;
     LOPMaximumReading measured = {api, owner, index};
     LOPStatBuff buff = {.api = api, .owner = owner, .stat = lop_maximum_ids[index],
         .read = lop_maximum_read, .context = &measured, .fence = fence};
-    if (!lop_buff_settle(&buff, desired, reached, attempted)) return false;
-    const int32_t current = value.current > *reached ? *reached : value.current;
-    if (current < value.current)
-        (void)api->consume_stat(owner.component, lop_stat_ids[index], value.current - current, false);
-    return lop_buff_announce(&buff, *reached) && lop_stats_sample_one(api, owner, index, &value) &&
-        value.current == current && value.maximum == *reached && lop_owner_current(fence);
+    const LOPMaximumResult result = lop_buff_settle(&buff, desired, attempted);
+    if (result == LOP_MAX_UNREPRESENTABLE) {
+        // The quiet probes must not have changed the gauge itself.
+        if (!lop_owner_current(fence) || !lop_stats_sample_one(api, owner, index, &value) || value.current != before.current ||
+            value.maximum != before.maximum || !lop_owner_current(fence)) {
+            *attempted = true;
+            return LOP_MAX_UNKNOWN;
+        }
+    }
+    if (result != LOP_MAX_EXACT) return result;
+    const int32_t current = before.current > desired ? desired : before.current;
+    if (current < before.current)
+        (void)api->consume_stat(owner.component, lop_stat_ids[index], before.current - current, false);
+    if (lop_buff_announce(&buff, desired) && lop_stats_sample_one(api, owner, index, &value) &&
+        value.current == current && value.maximum == desired && lop_owner_current(fence)) return LOP_MAX_EXACT;
+    return *attempted ? LOP_MAX_UNKNOWN : LOP_MAX_NOT_READY;
 }
 
 #endif
