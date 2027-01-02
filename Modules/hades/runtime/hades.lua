@@ -2150,6 +2150,162 @@ function runtime.add_trait(name, rarity, level)
   mount(unit, false)
   return runtime.status()
 end
+-- WeaponUpgradeData lists each weapon's Aspects. Only the first entry, the
+-- weapon's own Aspect, is named by RequiredInvestmentTraitName.
+local aspects = {}
+function aspects.entry(weapon, name)
+  for _, entry in ipairs(type(WeaponUpgradeData) == "table" and WeaponUpgradeData[weapon] or {}) do
+    if (entry.TraitName or entry.RequiredInvestmentTraitName) == name then return entry end
+  end
+end
+function aspects.mounted(unit, weapon)
+  local found = {}
+  for key, trait in pairs(unit.Traits or {}) do
+    local entry = aspects.entry(weapon, trait.Name)
+    if entry then found[#found + 1] = { key = key, trait = trait, entry = entry } end
+  end
+  return found
+end
+-- Hero.Traits order decides which Absolute change wins on the next map load.
+function aspects.place(unit, trait, position)
+  local keys, ordered = {}, {}
+  for key, value in pairs(unit.Traits) do if value ~= trait then keys[#keys + 1] = key end end
+  table.sort(keys)
+  for _, key in ipairs(keys) do ordered[#ordered + 1] = unit.Traits[key] end
+  table.insert(ordered, math.min(position, #ordered + 1), trait)
+  for key in pairs(unit.Traits) do unit.Traits[key] = nil end
+  for index, value in ipairs(ordered) do unit.Traits[index] = value end
+end
+-- RemoveTraitData cannot reverse Absolute changes. Equip the weapons that the
+-- old and new Aspect touch afresh, then run SetupHeroObject's own upgrade
+-- passes for those weapons only. Unit and Lua properties are already applied.
+function aspects.rebuild(unit, weapon, changed)
+  local affected, order, own = {}, {}, { weapon }
+  local function add(name)
+    if type(name) ~= "string" or affected[name] then return end
+    affected[name] = true
+    order[#order + 1] = name
+    for _, linked in ipairs(WeaponSets.LinkedWeaponUpgrades[name] or {}) do add(linked) end
+  end
+  local function addChange(change)
+    add(change.WeaponName)
+    for _, name in pairs(change.WeaponNames or {}) do add(name) end
+  end
+  for _, name in ipairs(WeaponSets.HeroWeaponSets[weapon] or {}) do own[#own + 1] = name end
+  local names = {}
+  for _, aspect in ipairs(changed) do
+    names[aspect.Name] = true
+    for _, key in ipairs({ "PreEquipWeapons", "AddOnFireWeapons" }) do
+      for _, name in pairs(aspect[key] or {}) do add(name) end
+    end
+  end
+  for _, name in ipairs(own) do add(name) end
+  for _, aspect in ipairs(changed) do
+    for _, change in pairs(aspect.PropertyChanges or {}) do addChange(change) end
+  end
+  for _, trait in pairs(unit.Traits) do
+    for _, change in pairs(trait.PropertyChanges or {}) do
+      if names[change.TraitName] then addChange(change) end
+    end
+  end
+  for _, name in ipairs(order) do UnequipWeapon({ DestinationId = unit.ObjectId, Name = name }) end
+  local equipped = {}
+  for _, name in ipairs(own) do
+    equipped[name] = true
+    EquipWeapon({ DestinationId = unit.ObjectId, Name = name })
+  end
+  for _, name in ipairs(order) do
+    if unit.Weapons[name] and not equipped[name] then EquipWeapon({ DestinationId = unit.ObjectId, Name = name }) end
+  end
+  local original = ApplyUnitPropertyChange
+  _G.ApplyUnitPropertyChange = function(target, change, _, reverse)
+    local selected, weaponOnly = {}, {}
+    if affected[change.WeaponName] then selected[1] = change.WeaponName end
+    for _, name in pairs(change.WeaponNames or {}) do
+      if affected[name] then selected[#selected + 1] = name end
+    end
+    if #selected == 0 then return end
+    for key, value in pairs(change) do weaponOnly[key] = value end
+    weaponOnly.WeaponName, weaponOnly.WeaponNames = nil, selected
+    weaponOnly.ThingProperty, weaponOnly.LifeProperty = nil, nil
+    weaponOnly.UnitProperty, weaponOnly.LuaProperty = nil, nil
+    return original(target, weaponOnly, false, reverse)
+  end
+  local ok, problem = pcall(function()
+    ApplyMetaUpgrades(unit, false)
+    ApplyTraitUpgrade(unit, false)
+    ApplyMetaModifierHeroUpgrades(unit, false)
+  end)
+  _G.ApplyUnitPropertyChange = original
+  if not ok then error(problem, 0) end
+  -- RemoveOnFireWeapons also clears other traits' entries for the same weapon.
+  ApplyAllTraitWeapons(unit)
+  return affected
+end
+-- The run keeps its Aspect in Hero.Traits. GameState.LastWeaponUpgradeData,
+-- which the next run equips, and WeaponUnlocks are left alone.
+function runtime.apply_aspect(name, rarity)
+  local unit = requireHero()
+  local function validate()
+    assert(activeRunRoom(), "hades.error.forceEquipmentUnavailable")
+    local weapon = GetEquippedWeapon()
+    assert(weapon and aspects.entry(weapon, name), "hades.error.traitWeaponRequired")
+    validateTrait(unit, name, rarity, 1)
+    return weapon, aspects.mounted(unit, weapon)
+  end
+  local weapon, mounted = validate()
+  if #mounted == 1 and mounted[1].trait.Name == name and mounted[1].trait.Rarity == rarity then
+    return runtime.status()
+  end
+  if closeTraitMenu() then weapon, mounted = validate() end
+  beginTraitMutation()
+  suspendProperties(unit)
+  runtime.propertyDepth = runtime.propertyDepth + 1
+  local position, changed = 1, {}
+  if mounted[1] then
+    for key in pairs(unit.Traits) do if key < mounted[1].key then position = position + 1 end end
+  end
+  for _, old in ipairs(mounted) do
+    changed[#changed + 1] = old.trait
+    RemoveTraitData(unit, old.trait)
+  end
+  -- SelectWeaponUpgrade uses entry 1 when no Aspect is mounted.
+  for _, entry in ipairs(mounted[1] and { mounted[1].entry } or { WeaponUpgradeData[weapon][1] }) do
+    local unequip = entry.UnequipFunctionName and rawget(_G, entry.UnequipFunctionName)
+    if unequip then unequip(unit) end
+  end
+  -- A permanent quest counts every Aspect ever taken; this one was not earned.
+  local taken = GameState.TraitsTaken[name]
+  AddTraitToHero({ TraitName = name, Rarity = rarity, SkipNewTraitHighlight = true })
+  GameState.TraitsTaken[name] = taken
+  local current = assert(aspects.mounted(unit, weapon)[1], "hades.error.outcomeUnknown").trait
+  changed[#changed + 1] = current
+  aspects.place(unit, current, position)
+  local affected = aspects.rebuild(unit, weapon, changed)
+  local room = CurrentRun.CurrentRoom
+  if affected.RushWeapon then CheckDashOverride(room) end
+  if affected.RangedWeapon then
+    -- RemoveWeaponTrait resets loaded Bloodstones the same way.
+    Destroy({ Ids = GetIdsByType({ Name = "AmmoPack" }) })
+    if room.LoadedAmmo then
+      room.ValidVolleys, room.LoadedAmmo, unit.StoredAmmo = {}, 0, {}
+      Destroy({ Ids = ScreenAnchors.SelfStoredAmmo })
+    end
+    RunWeaponMethod({ Id = unit.ObjectId, Weapon = "RangedWeapon", Method = "RefillAmmo" })
+  end
+  -- The Aspects of Hera and Beowulf swap the freshly equipped Cast.
+  local setup = current.SetupFunction
+  if setup then _G[setup.Name](unit, setup.Args) end
+  if affected.RangedWeapon then thread(UpdateAmmoUI) end
+  if weapon == "GunWeapon" then thread(UpdateGunUI) end
+  local animations = GetWeaponData(unit, weapon)
+  if animations and animations.WeaponBinks and unit.WeaponBinks then
+    PreLoadBinks({ Names = CombineTables(animations.WeaponBinks, unit.WeaponBinks), Cache = "WeaponCache", Reset = true })
+  end
+  runtime.propertyDepth = runtime.propertyDepth - 1
+  mount(unit, false)
+  return runtime.status()
+end
 local function cancelGroup(unit, group, expire)
   if group.trait.Slot == "Keepsake" or group.trait.Slot == "Assist" then
     local assist = group.trait.Slot == "Assist"
@@ -2353,7 +2509,7 @@ function runtime.submit_trait_command(id, name, arguments)
     "hades.error.runtimeNotReady")
   assert(name == "add_trait" or name == "update_trait" or name == "remove_trait"
     or name == "set_trait_uses" or name == "expire_trait" or name == "refresh_trait"
-    or name == "add_chaos_pair", "hades.error.invalidValue")
+    or name == "add_chaos_pair" or name == "apply_aspect", "hades.error.invalidValue")
   assert(type(_threads) == "table", "hades.error.runtimeNotReady")
   local unit = requireHero()
   local command = { id = id, state = "pending", mutationStarted = false, run = CurrentRun,
