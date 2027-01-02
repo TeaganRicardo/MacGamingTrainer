@@ -50,7 +50,7 @@ package struct TrainerPercentField: Sendable {
 
     package func display(_ encoded: Double) -> String {
         let raw = editable(encoded)
-        return raw.isEmpty ? "—" : raw + (meaning == .addedPoints ? " pp" : "%")
+        return raw.isEmpty ? "—" : raw + "%"
     }
 
     package var encodedBounds: ClosedRange<Double> {
