@@ -20,7 +20,7 @@ final class ReferencePackWorker: WorkerAdapter {
     private static let skills = [("strike", "attack"), ("volley", "attack"), ("block", "defense")]
     private static let charms = ["ember", "frost", "echo"]
     private static let ranges: [String: ClosedRange<Double>] = [
-        "health": 1...100, "arrows": 0...20, "power": 0.25...3, "gameSpeed": 0.25...3, "luck": 0...100,
+        "health": 1...999, "maxHealth": 1...999, "arrows": 0...20, "power": 0.25...3, "gameSpeed": 0.25...3, "luck": 0...100,
     ]
     /// Luck has no percentage of its own until the player sets one.
     private static let nativeLuck = -1.0
@@ -30,7 +30,7 @@ final class ReferencePackWorker: WorkerAdapter {
     private var enabled = false
     private var gold: Int64 = 100
     private var gifts: Int64 = 0
-    private var values = ["health": 80, "arrows": 5, "power": 1, "gameSpeed": 1, "luck": nativeLuck]
+    private var values = ["health": 80, "maxHealth": 100, "arrows": 5, "power": 1, "gameSpeed": 1, "luck": nativeLuck]
     private var slots = ["main": Item(id: "sword"), "side": Item(id: "bow")]
     private var slot = "main"
     private var learned: Set<String> = []
@@ -87,7 +87,7 @@ final class ReferencePackWorker: WorkerAdapter {
             controls[id] = .init(value: BackendValue(number: value),
                                  readback: id == "gameSpeed" || id == "power" ? .init(kind: .setting) : nil)
         }
-        controls["health"]?.maximum = BackendValue(number: Self.ranges["health"]!.upperBound)
+        controls["health"]?.ceiling = BackendValue(number: values["maxHealth"]!)
         controls["arrows"]?.capacity = Int(Self.ranges["arrows"]!.upperBound)
         return WorkbenchState(
             connected: false, status: .init("referencePack.status.offline"), controls: controls,
@@ -158,11 +158,15 @@ final class ReferencePackWorker: WorkerAdapter {
             }
             gold = min(Self.goldLimit, gold + (try integer(params["amount"], in: 0...Self.goldLimit)))
             gifts += 1
+        case .setValue where params["field"] == .string("gifts"):
+            gifts = try integer(params["value"], in: 0...Self.goldLimit)
         case .setValue:
-            guard case .string(let field)? = params["field"], let range = Self.ranges[field],
+            guard case .string(let field)? = params["field"], var range = Self.ranges[field],
                   let value = params["value"]?.number else { throw WorkerFailure.invalid("unknown value") }
+            if field == "health" { range = 1...values["maxHealth"]! }
             guard range.contains(value) || Self.isNative(field, value) else { throw outside(range) }
             values[field] = value
+            if field == "maxHealth" { values["health"] = min(values["health"]!, value) }
         case .selectSlot: slot = try option(params["slot"], of: slots.keys.sorted())
         case .setLevel: slots[try equippedSlot(params)]!.level = try integer(params["level"], in: Self.levels)
         case .setQuality: slots[try equippedSlot(params)]!.quality = try option(params["quality"], of: Self.qualities)

@@ -79,6 +79,11 @@ enum BuildPackManifest {
             for metric in metrics {
                 try sharedTitle(metric.resetTitle, "host.control.reset", metric.id + ".resetTitle")
                 try sharedTitle(metric.relative?.resetTitle, "host.control.reset", metric.id + ".relative.resetTitle")
+                // Released archives may hold cards that only show a number. Current sources may not.
+                if metric.edit == nil { throw BuildToolError("\(id): \(metric.id) needs edit. Every number card is editable.") }
+                if metric.style == .vital, metric.maximumEdit == nil {
+                    throw BuildToolError("\(id): \(metric.id) needs maximumEdit. Every number card is editable.")
+                }
             }
         }
         // Released archives keep these fields, so only the current sources refuse them.

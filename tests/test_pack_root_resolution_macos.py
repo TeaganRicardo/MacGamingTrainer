@@ -228,9 +228,9 @@ class PackRootResolutionTests(unittest.TestCase):
             sessionIssues: fixtureObservedReadiness ? (try? String(
                 contentsOf: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal"),
                 encoding: .utf8)).map { ["connect": .init($0)] } : nil"""
-            observed['controls["health"]?.maximum'] = """
+            observed['controls["health"]?.ceiling'] = """
         if FileManager.default.fileExists(atPath: blocked.path) { controls["gold"]?.value = nil }
-        controls["health"]?.maximum"""
+        controls["health"]?.ceiling"""
             observed["case .setGold:"] = "case .setGold:\n            try requireLiveRoute()"
             observed["case .addGold:"] = """case .addGold:
             if fixtureObservedReadiness {

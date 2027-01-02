@@ -37,7 +37,7 @@ Keep catalog browsing independent of connection; use files before game reads. Re
 
 ### Numbers
 
-Declare the number's `meaning`: multiplying by 150%, setting a probability, and adding percentage points are different operations. Use the field reader's stored unit (e.g. `1.5` or `150`); convert once and round only for display. The game's own value, zero and a preset are distinct. Verify these choices [through the Worker](#verification).
+Declare the number's `meaning`: multiplying by 150%, setting a probability, and adding percentage points are different operations. Use the field reader's stored unit (e.g. `1.5` or `150`); convert once and round only for display. The game's own value, zero and a preset are distinct. Every number card is [editable](game-pack-workbench.md#number-cards); a number the game only derives belongs in the `detail` of the card it derives from, not in a card of its own. Verify these choices [through the Worker](#verification).
 
 <a id="6-target-identity-connection-modes-stale-replies--unknown-outcomes"></a>
 

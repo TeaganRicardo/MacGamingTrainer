@@ -8,7 +8,7 @@ Packs declare the page in `workbench.json`; Workers report state and Core draws 
 
 Every page follows this order:
 
-1. **Values** (`host.section.values`): all editable numbers. The most-used metrics come first: collapsed, the section shows exactly one row, as many cards as the width fits. Four columns, three on a narrow page; the width alone decides, in every game, section and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
+1. **Values** (`host.section.values`): all editable numbers, and no card that only shows one. The most-used metrics come first: collapsed, the section shows exactly one row, as many cards as the width fits. Four columns, three on a narrow page; the width alone decides, in every game, section and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
 2. **Common Controls** (`host.section.common`): frequent toggles, then `gameSpeed` alone in a separate row group. Choices and actions belong in game sections.
 3. Game sections, with short titles (about 1–3 English words or 2–6 Chinese characters).
 4. **Game Management** (`host.section.management`), last and `separated`.

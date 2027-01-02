@@ -40,6 +40,7 @@ def check():
                     for row in group.get("rows", []) if row["id"] == "luck")
         assert luck["percent"]["meaning"] == "absoluteProbability"
         cases = [(field, value) for field in ("power", "gameSpeed") for value in (1.5, 1.5, 0.25, 3, 0, 1)]
+        cases += [("maxHealth", 120), ("health", 110), ("maxHealth", 90)]
         cases += [("luck", value) for value in (0, 100, -1)]
         requests = [dict(id=str(i), command="set_value", params=dict(field=field, value=value))
                     for i, (field, value) in enumerate(cases)]
@@ -57,6 +58,8 @@ def check():
                 assert state["controls"][field]["readback"] == {"kind": "setting"}
                 if value == 1.5:
                     assert previous.setdefault(field, state) == state
+        # A lower maximum takes the current value down with it.
+        assert state["controls"]["health"]["value"] == 90
         print("reference_pack_numeric_ok")
 
 

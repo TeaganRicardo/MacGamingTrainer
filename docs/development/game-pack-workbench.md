@@ -40,12 +40,12 @@ Common control names and short verbs belong to the Core [Host tables](../../Reso
 
 ### Number cards
 
-Metrics require `id`, `title`, `icon`; without `edit` they are read-only.
+Every number card is editable. Metrics require `id`, `title`, `icon`, `edit`, and a `vital` also `maximumEdit`. Released packs may omit either edit; Core shows that reading alone and the builder refuses it in current sources. A number the game only derives goes in the [`detail`](#control-state) of the card it derives from.
 
 | `style` | Editor |
 | --- | --- |
 | `count` (default) | `edit.count` |
-| `vital` | Current `edit.count` and maximum |
+| `vital` | Current `edit.count` and `maximumEdit` |
 | `percent` | Required `edit.percent` |
 | `stat` | `edit.percent` or `edit.count`; `unit` count (default), seconds or perSecond |
 | `clock` | Whole seconds displayed minutes:seconds; `edit.count.maximum` ≤999999 |
@@ -54,7 +54,7 @@ Metrics require `id`, `title`, `icon`; without `edit` they are read-only.
 | --- | --- |
 | `tint`, `help`, `searchTerms` | [`TrainerMetricTint`](../../Sources/Core/UI/TrainerMetricTint.swift), hover text, hidden search keys |
 | `feature` / `lock: {id, action}` | Repeat toggle / distinct Boolean lock |
-| `maximumEdit: {id,count,action}` | Vital maximum, its own reporting ID; optional `title`, `help`, `searchTerms` give separate search |
+| `maximumEdit: {id,count,action}` | Required for `vital`: the maximum, with its own reporting ID; optional `title`, `help`, `searchTerms` give separate search |
 | `resetTitle` | Percent context menu sends typable `reset` |
 | `relative: {measurement,resetTitle,clearTitle,clear:{id,action}}` | Percent stat with reset: measured (`configured` readback), reset and clear menu |
 | `edit.receiptFeedback: {waiting,saved,applied}` | Percent feedback for pending, offline saved, live applied; title and percent arguments |
@@ -185,7 +185,7 @@ Absent control is unavailable. Use actual owner/effect evidence, not requested i
 | `dormant` | ON, works but nothing to act on |
 | `minimum`, `ceiling` | Dynamic bounds in command units for cards, maximumEdit and numbers. Percent cards use only minimum; no bounds override for percent rows/multipliers/speed |
 | `capacity` | Whole count limit and displayed suffix. High declared maximum is fine for capacity-only counts |
-| `maximum` | Vital maximum unless separate maximumEdit |
+| `maximum` | Vital maximum of released packs without maximumEdit |
 | `detail` | Count-card note |
 | `lockVisible:false` | Hide lock, e.g. linked card shows it |
 | `readback` | Speed/relative `{kind,value?}` |
