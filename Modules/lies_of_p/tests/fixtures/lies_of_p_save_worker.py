@@ -155,6 +155,12 @@ def exercise(pack: Path, module: Path, base: Path):
         result_values = {r["id"]: r["value"] for r in progression}
         assert result_values["level"] == 15 and result_values["nextLevel"] == 902 and result_values["humanityLevel"] == 3
         call("close", {"workspaceId": reopened["workspaceId"]})
+        # A backup row names each character's level, or both levels when its two copies differ.
+        taken = session.send({"id": "backup", "command": "core.save.backup", "params": {}}, timeout=40)
+        listed = session.send({"id": "list", "command": "core.save.list", "params": {}}, timeout=40)
+        assert taken["ok"] and listed["ok"], (taken, listed)
+        details = [row["nameDetails"] for row in listed["result"]["snapshots"]]
+        assert ["SaveData-1: Level 10–15"] in details and ["SaveData-1: Level 10"] in details, details
         for name, data in members.items():
             if name != live.name:
                 assert (saves / name).read_bytes() == data, name

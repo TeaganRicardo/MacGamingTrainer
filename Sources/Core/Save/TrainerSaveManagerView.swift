@@ -590,7 +590,7 @@ private struct TrainerSaveManagerRow: View {
                         Text(localizedDetails.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if !snapshot.valid {

@@ -128,6 +128,7 @@
     "liesOfP.saveEditor.invalidHumanity": "Enter a whole Humanity value from 0 to 1800.",
     "liesOfP.saveEditor.upgradeWarning": "Changes only the blade upgrade level of a verified stock weapon pair. The handle stays unchanged. Reloading the edited save has not been verified.",
     "liesOfP.saveEditor.invalidUpgrade": "Enter a whole blade upgrade level within this weapon’s supported range.",
+    "liesOfP.saveEditor.backup": "{0}: Level {1}",
     "liesOfP.feature.preventDamage.help": "Blocks attacks, environmental damage, falls and new harmful status effects. Existing damage and status effects remain.",
     "liesOfP.feature.keepConsumables": "Infinite Consumables",
     "liesOfP.feature.keepConsumables.help": "Preserves supported items and throwables used from the quick slots. Selling, discarding and storing items still reduces the amount held.",

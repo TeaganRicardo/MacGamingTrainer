@@ -161,6 +161,23 @@ struct LiesOfPSaveCodec: SaveEditorCodec {
         catch { return Self.problem("unreadable", "Character save could not be read.") }
     }
 
+    /// The level in each copy of a character. Which copy the game loads next is not known, so two
+    /// copies that differ show both levels.
+    static func levels(_ files: [SaveFile]) -> [(character: String, levels: ClosedRange<Int>)] {
+        var found = [(account: String, character: String, levels: ClosedRange<Int>)]()
+        for file in files {
+            guard let member = LiesOfPSaveMember(file.key),
+                  let level = (try? Self(member: member).decode(boundedData(file)))?.level else { continue }
+            if let index = found.firstIndex(where: { $0.account == member.account && $0.character == member.character }) {
+                let known = found[index].levels
+                found[index].levels = min(known.lowerBound, level)...max(known.upperBound, level)
+            } else {
+                found.append((member.account, member.character, level...level))
+            }
+        }
+        return found.map { ($0.character, $0.levels) }
+    }
+
     func inventoryAnnotations(sourceFiles: [SaveFile], readableKeys: Set<SaveKey>, liveFiles: [SaveFile],
                               snapshotID: String?, spec: SaveManagement) -> SaveObject {
         let issues = sourceFiles.compactMap { file -> SaveObject? in
@@ -559,4 +576,16 @@ struct LiesOfPSaveCodec: SaveEditorCodec {
         }
     }
 
+}
+
+struct LiesOfPSaveProvider: SaveProvider {
+    func describeSnapshot(files: [SaveFile], createdAt: String) -> [String: Any]? {
+        let characters = LiesOfPSaveCodec.levels(files).map { entry in
+            [entry.character, entry.levels.count == 1 ? String(entry.levels.lowerBound)
+                                                      : "\(entry.levels.lowerBound)–\(entry.levels.upperBound)"]
+        }
+        return saveDescription(createdAt: createdAt) { language in
+            characters.map { BackendFiles.localizedText("liesOfP.saveEditor.backup", language, $0) }
+        }
+    }
 }

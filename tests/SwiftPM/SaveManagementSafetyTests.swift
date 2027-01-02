@@ -37,6 +37,29 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.service.live(f.key).data(), f.value(9))
     }
 
+    func testBackupDescriptionKeepsCompleteBoundedSummaries() throws {
+        func check(_ lines: [String], fallback: [String], english: [String]? = nil, chinese: [String]? = nil) throws {
+            let payload = try XCTUnwrap(saveDescription(createdAt: "2027-01-02T09:30:00") { _ in lines })
+            XCTAssertEqual(try SaveSnapshot.details(payload["nameDetails"]), fallback)
+            let localized = try SaveSnapshot.localized(payload["localizedPresentation"])
+            XCTAssertEqual((localized["en"] as? SaveObject)?["details"] as? [String], english ?? fallback)
+            XCTAssertEqual((localized["zh-CN"] as? SaveObject)?["details"] as? [String], chinese ?? fallback)
+        }
+        // 64 Unicode scalars in 32 characters are the longest line a backup keeps.
+        let longest = String(repeating: "e\u{301}", count: 32)
+        let overlong = "Count: " + String(repeating: "9", count: 65)
+        try check(["Slot 0: 1", longest + "e\u{301}", longest, overlong, "Slot 1: 2", "Slot 2: 3"],
+                  fallback: ["Slot 0: 1", longest, "Slot 1: 2", "+3"],
+                  english: ["Slot 0: 1", longest, "Slot 1: 2", "3 additional summaries omitted"],
+                  chinese: ["Slot 0: 1", longest, "Slot 1: 2", "另有 3 条摘要未显示"])
+        try check([overlong], fallback: ["+1"],
+                  english: ["1 additional summary omitted"], chinese: ["另有 1 条摘要未显示"])
+        let complete = ["Slot 0: 1", longest, "Slot 1: 2", "Slot 2: 3"]
+        try check(complete, fallback: complete)
+        try check(["Slot 0: 1", "+2"], fallback: ["Slot 0: 1", "+2"])
+        XCTAssertNil(saveDescription(createdAt: "2027-01-02T09:30:00") { _ in [] })
+    }
+
     override func setUpWithError() throws {
         home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

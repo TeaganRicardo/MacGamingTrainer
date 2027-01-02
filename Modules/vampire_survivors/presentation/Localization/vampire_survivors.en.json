@@ -50,6 +50,7 @@
     "vampireSurvivors.saveEditor.collectedWeaponsCount": "Collected Weapons & Passives",
     "vampireSurvivors.saveEditor.collectedItemsCount": "Collected Items & Relics",
     "vampireSurvivors.saveEditor.secretsCount": "Unlocked Secrets",
+    "vampireSurvivors.saveEditor.backup": "{0}: Coins {1}, Bought Characters {2}",
     "vampireSurvivors.saveEditor.warning.currency": "Changes this amount in the selected save.",
     "vampireSurvivors.saveEditor.warning.powerup": "Changes this PowerUp's rank in the selected save, even above the ranks you have unlocked.",
     "vampireSurvivors.saveEditor.warning.eggs": "Changes only the number of Golden Eggs. The bonuses the character already has stay the same.",

@@ -241,6 +241,21 @@ def main() -> None:
                 assert r_restore["ok"], r_restore
                 assert save1.read_bytes() == original1
 
+            # A backup row says what its saves hold. One that cannot be read is only left out.
+            save1.write_bytes(original1.replace(b'"Coins":1234.0', b'"Coins":9999.0'))
+            for taken, lines in ((save1.read_bytes(), ["SaveData2: Coins 0, Bought Characters 1"]),
+                                 (original1, ["SaveData: Coins 1,234, Bought Characters 1", "SaveData2: Coins 0, Bought Characters 1"])):
+                save1.write_bytes(taken)
+                before = {row["id"] for row in send(f"before{len(lines)}", "core.save.list")["result"]["snapshots"]}
+                taken_backup = send(f"backup{len(lines)}", "core.save.backup")
+                if sys.platform == "linux":  # As in apply().
+                    assert not taken_backup["ok"] and taken_backup["error"]["code"] == "target_unidentified", taken_backup
+                    continue
+                assert taken_backup["ok"], taken_backup
+                row = next(row for row in send(f"after{len(lines)}", "core.save.list")["result"]["snapshots"] if row["id"] not in before)
+                assert row["valid"] and not row["namingWarning"] and row["fileCount"] == 2, row
+                assert row["localizedPresentation"]["en"]["details"] == lines, row
+
             # Fresh SaveData2 (scalar EggData={"total":0.0}) opens cleanly!
             r_open2 = send("o2", "save_editor_open", {"contract": 1, "source": key2, "language": "en"})
             assert r_open2["ok"], r_open2

@@ -91,6 +91,16 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
             try check(Data(contentsOf: root.appendingPathComponent(key.relativePath)) == bytes, key.relativePath)
         }
 
+        let taken = try service.backup().manifest
+        let chinese = (taken["localizedPresentation"] as? SaveObject)?["zh-CN"] as? SaveObject
+        try check(taken["namingWarning"] as? String == "" && (taken["files"] as? [Any])?.count == 3
+                  && taken["nameDetails"] as? [String] == ["Slot0: Merit 25, Essence 17", "Slot1: Merit 25, Essence 17", "Slot0: Merit 25, Essence 17"]
+                  && (chinese?["details"] as? [String])?.first == "Slot0：修为 25，精魄 17", "a backup says what its slots hold: \(taken)")
+        let many = saveDescription(createdAt: "2027-01-02T09:18:00") { _ in (1...6).map(String.init) }
+        try check(many?["nameDetails"] as? [String] == ["1", "2", "3", "+3"] && many?["defaultName"] as? String == "2027-01-02 09:18",
+                  "a backup shows four lines at most")
+        try check(saveDescription(createdAt: "2027-01-02T09:18:00") { _ in [] } == nil, "a backup without readable saves keeps its time")
+
         let inventory = try call("inventory")
         try check((inventory["sources"] as? [SaveObject])?.count == 3, "inventory has only exact physical slot names")
         try check(inventory["defaultSource"] is NSNull, "no guessed active save")

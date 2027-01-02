@@ -50,6 +50,7 @@
     "vampireSurvivors.saveEditor.collectedWeaponsCount": "已收集武器与被动数",
     "vampireSurvivors.saveEditor.collectedItemsCount": "已收集道具与神器数",
     "vampireSurvivors.saveEditor.secretsCount": "已解锁秘密数",
+    "vampireSurvivors.saveEditor.backup": "{0}：金币 {1}，已购买角色 {2}",
     "vampireSurvivors.saveEditor.warning.currency": "更改所选存档中的此数值。",
     "vampireSurvivors.saveEditor.warning.powerup": "更改所选存档中的强化等级，可以超过已解锁的等级。",
     "vampireSurvivors.saveEditor.warning.eggs": "仅更改金蛋数量，角色已有的加成保持不变。",

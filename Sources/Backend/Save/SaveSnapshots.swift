@@ -69,9 +69,7 @@ struct SaveSnapshot {
             throw SaveFailure.invalid("Invalid snapshot name details.")
         }
         return try items.map {
-            let clean = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard (1...64).contains(clean.unicodeScalars.count),
-                  !clean.unicodeScalars.contains(where: { $0.value < 32 }) else {
+            guard let clean = saveSummaryDetail($0) else {
                 throw SaveFailure.invalid("Invalid snapshot detail.")
             }
             return clean

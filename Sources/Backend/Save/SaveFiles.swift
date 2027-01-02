@@ -51,6 +51,46 @@ func saveDisplayTimestamp(_ createdAt: String) -> String {
     String(createdAt.prefix(16)).replacingOccurrences(of: "T", with: " ")
 }
 
+/// A backup detail as its metadata accepts it, or nil. It is here because some tests build game
+/// providers from this file alone.
+func saveSummaryDetail(_ value: String) -> String? {
+    let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (1...64).contains(clean.unicodeScalars.count),
+          !clean.unicodeScalars.contains(where: { $0.value < 32 }) else { return nil }
+    return clean
+}
+
+/// What the saves in a backup hold, one line for each, under the backup's time. A save that cannot
+/// be read has no line, and is still in the backup.
+func saveDescription(createdAt: String, lines: (_ language: String) -> [String]) -> [String: Any]? {
+    let name = saveDisplayTimestamp(createdAt)
+    func details(_ language: String) -> (fallback: [String], localized: [String]) {
+        let all = lines(language)
+        // A line cut inside a number would state another amount, so one that does not fit is left out whole.
+        let fitting = all.compactMap(saveSummaryDetail)
+        if fitting.count == all.count, all.count <= 4 { return (fitting, fitting) }
+        // A backup keeps four details. The last one counts the lines left out.
+        let shown = Array(fitting.prefix(3))
+        let omitted = all.count - shown.count
+        let label = language == "zh-CN" ? "另有 \(omitted) 条摘要未显示"
+            : omitted == 1 ? "1 additional summary omitted" : "\(omitted) additional summaries omitted"
+        // Keep the established nonlocalized fallback. The localized presentation
+        // names the omission explicitly; ordinary detail text like "+2" stays text.
+        return (shown + ["+\(omitted)"], shown + [label])
+    }
+    let english = details("en")
+    guard !english.fallback.isEmpty else { return nil }
+    return ["defaultName": name, "nameDetails": english.fallback, "localizedPresentation": [
+        "en": ["name": name, "details": english.localized],
+        "zh-CN": ["name": name, "details": details("zh-CN").localized],
+    ]]
+}
+
+/// An amount as a player reads it: whole, with its thousands apart.
+func saveAmount(_ value: Int) -> String {
+    value.formatted(.number.locale(Locale(identifier: "en_US")))
+}
+
 struct DefaultSaveProvider: SaveProvider {}
 
 struct SaveFailure: Error, CustomStringConvertible {
