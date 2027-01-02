@@ -49,7 +49,6 @@
 "host.percent.wholeRange" = "Enter a whole percentage from {0}% to {1}%.";
 "host.percent.steppedRange" = "Enter {0}% to {1}% in steps of {2}, for example {3}% or {4}%.";
 "host.percent.rangeStep" = "Enter {0}% to {1}% in steps of {2}.";
-"host.percent.points" = "pp";
 "host.percent.native" = "Default";
 "host.count.range" = "Enter a whole number from {0} to {1}.";
 "host.number.range" = "Enter a number from {0} to {1}.";
