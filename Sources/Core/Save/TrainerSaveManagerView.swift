@@ -544,32 +544,6 @@ private struct TrainerSaveManagerRevealMark: View {
     }
 }
 
-/// Summary lines are independent display entries, not an account or slot identity.
-struct TrainerSaveBackupDetails: View {
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    let details: [String]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(details.enumerated()), id: \.offset) { entry in
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if details.count > 1 {
-                        // Distinguish repeated names by display order only. Keep the
-                        // actual detail intact, including legacy strings like "+2".
-                        Text("\(entry.offset + 1).")
-                    }
-                    Text(entry.element)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .help((details + [localization.localized("host.save.summaryAvailability")]).joined(separator: "\n"))
-    }
-}
-
 /// What the backup is. Its controls follow their own state.
 private struct TrainerSaveManagerRow: View {
     let model: TrainerSaveManagerModel
@@ -613,7 +587,10 @@ private struct TrainerSaveManagerRow: View {
 
                     let localizedDetails = snapshot.displayDetails(for: localization.language.rawValue)
                     if !localizedDetails.isEmpty {
-                        TrainerSaveBackupDetails(details: localizedDetails)
+                        Text(localizedDetails.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if !snapshot.valid {

@@ -51,8 +51,8 @@ func saveDisplayTimestamp(_ createdAt: String) -> String {
     String(createdAt.prefix(16)).replacingOccurrences(of: "T", with: " ")
 }
 
-/// Canonical single summary-line validation, shared by providers and persisted
-/// snapshot metadata. Keep it in SaveFiles for standalone provider probes.
+/// A backup detail as its metadata accepts it, or nil. It is here because some tests build game
+/// providers from this file alone.
 func saveSummaryDetail(_ value: String) -> String? {
     let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard (1...64).contains(clean.unicodeScalars.count),
@@ -61,31 +61,23 @@ func saveSummaryDetail(_ value: String) -> String? {
 }
 
 /// What the saves in a backup hold, one line for each, under the backup's time. A save that cannot
-/// be read has no line, and is still in the backup. Keep at most four complete lines, reserving
-/// the last one for an omission count whenever a supplied summary cannot be shown in full.
+/// be read has no line, and is still in the backup.
 func saveDescription(createdAt: String, lines: (_ language: String) -> [String]) -> [String: Any]? {
-    func row(_ language: String) -> (name: String, details: [String], fallback: [String]) {
+    let name = saveDisplayTimestamp(createdAt)
+    func details(_ language: String) -> [String] {
         let all = lines(language)
-        // A cut within a number could turn a correct summary into a different value.
-        // Apply the snapshot's actual Unicode-scalar and content limit to each whole line.
-        let valid = all.compactMap(saveSummaryDetail)
-        let name = saveDisplayTimestamp(createdAt)
-        if valid.count == all.count, valid.count <= 4 { return (name, valid, valid) }
-
-        let shown = Array(valid.prefix(3))
-        let omitted = all.count - shown.count
-        let explanation = language == "zh-CN" ? "另有 \(omitted) 条摘要未显示"
-            : omitted == 1 ? "1 additional summary omitted" : "\(omitted) additional summaries omitted"
-        // Preserve the established nonlocalized metadata fallback. The localized
-        // details already carry the complete explanation: Core must not reinterpret
-        // ordinary legacy detail strings such as "+2" as an omission count.
-        return (name, shown + [explanation], shown + ["+\(omitted)"])
+        // A line cut inside a number would state another amount, so one that does not fit is left out whole.
+        let fitting = all.compactMap(saveSummaryDetail)
+        if fitting.count == all.count, all.count <= 4 { return fitting }
+        // A backup keeps four details. The last one counts the lines left out.
+        let shown = Array(fitting.prefix(3))
+        return shown + ["+\(all.count - shown.count)"]
     }
-    let english = row("en"), chinese = row("zh-CN")
-    guard !english.details.isEmpty else { return nil }
-    return ["defaultName": english.name, "nameDetails": english.fallback, "localizedPresentation": [
-        "en": ["name": english.name, "details": english.details],
-        "zh-CN": ["name": chinese.name, "details": chinese.details],
+    let english = details("en")
+    guard !english.isEmpty else { return nil }
+    return ["defaultName": name, "nameDetails": english, "localizedPresentation": [
+        "en": ["name": name, "details": english],
+        "zh-CN": ["name": name, "details": details("zh-CN")],
     ]]
 }
 

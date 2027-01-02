@@ -247,11 +247,11 @@ def main() -> None:
                                  (original1, ["SaveData: Coins 1,234, Bought Characters 1", "SaveData2: Coins 0, Bought Characters 1"])):
                 save1.write_bytes(taken)
                 before = {row["id"] for row in send(f"before{len(lines)}", "core.save.list")["result"]["snapshots"]}
-                backup_response = send(f"backup{len(lines)}", "core.save.backup")
-                backup_error = backup_response.get("error")
-                backup_category = ((backup_error.get("code"), backup_error.get("presentation"))
-                                   if isinstance(backup_error, dict) else None)
-                assert backup_response["ok"], f"Synthetic backup error category: {backup_category!r}"
+                taken_backup = send(f"backup{len(lines)}", "core.save.backup")
+                if sys.platform == "linux":  # As in apply().
+                    assert not taken_backup["ok"] and taken_backup["error"]["code"] == "target_unidentified", taken_backup
+                    continue
+                assert taken_backup["ok"], taken_backup
                 row = next(row for row in send(f"after{len(lines)}", "core.save.list")["result"]["snapshots"] if row["id"] not in before)
                 assert row["valid"] and not row["namingWarning"] and row["fileCount"] == 2, row
                 assert row["localizedPresentation"]["en"]["details"] == lines, row

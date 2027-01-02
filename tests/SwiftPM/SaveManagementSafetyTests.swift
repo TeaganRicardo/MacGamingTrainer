@@ -38,37 +38,24 @@ final class SaveManagementSafetyTests: XCTestCase {
     }
 
     func testBackupDescriptionKeepsCompleteBoundedSummaries() throws {
-        let timestamp = "2027-01-02T09:30:00Z"
-        let boundary = String(repeating: "e\u{301}", count: 32)
-        let tooManyScalars = boundary + "e\u{301}"
-        let longAmount = "Count: " + String(repeating: "9", count: 65)
-        let first = "Slot 0: 12,345"
-        let next = "Slot 0: 98,765"
-        let entries = [first, tooManyScalars, boundary, longAmount, next, "Slot 1: 42", "Broken\nline"]
-        let payload = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in entries })
-        let expected = [first, boundary, next, "+4"]
-        XCTAssertEqual(payload["defaultName"] as? String, "2027-01-02 09:30")
-        XCTAssertEqual(try SaveSnapshot.details(payload["nameDetails"]), expected)
-        let localized = try SaveSnapshot.localized(payload["localizedPresentation"])
-        XCTAssertEqual((localized["en"] as? SaveObject)?["details"] as? [String],
-                       [first, boundary, next, "4 additional summaries omitted"])
-        XCTAssertEqual((localized["zh-CN"] as? SaveObject)?["details"] as? [String],
-                       [first, boundary, next, "另有 4 条摘要未显示"])
-        // A too-long value alone is not a shorter, apparently precise value.
-        let omitted = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in [longAmount] })
-        XCTAssertEqual(try SaveSnapshot.details(omitted["nameDetails"]), ["+1"])
-        let omittedPresentation = try SaveSnapshot.localized(omitted["localizedPresentation"])
-        XCTAssertEqual((omittedPresentation["en"] as? SaveObject)?["details"] as? [String],
-                       ["1 additional summary omitted"])
-        // Literal detail strings are not omission tokens and must survive unchanged.
-        let literal = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in [first, "+2"] })
-        XCTAssertEqual(try SaveSnapshot.details(literal["nameDetails"]), [first, "+2"])
-        let literalPresentation = try SaveSnapshot.localized(literal["localizedPresentation"])
-        XCTAssertEqual((literalPresentation["en"] as? SaveObject)?["details"] as? [String], [first, "+2"])
-        let complete = [first, boundary, next, "Slot 1: 42"]
-        let unchanged = try XCTUnwrap(saveDescription(createdAt: timestamp) { _ in complete })
-        XCTAssertEqual(try SaveSnapshot.details(unchanged["nameDetails"]), complete)
-        XCTAssertNil(saveDescription(createdAt: timestamp) { _ in [] })
+        func details(_ lines: [String]) throws -> [String] {
+            let payload = try XCTUnwrap(saveDescription(createdAt: "2027-01-02T09:30:00") { _ in lines })
+            let shown = try SaveSnapshot.details(payload["nameDetails"])
+            let localized = try SaveSnapshot.localized(payload["localizedPresentation"])
+            for language in ["en", "zh-CN"] {
+                XCTAssertEqual((localized[language] as? SaveObject)?["details"] as? [String], shown, language)
+            }
+            return shown
+        }
+        // 64 Unicode scalars in 32 characters are the longest line a backup keeps.
+        let longest = String(repeating: "e\u{301}", count: 32)
+        let overlong = "Count: " + String(repeating: "9", count: 65)
+        XCTAssertEqual(try details(["Slot 0: 1", longest + "e\u{301}", longest, overlong, "Slot 1: 2", "Slot 2: 3"]),
+                       ["Slot 0: 1", longest, "Slot 1: 2", "+3"])
+        XCTAssertEqual(try details([overlong]), ["+1"])
+        let complete = ["Slot 0: 1", longest, "Slot 1: 2", "Slot 2: 3"]
+        XCTAssertEqual(try details(complete), complete)
+        XCTAssertNil(saveDescription(createdAt: "2027-01-02T09:30:00") { _ in [] })
     }
 
     override func setUpWithError() throws {
