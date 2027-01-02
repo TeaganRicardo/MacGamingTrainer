@@ -187,7 +187,40 @@ assert(runtime.status().activeFeatures.infiniteCast)
 local owned = CheckAmmoDrop
 CheckAmmoDrop = function() end
 assert(runtime.status().dormantFeatures.infiniteCast)
+local previousAdded, previousWarned = added, warned
+for _ = 1, 3 do fire() end
+assert(ammo == 0 and added == previousAdded and warned == previousWarned + 1,
+       "a dormant Cast still refilled after losing its drop cap")
 CheckAmmoDrop = owned
+assert(runtime.status().activeFeatures.infiniteCast)
+runtime.configure({ infiniteCast = true })
+assert(ammo == 1 and added == previousAdded + 1, "restoring hook ownership did not restore the refill")
+
+-- A repeated or stale presentation event is not proof of a spent last stone.
+previousAdded = added
+RangedLastAmmoPresentation()
+assert(ammo == 1 and added == previousAdded, "a nonempty Cast was refilled by its presentation")
+
+-- A failed native refill must not suppress the native empty warning.
+local nativeAdd = RunWeaponMethod
+RunWeaponMethod = function() end
+previousWarned = warned
+fire()
+assert(ammo == 0 and warned == previousWarned + 1, "a failed refill suppressed the empty warning")
+RunWeaponMethod = nativeAdd
+
+-- Already fired surplus still belongs to this map, even if another hook is lost.
+runtime.configure({ infiniteCast = true })
+local pending = {}
+for _ = 1, 8 do pending[#pending + 1] = fire() end
+local ownedUI = UpdateAmmoUI
+UpdateAmmoUI = function() end
+assert(runtime.status().dormantFeatures.infiniteCast)
+for _, stone in ipairs(pending) do drop(stone) end
+assert(ammo == 1 and #packs == 2, "losing ownership abandoned already-fired surplus settlement")
+UpdateAmmoUI = ownedUI
+collect()
+assert(ammo == 3 and #packs == 0)
 runtime.disable_all()
 assert(not runtime.status().features.infiniteCast)
 for _ = 1, 3 do fire() end
