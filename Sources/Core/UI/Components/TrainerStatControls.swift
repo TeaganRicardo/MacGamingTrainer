@@ -146,6 +146,7 @@ private struct TrainerVitalValueLayout: Layout {
 }
 
 package struct TrainerVitalMetricCard<Field: Hashable>: View {
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
@@ -214,6 +215,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     title: "—",
                     text: $current,
                     accessibilityIdentifier: title + ".current",
+                    accessibilityLabel: localization.localized("host.metric.currentValue", arguments: [title]),
                     onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField),
                     onCommit: onCurrentCommit,
                     style: .plain,
@@ -230,6 +232,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         title: "—",
                         text: $maximum,
                         accessibilityIdentifier: title + ".maximum",
+                        accessibilityLabel: localization.localized("host.metric.maximumValue", arguments: [title]),
                         onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField),
                         onCommit: onMaximumCommit,
                         style: .plain,
@@ -302,6 +305,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 title: "—",
                 text: $text,
                 accessibilityIdentifier: title,
+                accessibilityLabel: title,
                 onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
                 onCommit: onCommit,
                 style: .plain,
@@ -447,6 +451,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 title: placeholder,
                 text: $text,
                 accessibilityIdentifier: accessibilityIdentifier ?? title,
+                accessibilityLabel: title,
                 helpText: fieldHelp,
                 onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
                 onCommit: onCommit,
