@@ -524,6 +524,7 @@ package struct TrainerTextField: NSViewRepresentable {
                 onFocus?()
                 editing = true
                 updatePresentation()
+                if (cell as? FittingCell)?.roundNumericReading == true { updateHelp() }
             }
             return acquired
         }
@@ -561,6 +562,7 @@ package struct TrainerTextField: NSViewRepresentable {
                                   cornerWidth: isBezeled ? 5 : 3, cornerHeight: isBezeled ? 5 : 3,
                                   transform: nil)
             CATransaction.commit()
+            if (cell as? FittingCell)?.roundNumericReading == true { updateHelp() }
         }
 
         override func viewDidChangeEffectiveAppearance() {
@@ -575,11 +577,31 @@ package struct TrainerTextField: NSViewRepresentable {
             updatePresentation()
         }
 
+        /// The card can fit a reading by shrinking it, then by eliding digits.
+        /// Keep the complete displayed reading reachable without editing it.
+        private var numericReadingHelp: String? {
+            guard let cell = cell as? FittingCell, cell.roundNumericReading,
+                  !isBezeled, validationMessage == nil, currentEditor() == nil,
+                  !stringValue.isEmpty, let font else { return nil }
+            let reading = TrainerJSONNumericInput.readingText(stringValue)
+            let width = (reading as NSString).size(withAttributes: [.font: font]).width
+            let available = max(0, cell.drawingRect(forBounds: bounds).width - 4 - 1 / (window?.backingScaleFactor ?? 1))
+            // Disabled/read-only values cannot enter the full native editor.
+            // Enabled fields only need the extra help when their reading requires fitting.
+            return !isEnabled || width > available ? reading : nil
+        }
+
         func updateHelp() {
             // A disabled field cannot be corrected. Keep its error for the
             // next edit, but explain the current unavailability first.
             let reason = isEnabled ? nil : unavailableHelpText
-            let resolvedHelp = reason ?? validationMessage?.text(using: localization) ?? defaultHelpText
+            let message = reason ?? validationMessage?.text(using: localization) ?? defaultHelpText
+            let resolvedHelp: String?
+            if let reading = numericReadingHelp {
+                resolvedHelp = [message, reading].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            } else {
+                resolvedHelp = message
+            }
             if toolTip != resolvedHelp { toolTip = resolvedHelp }
         }
 
@@ -652,6 +674,7 @@ package struct TrainerTextField: NSViewRepresentable {
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         configure(field)
         field.stringValue = text
+        field.updateHelp()
         return field
     }
     package func updateNSView(_ field: NSTextField, context: Context) {
