@@ -252,6 +252,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         .minimumScaleFactor(TrainerTextField.minimumScale)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity)
+                        .help(maximum)
                 }
             }
         }
