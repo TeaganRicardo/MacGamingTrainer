@@ -204,6 +204,9 @@ extension HadesTraitEdit {
         let others = ["keepsake", "companion"].filter { $0 != kind }
         let previous = slots(before, [kind])
         let sibling = slots(before, others)
+        // Aspect changes rebuild weapon effects, not the acquired upgrades.
+        // Temporary benefits and active Chaos curses may expire naturally.
+        let upgrades = kind == "aspect" ? slots(before, ["boon", "hammer", "chaos"]) : [:]
         guard previous.count <= 1, sibling.count <= others.count, let groups = membership(before),
               previous.keys.allSatisfy({ groups[$0]?.count == 1 }), sibling.keys.allSatisfy({ groups[$0]?.count == 1 }) else {
             throw WorkerFailure("runtime_not_ready", "hades.error.unsupportedTrait")
@@ -223,6 +226,14 @@ extension HadesTraitEdit {
             // counters in the other slots may advance while a grant yields.
             for (key, row) in sibling {
                 guard let rank = row["rarity"] as? String, preserved[key]?["rarity"] as? String == rank else { return false }
+            }
+            // Keep the original physical upgrade groups and their member ranks,
+            // but allow their live counters/cooldowns to advance in combat.
+            for (key, row) in upgrades {
+                let commonOnly = catalog.traitEntry(row["name"] as! String)?["rarities"] as? [String] == ["Common"]
+                guard let retained = after[key], let originalMembers = groups[key], current[key] == originalMembers,
+                      let originalRanks = ranks(row, originalMembers, commonOnly: commonOnly),
+                      ranks(retained, originalMembers, commonOnly: commonOnly) == originalRanks else { return false }
             }
             // The deferred reader requires an unstarted, unchanged observation
             // for a no-op and forbids retaining this ID after mutation starts.

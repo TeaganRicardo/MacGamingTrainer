@@ -320,10 +320,44 @@ enum ResidentScene {
             ("wrong-rank", [wrongRank, boon, keepsake, companion]), ("reused", [reused, boon, keepsake, companion]),
             ("borrowed", [borrowed, keepsake, companion]),
             ("no-aspect", [boon, keepsake, companion]), ("lost-keepsake", [new, boon, companion]),
-            ("lost-companion", [new, boon, keepsake]),
+            ("lost-companion", [new, boon, keepsake]), ("lost-boon", [new, keepsake, companion]),
         ] {
             let result = try apply(name, mounted: held, answer: done(answer))
             precondition(result.refused?.code == "outcome_unknown" && !result.ready, name)
+        }
+
+        // The Aspect may change weapon effects while combat counters advance,
+        // but every existing boon, Hammer and permanent Chaos blessing stays.
+        let hammer = trait("SwordBackstabTrait", 8, "Common")
+        let chaos = trait("ChaosBlessingMeleeTrait", 9, "Rare")
+        let temporary = trait("TemporaryMoveSpeedTrait", 10, "Common")
+        var stack = trait("AthenaWeaponTrait", 6, "Rare")
+        stack["instanceId"] = "trait:AthenaWeaponTrait:6,7"
+        stack["level"] = 2
+        stack["memberRarities"] = ["6": "Rare", "7": ""]
+        stack["rarityOwner"] = "6"
+        var timed = boon; timed["remainingUses"] = 3; timed["cooldown"] = 2
+        var advanced = timed; advanced["remainingUses"] = 2; advanced["cooldown"] = 1
+        let upgraded = [old, timed, keepsake, companion, hammer, stack, chaos, temporary]
+        let survived = [new, advanced, keepsake, companion, hammer, stack, chaos]
+        let combat = try apply("combat-counters", mounted: upgraded, answer: done(survived))
+        precondition(combat.refused == nil && combat.ready && combat.sent == 1)
+        precondition(NSArray(array: combat.traits!).isEqual(survived))
+
+        var changedBoon = advanced; changedBoon["rarity"] = "Epic"
+        var replacedHammer = hammer; replacedHammer["instanceId"] = "trait:SwordBackstabTrait:11"
+        var changedStack = stack; changedStack["memberRarities"] = ["6": "Rare", "7": "Rare"]
+        let reducedStack = trait("AthenaWeaponTrait", 6, "Rare")
+        for (name, answer) in [
+            ("changed-boon-rank", [new, changedBoon, keepsake, companion, hammer, stack, chaos]),
+            ("lost-hammer", [new, advanced, keepsake, companion, stack, chaos]),
+            ("replaced-hammer", [new, advanced, keepsake, companion, replacedHammer, stack, chaos]),
+            ("changed-member-rank", [new, advanced, keepsake, companion, hammer, changedStack, chaos]),
+            ("reduced-boon-level", [new, advanced, keepsake, companion, hammer, reducedStack, chaos]),
+            ("lost-chaos-blessing", [new, advanced, keepsake, companion, hammer, stack]),
+        ] {
+            let result = try apply(name, mounted: upgraded, answer: done(answer))
+            precondition(result.refused?.code == "outcome_unknown" && !result.ready && result.sent == 1, name)
         }
 
         // A refusal before anything changed keeps the connection and says why.
