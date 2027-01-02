@@ -5,7 +5,7 @@
 #include "../../native/LiesOfPCombat.h"
 
 typedef struct {
-    unsigned char player[0x1010], equipment[0x160], weapon[0x100], data[0xb0];
+    unsigned char player[0x1010], equipment[0x160], weapon[0x100], alternate_weapon[0x100], data[0xb0];
     unsigned char save[0xb0], alternate_save[0xb0], instance[0x1e0];
     int32_t layers[8][4]; // class default, invested, equipment, buff
     int32_t zones[3]; // the weapon's own durability zones
@@ -54,7 +54,7 @@ static inline void *lop_combat_fixture_item(void *w) {
     return lop_fighter.no_item ? NULL : lop_fighter.weapon;
 }
 static inline int32_t lop_combat_fixture_capacity(void *i, bool a, uint8_t b, bool c) {
-    assert(i == lop_fighter.weapon && a && !b && c);
+    assert((i == lop_fighter.weapon || i == lop_fighter.alternate_weapon) && a && !b && c);
     ++lop_fighter.weapon_reads;
     int32_t sum = 0;
     for (unsigned z = 0; z < 3; ++z) sum += (int32_t)((float)lop_fixture.sharpness * 1e-4f * (float)lop_fighter.zones[z] + 1e-5f);
@@ -67,11 +67,11 @@ static inline bool lop_combat_fixture_full(void *i) {
 }
 // UpdateSharpness clamps what SetSharpnessPoint stores.
 static inline void lop_combat_fixture_sharpness(void *i, int32_t point, bool restored) {
-    assert(i == lop_fighter.weapon && !restored);
+    assert((i == lop_fighter.weapon || i == lop_fighter.alternate_weapon) && !restored);
     ++lop_fighter.sharpness_writes;
     const int32_t maximum = lop_combat_fixture_capacity(i, true, 0, true);
     point = point < 0 ? 0 : point > maximum ? maximum : point;
-    memcpy(lop_fighter.weapon + 0xdc, &point, sizeof point);
+    memcpy((unsigned char *)i + 0xdc, &point, sizeof point);
 }
 static inline LOPCombatAPI lop_fixture_combat(LOPStatsAPI *stats) {
     // Level 18: the class starts at 10 and eight points are invested.

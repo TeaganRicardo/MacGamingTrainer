@@ -147,10 +147,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     private func verifyWireBounds() throws {
         func report(_ stamina: Int32, maximum: Int32 = 80, health: Int32 = 20,
                     fable: Int32 = 0, valid: UInt32 = 15,
-                    speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17, extra: String = "") throws -> LiesOfPObservation {
+                    speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17, weapon: Bool = false, extra: String = "") throws -> LiesOfPObservation {
             let json = """
             {"binding":"\(binding)","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"enemyAnimationFactor":0,"activeAttributes":0,"weapon":false,"durabilityOrdinaryVerified":false,"weightArmed":false,"weightPending":false\(extra)}
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"enemyAnimationFactor":0,"activeAttributes":0,"weapon":\(weapon),"durabilityOrdinaryVerified":false,"weightArmed":false,"weightPending":false\(extra)}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -186,13 +186,27 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                      "maxHealth", "maxStamina", "maxFable", "maxLegion", "maxDurability",
                      "level", "vitality", "vigor", "capacity", "motivity", "technique", "advance"])
         for (index, metric) in LiesOfPMetric.allCases.enumerated() {
-            let packet = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: metric)
+            let packet = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: metric,
+                                                  weaponOwner: metric.isDurability ? "1311768467463790320" : nil)
             let words = packet.withUnsafeBytes { raw in
                 (0..<22).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self) }
             }
             try require(packet.count == 88 && words[0] == 14 && words[1] == UInt32(index) && words[3] == 7 && words[4] == 17)
+            try require(words[20] == (metric.isDurability ? 0x9abcdef0 : 0) && words[21] == (metric.isDurability ? 0x12345678 : 0))
         }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17") }
+        for metric in [LiesOfPMetric.durability, .maxDurability] {
+            try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: metric) }
+            try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: metric, weaponOwner: "0101") }
+        }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setMetric, value: 7, binding: "17", metric: .health, weaponOwner: "101") }
+        let sharpness = ",\"sharpness\":25,\"maxSharpness\":100"
+        let item = ",\"weaponOwner\":\"101\""
+        let observedWeapon = try report(12, weapon: true, extra: sharpness + item)
+        try require(observedWeapon.weaponOwner == "101" && observedWeapon.durability == .init(current: 25, maximum: 100))
+        try malformed { try report(12, weapon: true, extra: sharpness) }
+        try malformed { try report(12, weapon: true, extra: sharpness + ",\"weaponOwner\":\"0\"") }
+        try malformed { try report(12, extra: item) }
         // The limits come whole with the level and the attributes, or not at all.
         let ranges = ",\"levelRange\":[10,543],\"attributeRanges\":[[12,103],[10,100],[11,100],[11,100],[12,100],[14,100]]"
         let owner = ",\"level\":18,\"attributes\":[13,11,12,13,14,15]"
@@ -679,6 +693,26 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-durability-owner") {
+            let metric: LiesOfPMetric = mode.contains("-maximum") ? .maxDurability : .durability
+            try require(first.weaponOwner == "101" && passive?.weaponOwner == "101")
+            // A differently bound Worker request is refused before a packet is sent.
+            try expect("stale_action") {
+                _ = try channel.exchange(.setMetric, value: 90, binding: "17", metric: metric,
+                                         weaponOwner: "102", requestID: "stale-item", current: current)
+            }
+            let set = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: metric,
+                                             weaponOwner: "101", requestID: "metric-1", current: current) }
+            if !mode.hasSuffix("-wrong") {
+                let after = try set()
+                try require(after.weaponOwner == "101" && metric.reading(in: after) == 90 && clear())
+                return WorkerReply(["confirmed": true]).wireResponse
+            }
+            // A terminal success for B with precisely the requested number is not A's receipt.
+            try expect("outcome_unknown", completed: true) { _ = try set() }
+            try unconfirmedRow("metric-1")
+            return WorkerReply(["unconfirmed": true]).wireResponse
+        }
         if mode.hasPrefix("event-metric") {
             let set = { try channel.exchange(.setMetric, value: 90, binding: "17", metric: .legion, requestID: "metric-1", current: current) }
             if mode.hasPrefix("event-metric-maximum") {

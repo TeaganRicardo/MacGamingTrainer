@@ -68,9 +68,9 @@ def legacy_settings(**changes):
                  "speed": 1, "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 0)}, **changes)
 
 
-def vital(value, maximum):
+def vital(value, maximum, weapon=False):
     """An editable vital of the first character, with the limit the game has now."""
-    return {"value": value, "ceiling": maximum, "binding": {"player": "1"}}
+    return {"value": value, "ceiling": maximum, "binding": {"player": "1", **({"weaponOwner": "101"} if weapon else {})}}
 
 
 def progression(value, lowest=9, highest=100):
@@ -288,7 +288,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(original["controls"]["stamina"], vital(-2, 80))
         self.assertEqual(original["controls"]["fable"], vital(0, 300))
         self.assertEqual(original["controls"]["legion"], vital(35, 100))
-        self.assertEqual(original["controls"]["durability"], vital(30, 50))
+        self.assertEqual(original["controls"]["durability"], vital(30, 50, weapon=True))
         states = set()
 
         def check(receipt):
@@ -1307,9 +1307,24 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("ergo:gauge-race:1:80", self.trace())
         self.assertEqual(self.trace().count("ergo:follow-up:1:90"), 1)
 
+    def test_durability_edits_require_the_observed_weapon(self):
+        (*_, ready, missing, wrong, wrong_max) = self.exchange(
+            *self.connect(),
+            call("set_metric", "missing-weapon", metric="durability", value=20, player="1"),
+            call("set_metric", "wrong-weapon", metric="durability", value=20, player="1", weaponOwner="102"),
+            call("set_metric", "wrong-maximum", metric="maxDurability", value=100, player="1", weaponOwner="102"),
+            scenario="eligible-durability")
+        self.assertEqual(page(ready)["controls"]["durability"], vital(30, 50, weapon=True))
+        self.assertEqual(page(ready)["controls"]["maxDurability"]["binding"], {"player": "1", "weaponOwner": "101"})
+        refused(missing, "invalid_request")
+        refused(wrong, "stale_action")
+        refused(wrong_max, "stale_action")
+        self.assertFalse(any(line.startswith("metric:") for line in self.trace()))
+
     def test_absolute_edits_set_one_number_within_its_current_limits(self):
         def metric(name, value, token, player="1"):
-            return call("set_metric", token, metric=name, value=value, player=player)
+            return call("set_metric", token, metric=name, value=value, player=player,
+                        **({"weaponOwner": "101"} if name in ("durability", "maxDurability") else {}))
 
         edits = [("health", 100), ("stamina", 0), ("fable", 300), ("legion", 1), ("durability", 50)]
         (*_, ready, kept, hp, stamina, fable, legion, weapon, low, high, floor, fraction, unknown, loose, stale,
@@ -1323,7 +1338,7 @@ class Workbench(unittest.TestCase):
             scenario="eligible-durability")
         limits = {"health": 100, "stamina": 80, "fable": 300, "legion": 100, "durability": 50}
         for (name, value), receipt in zip(edits, (hp, stamina, fable, legion, weapon)):
-            self.assertEqual(page(receipt)["controls"][name], vital(value, limits[name]))
+            self.assertEqual(page(receipt)["controls"][name], vital(value, limits[name], weapon=name == "durability"))
             self.assertEqual(page(receipt)["shortcutFeedback"], "completed")
             self.assertEqual(page(receipt)["settings"], page(kept)["settings"], "a one-shot edit is not a setting")
         self.assertTrue(page(hp)["controls"]["keepHealth"]["active"])
@@ -1363,7 +1378,8 @@ class Workbench(unittest.TestCase):
 
     def test_maximums_and_coupled_progression(self):
         def metric(name, value, token):
-            return call("set_metric", token, metric=name, value=value, player="1")
+            return call("set_metric", token, metric=name, value=value, player="1",
+                        **({"weaponOwner": "101"} if name in ("durability", "maxDurability") else {}))
 
         (*_, raised, lowered, skipped, afterSkipped, zero, over, vigor, level, low, high, gear) = self.exchange(
             *self.connect(), metric("maxHealth", 500, "raise"), metric("maxLegion", 10, "lower"),
@@ -1877,7 +1893,7 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(control["active"], active)
                 self.assertEqual(control["dormant"], not active)
                 self.assertEqual(page(chosen)["shortcutFeedback"], "enabled" if active else "deferred")
-                expected = vital(point, 50) if active else {"value": 0, "issue": {"key": "liesOfP.error.weaponBroken"}}
+                expected = vital(point, 50, weapon=True) if active else {"value": 0, "issue": {"key": "liesOfP.error.weaponBroken"}}
                 self.assertEqual(page(before)["controls"]["durability"], expected)
                 self.assertEqual(page(chosen)["controls"]["durability"], page(before)["controls"]["durability"])
 

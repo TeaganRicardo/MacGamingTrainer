@@ -106,6 +106,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // The partial direct durability policy needs a current verified
         // positive point balance; no weapon or a broken weapon is dormant.
         session.hasWeapon = ["eligible-durability", "zero-durability"].contains(scenario)
+        session.weaponOwner = session.hasWeapon ? "101" : nil
         session.durability = session.hasWeapon ? .init(current: scenario == "zero-durability" ? 0 : 30, maximum: 50) : nil
         session.ergo = 4321
         session.level = 10
@@ -524,8 +525,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
         return reported()
     }
 
-    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
+    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, weaponOwner: String?, requestID: String) throws -> LiesOfPObservation {
         try checkOwner(binding, requestID: requestID)
+        if metric.isDurability && weaponOwner != session.weaponOwner { throw WorkerFailure("stale_action", "liesOfP.error.changed") }
         record("metric:\(requestID):\(binding):\(metric.id):\(value)")
         clearCaptures()
         if requestID == "metric-lost" {

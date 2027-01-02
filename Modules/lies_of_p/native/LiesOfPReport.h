@@ -34,7 +34,8 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
     LOP_PRINT(",\"durabilityOrdinaryVerified\":%s",scene->durability_ordinary_verified?"true":"false");
     if(scene->light_dash_observed_valid)LOP_PRINT(",\"lightDashObserved\":%s",scene->light_dash_observed?"true":"false");
     if (combat->can_repair)
-        LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d", combat->sharpness, combat->max_sharpness);
+        LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d,\"weaponOwner\":\"%llu\"",
+                  combat->sharpness, combat->max_sharpness, (unsigned long long)combat->weapon_owner);
     if (lop_ergo_valid(scene->ergo)) LOP_PRINT(",\"ergo\":%d", scene->ergo);
     if (scene->balance_supported) LOP_PRINT(",\"ergoTarget\":%d", scene->ergo_target);
     if (scene->factor_locks) LOP_PRINT(",\"factorLocks\":%u", scene->factor_locks);

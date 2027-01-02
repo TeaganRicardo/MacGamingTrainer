@@ -37,7 +37,7 @@ typedef struct {
     float ergo_gain; // independently declared enemy-earned multiplier
     float damage, defense; // independent combat settlement factors
     float movement, guard, attack_speed, enemy_anim; // independent native event factors
-    uint32_t reserved, reserved_tail, reserved_end; // word19 Apply lock mask + preserve speed or acquisition confirmation; 20/21 nonce low/high only for three explicit mutations
+    uint32_t reserved, reserved_tail, reserved_end; // word19 Apply lock mask + preserve speed or acquisition confirmation; 20/21 acquisition/selected nonce or durability owner low/high
 } LOPPacket;
 _Static_assert(sizeof(LOPPacket) == 88, "LiesOfPWire word count");
 
@@ -49,7 +49,8 @@ static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
     if (!bytes || count != sizeof(*out)) return false;
     memcpy(out, bytes, count);
     bool acquisition_write=out->operation==LOP_HUMANITY_INCREASE||out->operation==LOP_WHEEL_GRANT;
-    bool nonce_write=out->operation==LOP_SELECTED_SET||acquisition_write;
+    bool durability_write=out->operation==LOP_METRIC&&(out->mask==LOP_METRIC_DURABILITY||out->mask==LOP_METRIC_MAX_DURABILITY);
+    bool nonce_write=out->operation==LOP_SELECTED_SET||acquisition_write||durability_write;
     if((out->operation == LOP_APPLY ? (out->reserved & ~(LOP_FACTOR_LOCKS | LOP_APPLY_PRESERVE_SPEED)) != 0 : out->reserved != (acquisition_write ? 1u : 0u)) || (!nonce_write && lop_selection_nonce(out)) || !isfinite(out->ergo_gain) || out->ergo_gain<1 || out->ergo_gain>10 ||
        roundf(out->ergo_gain*100)/100!=out->ergo_gain ||
        !isfinite(out->damage)||out->damage<.25f||out->damage>3||roundf(out->damage*100)/100!=out->damage ||
@@ -72,7 +73,7 @@ static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
         case LOP_ERGO: return out->binding && lop_ergo_valid(out->value);
         case LOP_METRIC: {
             const bool positive = out->mask == LOP_METRIC_HEALTH || out->mask == LOP_METRIC_DURABILITY || out->mask >= LOP_METRIC_HUMANITY_LEVEL;
-            return out->binding && out->mask < LOP_METRIC_COUNT && out->value >= (positive ? 1 : 0) &&
+            return out->binding && (!durability_write || lop_selection_nonce(out)) && out->mask < LOP_METRIC_COUNT && out->value >= (positive ? 1 : 0) &&
                 (out->mask != LOP_METRIC_HUMANITY || out->value <= 1800) && (out->mask != LOP_METRIC_HUMANITY_LEVEL || out->value <= 10);
         }
         case LOP_WEIGHT: return out->binding && (out->value==0||out->value==1);

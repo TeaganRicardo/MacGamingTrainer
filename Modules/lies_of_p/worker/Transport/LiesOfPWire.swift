@@ -13,11 +13,12 @@ enum LiesOfPWire {
     static func encode(_ operation: Operation, settings: LiesOfPSettings = .init(),
                        value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
                        acquisitionNonce: String? = nil, confirmed: Bool = false,
-                       preserveSpeed: Bool = false, metric: LiesOfPMetric? = nil) throws -> Data {
+                       preserveSpeed: Bool = false, metric: LiesOfPMetric? = nil, weaponOwner: String? = nil) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
         let selected = operation == .setSelectedItemCount
         let acquisition = operation == .increaseHumanity || operation == .grantWheel
-        let nonce = (selected ? selectedNonce : acquisitionNonce).flatMap { UInt64($0) } ?? 0
+        let durability = operation == .setMetric && metric?.isDurability == true
+        let nonce = (durability ? weaponOwner : selected ? selectedNonce : acquisitionNonce).flatMap { UInt64($0) } ?? 0
         let bound = operation == .lockErgo || operation == .ergo || operation == .setMetric || operation == .weight || operation == .querySelectedItem || selected
             || operation == .queryHumanity || operation == .queryWheel || acquisition
         let operands: ClosedRange<Int> = switch operation {
@@ -33,6 +34,7 @@ enum LiesOfPWire {
         guard (bound ? player != 0 && binding == String(player) :
                admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
               operands.contains(value), (metric != nil) == (operation == .setMetric),
+              durability ? (nonce != 0 && weaponOwner == String(nonce)) : weaponOwner == nil,
               selected ? (nonce != 0 && selectedNonce == String(nonce)) : selectedNonce == nil,
               acquisition ? (nonce != 0 && acquisitionNonce == String(nonce) && confirmed) : acquisitionNonce == nil && !confirmed,
               operation == .apply || settings == LiesOfPSettings(), !settings.weightPenalty,
@@ -91,6 +93,7 @@ enum LiesOfPWire {
         let weapon: Bool
         let sharpness: Int32?
         let maxSharpness: Int32?
+        let weaponOwner: String?
         let selectedRule: Int32?
         let selectedCount: Int32?
         let selectedCap: Int32?
@@ -230,11 +233,13 @@ enum LiesOfPWire {
                 result.wheelCapture = capture
             }
             if weapon {
-                guard let sharpness, let maxSharpness, sharpness >= 0, maxSharpness > 0, sharpness <= maxSharpness else {
+                guard token != 0, let weaponOwner, let owner = UInt64(weaponOwner), owner != 0, String(owner) == weaponOwner,
+                      let sharpness, let maxSharpness, sharpness >= 0, maxSharpness > 0, sharpness <= maxSharpness else {
                     throw BackendStorageError.malformed
                 }
                 result.durability = .init(current: Int(sharpness), maximum: Int(maxSharpness))
-            }
+                result.weaponOwner = weaponOwner
+            } else if weaponOwner != nil { throw BackendStorageError.malformed }
             return result
         }
     }

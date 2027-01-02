@@ -423,8 +423,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
         try exchange(.ergo, value: value, binding: binding, requestID: requestID)
     }
 
-    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
-        try exchange(.setMetric, value: value, binding: binding, metric: metric, requestID: requestID)
+    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, weaponOwner: String?, requestID: String) throws -> LiesOfPObservation {
+        try exchange(.setMetric, value: value, binding: binding, metric: metric, weaponOwner: weaponOwner, requestID: requestID)
     }
 
     func disconnect(requestID: String) throws {
@@ -463,7 +463,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
                           value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
                           acquisitionNonce: String? = nil, confirmed: Bool = false, preserveSpeed: Bool = false,
-                          metric: LiesOfPMetric? = nil, requestID: String? = nil) throws -> LiesOfPObservation {
+                          metric: LiesOfPMetric? = nil, weaponOwner: String? = nil, requestID: String? = nil) throws -> LiesOfPObservation {
         #if canImport(Darwin)
         guard let target = connected, let channel else {
             throw WorkerFailure("target_changed", "liesOfP.error.changed")
@@ -471,7 +471,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         do {
             let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
                                               selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed, preserveSpeed: preserveSpeed,
-                                              metric: metric, requestID: requestID, current: { try current(target) })
+                                              metric: metric, weaponOwner: weaponOwner, requestID: requestID, current: { try current(target) })
             return decorate(result, for: target)
         } catch let failure as WorkerFailure where operation == .read && (failure.code == "runtime_not_ready" || failure.code == "not_ready") {
             if channel.awaitingObservation,

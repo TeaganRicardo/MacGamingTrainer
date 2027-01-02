@@ -36,6 +36,7 @@ typedef struct {
     int32_t level, next_level_ergo, humanity, humanity_level;
     int32_t attributes[LOP_ATTRIBUTE_COUNT];
     int32_t sharpness, max_sharpness;
+    uint64_t weapon_owner; // actual UE item weak index+serial, not an address
     // What the character can be edited to now. Valid only while an edit would be saved.
     LOPRange level_range, attribute_ranges[LOP_ATTRIBUTE_COUNT];
     bool data_valid, attributes_valid, progression_valid, can_repair, weapon_full;

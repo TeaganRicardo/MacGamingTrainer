@@ -101,9 +101,11 @@ extension LiesOfPObservation {
                 return control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
             }
             let range = metric.range(in: self)
+            var binding = owner
+            if metric.isDurability { binding?["weaponOwner"] = weaponOwner.map(BackendValue.string) }
             // Stamina can go below zero after an attack. Preserve the native integer.
             return control(value: .integer(Int64(current)), issue: metric.issueKey(in: self).map { WorkbenchState.Text($0) },
-                           binding: range == nil ? nil : owner,
+                           binding: range == nil ? nil : binding,
                            minimum: metric.isProgression ? range.map { .integer(Int64($0.lowerBound)) } : nil,
                            ceiling: metric.isMaximum || metric.isHumanity ? nil : range.map { .integer(Int64($0.upperBound)) },
                            detail: metric == .level ? nextLevel : nil)

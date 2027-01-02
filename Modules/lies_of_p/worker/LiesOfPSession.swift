@@ -397,6 +397,7 @@ enum LiesOfPMetric: UInt32, CaseIterable {
 
     var id: String { String(describing: self) }
     var isHumanity: Bool { self == .humanity || self == .humanityLevel }
+    var isDurability: Bool { self == .durability || self == .maxDurability }
 
     /// The gauge behind a current value or a maximum.
     private func vital(in observation: LiesOfPObservation) -> LiesOfPVital? {
@@ -440,7 +441,8 @@ enum LiesOfPMetric: UInt32, CaseIterable {
     func issueKey(in observation: LiesOfPObservation) -> String? {
         if isHumanity { return observation.eventCapabilities.contains(.humanityIncrease) ? nil : "liesOfP.error.eventUnavailable" }
         if isProgression { return observation.progression == nil ? "liesOfP.error.progression" : nil }
-        return (self == .durability || self == .maxDurability) && observation.durability?.current == 0 ? "liesOfP.error.weaponBroken" : nil
+        if isDurability && observation.weaponOwner == nil { return "liesOfP.error.notReady" }
+        return isDurability && observation.durability?.current == 0 ? "liesOfP.error.weaponBroken" : nil
     }
 
     /// The values the game accepts now. Health and durability never reach zero.
@@ -528,6 +530,7 @@ struct LiesOfPObservation {
     var humanityLevel: Int? = nil
     var hasWeapon = false
     var durability: LiesOfPVital? = nil
+    var weaponOwner: String? = nil // opaque native item weak identity
     var selectedItem: LiesOfPSelectedItem? = nil // omitted after any ordinary native read
     var humanityCapture: LiesOfPHumanityCapture? = nil
     var wheelCapture: LiesOfPWheelCapture? = nil
@@ -567,7 +570,7 @@ protocol LiesOfPTransporting: AnyObject {
     func setSelectedItemCount(_ value: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
     func lockErgo(_ target: Int?, binding: String, requestID: String) throws -> LiesOfPObservation
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
-    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
+    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, weaponOwner: String?, requestID: String) throws -> LiesOfPObservation
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     func disconnect(requestID: String) throws
     func close()

@@ -37,7 +37,7 @@ typedef struct {
 } Object;
 
 static Object objects[] = {{11, false}, {12, false}, {13, false},
-                           {21, false}, {22, false}, {23, false}, {31, false}, {32, false}, {41,false},{42,false},{43,false},{44,false},{51,false},{52,false},{53,false},{54,false},{55,false},{56,false},{57,false},{58,false}};
+                           {21, false}, {22, false}, {23, false}, {31, false}, {32, false}, {41,false},{42,false},{43,false},{44,false},{51,false},{52,false},{53,false},{54,false},{55,false},{56,false},{57,false},{58,false},{59,false}};
 static Object durability_weapon;
 static unsigned char fdrop[0x300], fenemy[0x1500], fdeath[0x300], fmanager[0x400], fsystem[0x300], finventory[0x300], fitem[0x100], fpulse[0x100], fcommon[0x1c0], fconsume[0x110], fpcommon[0x1c0], fpconsume[0x110], fchanged_consume[0x110];
 // Fake only the selected-item adapter's UE-facing operations. The actual
@@ -159,7 +159,7 @@ static void *object_at(unsigned index) {
         case 10: return lop_fighter.weapon;
         case 11: return lop_fighter.data;
         case 12: return fdrop; case 13: return fenemy; case 14: return fdeath; case 15: return fmanager;
-        case 16: return fsystem; case 17: return finventory; case 18: return fitem; case 19: return fpulse;
+        case 16: return fsystem; case 17: return finventory; case 18: return fitem; case 19: return fpulse; case 20:return lop_fighter.alternate_weapon;
         default: return &objects[index];
     }
 }
@@ -767,10 +767,11 @@ static void consume_hook_dispatch_journey(void) {
 }
 
 static void *fixture_durability_selected(void *actor) {return actor==player?&durability_weapon:NULL;}
-static void *fixture_durability_item(void *weapon) {return weapon==&durability_weapon?lop_fighter.weapon:NULL;}
+static bool fixture_durability_alternate;
+static void *fixture_durability_item(void *weapon) {return weapon==&durability_weapon?(fixture_durability_alternate?lop_fighter.alternate_weapon:lop_fighter.weapon):NULL;}
 static void *fixture_durability_weapon_owner(void *weapon) {return weapon==&durability_weapon?player:NULL;}
 static bool fixture_durability_kind(void *object,LOPDurabilityKind kind) {
-    return object==(kind==LOP_KIND_EQUIPMENT?(void*)lop_fighter.equipment:kind==LOP_KIND_WEAPON?(void*)&durability_weapon:(void*)lop_fighter.weapon);
+    return object==(kind==LOP_KIND_EQUIPMENT?(void*)lop_fighter.equipment:kind==LOP_KIND_WEAPON?(void*)&durability_weapon:fixture_durability_item(&durability_weapon));
 }
 static bool fixture_durability_replace,fixture_durability_change_slot;
 static unsigned char fixture_durability_slot[0x20];
@@ -783,8 +784,9 @@ static bool fixture_durability_read(void *item,int32_t *point) {
 }
 static int32_t fixture_durability_point=25,fixture_durability_max=100;
 static bool fixture_durability_bounds(void *item,int32_t *point,int32_t *maximum) {
-    assert(item==lop_fighter.weapon && point && maximum);
+    assert(item==fixture_durability_item(&durability_weapon) && point && maximum);
     *point=fixture_durability_point;*maximum=fixture_durability_max;
+    if(fixture_durability_alternate)memcpy(point,(unsigned char *)item+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
     if(fixture_durability_change_slot) {int32_t changed=1;memcpy(fixture_durability_slot+0xc,&changed,sizeof changed);}
     return true;
 }
@@ -795,20 +797,20 @@ bool fixtureLopDurabilityObserve(LOPScene *scene) {
 }
 // An edit reads and writes the weapon item's own field.
 static bool fixture_durability_memory(void *item,int32_t *point,int32_t *maximum) {
-    assert(item==lop_fighter.weapon);
-    memcpy(point,lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
+    assert(item==fixture_durability_item(&durability_weapon));
+    memcpy(point,(unsigned char *)item+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
     *maximum=api.combat.weapon_capacity(item,true,0,true);
     return true;
 }
-int fixtureLopDurabilitySet(LOPScene *scene,int32_t desired) {
+int fixtureLopDurabilitySet(LOPScene *scene,uint64_t expected,int32_t desired) {
     LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
         fixture_durability_read},fixture_durability_kind};
-    return lop_durability_set_with(scene,&bindings,fixture_durability_memory,desired);
+    return lop_durability_set_with(scene,&bindings,fixture_durability_memory,expected,desired);
 }
-int fixtureLopDurabilitySetMaximum(LOPScene *scene,int32_t desired) {
+int fixtureLopDurabilitySetMaximum(LOPScene *scene,uint64_t expected,int32_t desired) {
     LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
         fixture_durability_read},fixture_durability_kind};
-    return lop_durability_set_maximum_with(scene,&bindings,fixture_durability_memory,desired);
+    return lop_durability_set_maximum_with(scene,&bindings,fixture_durability_memory,expected,desired);
 }
 static unsigned fixture_durability_calls;
 static int32_t fixture_durability_cost;
@@ -2263,8 +2265,9 @@ static void acquisition_mailbox(MGTUnrealAPI*ue){
 #endif
 
 #if defined(__arm64__) || defined(__aarch64__)
-static LOPPacket metric_packet(uint32_t metric,uint64_t token,int32_t value){
-    LOPPacket p=selected_packet(LOP_METRIC,token,value,0);p.mask=metric;return p;
+static bool durability_metric(uint32_t metric){return metric==LOP_METRIC_DURABILITY||metric==LOP_METRIC_MAX_DURABILITY;}
+static LOPPacket metric_packet(uint32_t metric,uint64_t token,int32_t value,uint64_t item){
+    LOPPacket p=selected_packet(LOP_METRIC,token,value,item);p.mask=metric;return p;
 }
 static void metric_wire_cases(void){
     LOPPacket decoded;
@@ -2274,14 +2277,15 @@ static void metric_wire_cases(void){
         highest[i]=i==LOP_METRIC_HUMANITY?1800:i==LOP_METRIC_HUMANITY_LEVEL?10:INT32_MAX;
     }
     for(uint32_t i=0;i<LOP_METRIC_COUNT;++i){
-        LOPPacket p=metric_packet(i,17,lowest[i]);assert(lop_decode(&p,sizeof p,&decoded));
+        uint64_t item=durability_metric(i)?UINT64_C(0xf123456789abcdef):0;
+        LOPPacket p=metric_packet(i,17,lowest[i],item);assert(lop_decode(&p,sizeof p,&decoded)&&lop_selection_nonce(&decoded)==item);
         p.value=highest[i];assert(lop_decode(&p,sizeof p,&decoded));
         if(highest[i]<INT32_MAX){p.value=highest[i]+1;assert(!lop_decode(&p,sizeof p,&decoded));}
         p.value=lowest[i]-1;assert(!lop_decode(&p,sizeof p,&decoded));
-        p=metric_packet(i,0,lowest[i]);assert(!lop_decode(&p,sizeof p,&decoded));
-        p=metric_packet(i,17,lowest[i]);p.reserved_tail=1;assert(!lop_decode(&p,sizeof p,&decoded));
+        p=metric_packet(i,0,lowest[i],item);assert(!lop_decode(&p,sizeof p,&decoded));
+        p=metric_packet(i,17,lowest[i],durability_metric(i)?0:1);assert(!lop_decode(&p,sizeof p,&decoded));
     }
-    LOPPacket p=metric_packet(LOP_METRIC_COUNT,17,1);assert(!lop_decode(&p,sizeof p,&decoded));
+    LOPPacket p=metric_packet(LOP_METRIC_COUNT,17,1,0);assert(!lop_decode(&p,sizeof p,&decoded));
     p=selected_packet(LOP_ERGO,17,1,0);p.mask=1;assert(!lop_decode(&p,sizeof p,&decoded));
 }
 static int32_t fixture_weapon_points(void){
@@ -2305,12 +2309,15 @@ static void metric_mailbox(MGTUnrealAPI *ue){
     uint64_t hi=141,lo=151,seq=0;uint32_t producer=(uint32_t)getppid();
     assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
     int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
-#define SET(metric,val) selected_turn(slot,hi,lo,++seq,metric_packet(metric,token,val),report)
+#define SET(metric,val) selected_turn(slot,hi,lo,++seq,metric_packet(metric,token,val,durability_metric(metric)?weapon_owner:0),report)
 #define SET_OK(metric,val) do{MGTMailboxReceipt z=SET(metric,val);assert(z.outcome==MGT_MAILBOX_SUCCESS&&!z.status);}while(0)
 #define SET_ENDS(metric,val,code) do{MGTMailboxReceipt z=SET(metric,val);assert(z.outcome==MGT_MAILBOX_ERROR&&z.status==(code)&&!process_tainted);}while(0)
-    uint64_t token=0;
+    uint64_t token=0,weapon_owner=0;
     assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
     token=session.token;assert(token);
+    weapon_owner=mgt_unreal_identity(&api.ue,lop_fighter.weapon);
+    char owner_field[64];snprintf(owner_field,sizeof owner_field,"\"weaponOwner\":\"%llu\"",(unsigned long long)weapon_owner);
+    assert(weapon_owner&&strstr(report,owner_field));
 
     SET_OK(0,100);assert(strstr(report,"\"vitals\":[[100,100],[30,80],[200,300],[20,150]]"));
     SET_OK(0,1);SET_OK(1,80);SET_OK(2,0);SET_OK(3,150);
@@ -2333,6 +2340,32 @@ static void metric_mailbox(MGTUnrealAPI *ue){
     token^=1;SET_ENDS(LOP_METRIC_MAX_HEALTH,50,LOP_CHANGED);token^=1;assert(lop_fixture.values[0].maximum==250);
 
     int32_t points=25;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
+    // Same player, same lease, another physical item in a different selected slot.
+    // The earlier card is still A, and neither its points nor B (nor the shared
+    // maximum buff) may change on an A->B stale edit.
+    int32_t alternate_points=40;memcpy(lop_fighter.alternate_weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&alternate_points,sizeof alternate_points);
+    fixture_durability_alternate=true;
+    int32_t selected=1;memcpy(fixture_durability_slot+0xc,&selected,sizeof selected);
+    const int32_t old_maximum=lop_fixture.sharpness;
+    const unsigned old_writes=lop_fighter.sharpness_writes;
+    SET_ENDS(LOP_METRIC_DURABILITY,45,LOP_CHANGED);
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,150,LOP_CHANGED);
+    int32_t untouched;memcpy(&untouched,lop_fighter.alternate_weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof untouched);
+    assert(session.token==token&&fixture_weapon_points()==25&&untouched==40&&lop_fixture.sharpness==old_maximum&&lop_fighter.sharpness_writes==old_writes);
+    assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
+    uint64_t alternate_owner=mgt_unreal_identity(&api.ue,lop_fighter.alternate_weapon);
+    snprintf(owner_field,sizeof owner_field,"\"weaponOwner\":\"%llu\"",(unsigned long long)alternate_owner);
+    assert(alternate_owner&&alternate_owner!=weapon_owner&&strstr(report,owner_field));
+    fixture_durability_alternate=false;selected=0;memcpy(fixture_durability_slot+0xc,&selected,sizeof selected);
+    // Same address with replaced weak serial is also not the old item.
+    ++objects[10].serial;
+    SET_ENDS(LOP_METRIC_DURABILITY,45,LOP_CHANGED);
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,150,LOP_CHANGED);
+    assert(fixture_weapon_points()==25&&lop_fixture.sharpness==old_maximum&&lop_fighter.sharpness_writes==old_writes);
+    weapon_owner=mgt_unreal_identity(&api.ue,lop_fighter.weapon);
+    assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
+    snprintf(owner_field,sizeof owner_field,"\"weaponOwner\":\"%llu\"",(unsigned long long)weapon_owner);
+    assert(strstr(report,owner_field)&&session.token==token);
     SET_OK(LOP_METRIC_DURABILITY,90);assert(fixture_weapon_points()==90&&strstr(report,"\"sharpness\":90,\"maxSharpness\":100")&&
         lop_fighter.sharpness_writes==1);
     SET_ENDS(LOP_METRIC_DURABILITY,101,LOP_INVALID);assert(fixture_weapon_points()==90);
@@ -2728,7 +2761,7 @@ static void report_capacity(void) {
     scene.combat = (LOPCombatReport){.level = INT32_MIN, .next_level_ergo = INT32_MAX,
         .humanity = INT32_MIN, .humanity_level = INT32_MIN, .sharpness = INT32_MIN,
         .max_sharpness = INT32_MIN, .data_valid = true, .attributes_valid = true,
-        .can_repair = true, .active_attributes = UINT32_MAX};
+        .can_repair = true, .weapon_owner = UINT64_MAX, .active_attributes = UINT32_MAX};
     for (int i = 0; i < LOP_ATTRIBUTE_COUNT; ++i) scene.combat.attributes[i] = INT32_MIN;
     char reply[LOP_REPORT_CAPACITY];
     assert(lop_report(&sample, &scene, reply, sizeof reply));

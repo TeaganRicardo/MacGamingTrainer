@@ -224,12 +224,20 @@ final class LiesOfPWorker: WorkerAdapter {
             observation = try native(recoverDefiniteRefusal: true) { try transport.setErgo(value, binding: player, requestID: request.id) }
             feedback = .completed
         case .setMetric:
-            guard params.count == 3, case .string(let id)? = params["metric"],
-                  let metric = LiesOfPMetric.allCases.first(where: { $0.id == id }) else {
+            guard case .string(let id)? = params["metric"],
+                  let metric = LiesOfPMetric.allCases.first(where: { $0.id == id }),
+                  params.count == (metric.isDurability ? 4 : 3) else {
                 throw WorkerFailure.invalid("Unknown number")
             }
             let previous = metric.reading(in: observation)
             let player = try owner(params, available: previous != nil)
+            let weaponOwner: String?
+            if metric.isDurability {
+                guard let current = observation.weaponOwner, params["weaponOwner"] == .string(current) else {
+                    throw WorkerFailure("stale_action", "liesOfP.error.changed")
+                }
+                weaponOwner = current
+            } else { weaponOwner = nil }
             guard let range = metric.range(in: observation) else {
                 throw WorkerFailure("not_ready", metric.issueKey(in: observation) ?? "liesOfP.error.notReady")
             }
@@ -238,7 +246,7 @@ final class LiesOfPWorker: WorkerAdapter {
                                     arguments: [String(range.lowerBound), String(range.upperBound)])
             }
             observation = try native(recoverDefiniteRefusal: true) {
-                try transport.setMetric(metric, to: value, binding: player, requestID: request.id)
+                try transport.setMetric(metric, to: value, binding: player, weaponOwner: weaponOwner, requestID: request.id)
             }
             feedback = .completed
             if metric.isHumanity, value != previous {

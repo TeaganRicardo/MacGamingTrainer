@@ -508,8 +508,8 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
 
 #ifdef MGT_LOP_RUNTIME_FIXTURE
 extern bool fixtureLopDurabilityObserve(LOPScene *);
-extern int fixtureLopDurabilitySet(LOPScene *,int32_t);
-extern int fixtureLopDurabilitySetMaximum(LOPScene *,int32_t);
+extern int fixtureLopDurabilitySet(LOPScene *,uint64_t,int32_t);
+extern int fixtureLopDurabilitySetMaximum(LOPScene *,uint64_t,int32_t);
 #endif
 // Use the SDK's existing single EXECUTING request claim. This is the
 // selected transaction's final one-shot admission after nonce consumption,
@@ -713,16 +713,16 @@ static inline int lop_metric_command(MailboxLease *lease,const MGTMailboxRequest
     if(!lop_selected_bound_current(epoch,p->binding,scene))return LOP_CHANGED;
     if(p->mask==LOP_METRIC_DURABILITY){
 #ifdef MGT_LOP_RUNTIME_FIXTURE
-        return fixtureLopDurabilitySet(scene,p->value);
+        return fixtureLopDurabilitySet(scene,lop_selection_nonce(p),p->value);
 #else
-        return lop_durability_set(scene,p->value);
+        return lop_durability_set(scene,lop_selection_nonce(p),p->value);
 #endif
     }
     if(p->mask==LOP_METRIC_MAX_DURABILITY){
 #ifdef MGT_LOP_RUNTIME_FIXTURE
-        return fixtureLopDurabilitySetMaximum(scene,p->value);
+        return fixtureLopDurabilitySetMaximum(scene,lop_selection_nonce(p),p->value);
 #else
-        return lop_durability_set_maximum(scene,p->value);
+        return lop_durability_set_maximum(scene,lop_selection_nonce(p),p->value);
 #endif
     }
     if(!(scene->capabilities&LOP_CAP_HUMANITY))return LOP_EVENT_UNAVAILABLE;
