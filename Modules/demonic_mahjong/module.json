@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "demonic_mahjong",
   "displayName": "Demonic Mahjong",
-  "packVersion": "1.0.0",
+  "packVersion": "1.0.1",
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",

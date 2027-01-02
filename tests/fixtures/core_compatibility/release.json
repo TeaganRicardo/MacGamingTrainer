@@ -1,18 +1,20 @@
 {
   "id": "core",
-  "version": "0.7.1",
-  "build": "14",
-  "tag": "v0.7.1",
-  "revision": "1e138a36f1f85a9b302ab97c84bdaea07aac231c",
-  "asset": "MacGamingTrainer-Core-0.7.1-b14-1e138a36.zip",
-  "sha256": "1843f7b37b52912ce962b524734edce534071f306b541133125f273d8bf5d9d7",
-  "bytes": 5332753,
+  "version": "0.7.2",
+  "build": "15",
+  "tag": "v0.7.2",
+  "revision": "3732a6172c845832e145139d44f5026611167ec2",
+  "asset": "MacGamingTrainer-Core-0.7.2-b15-3732a617.zip",
+  "sha256": "e9a00af4d99e1b1bfa2f81f7916fc4c53170ac43e416940021a1f1b0219724ad",
+  "bytes": 5667352,
   "defaultCoreCapabilities": [
     "editor_subject_settings_v1",
     "file_channel_v1",
     "lifecycle_events_v1",
     "outcome_recovery_v1",
     "owner_retained_choice_v1",
+    "page_order_shortcuts_v1",
+    "shared_control_titles_v1",
     "workbench_v1"
   ]
 }
