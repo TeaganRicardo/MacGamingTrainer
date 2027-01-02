@@ -334,4 +334,18 @@ struct DemonicMahjongSaveProvider: SaveProvider {
     func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
         declared.map(\.key).filter(DemonicMahjongSaveCodec.isSlot)
     }
+
+    func describeSnapshot(files: [SaveFile], createdAt: String) -> [String: Any]? {
+        let codec = DemonicMahjongSaveCodec()
+        let saves = files.compactMap { file -> [String]? in
+            guard let save = try? codec.decode(file.data()) else { return nil }
+            let amounts = ["merit", "essence"].compactMap { id in
+                save.currencySlots[id].flatMap { BackendFiles.integer(save.storage[$0]) }.map(saveAmount)
+            }
+            return amounts.count == 2 ? [file.url.deletingPathExtension().lastPathComponent] + amounts : nil
+        }
+        return saveDescription(createdAt: createdAt) { language in
+            saves.map { BackendFiles.localizedText("demonicMahjong.saveEditor.backup", language, $0) }
+        }
+    }
 }

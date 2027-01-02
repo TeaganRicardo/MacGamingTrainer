@@ -179,6 +179,7 @@
     "demonicMahjong.saveEditor.exclusiveRelicPoolEnable": "专属遗物池",
     "demonicMahjong.saveEditor.levelWarning": "修改该已拥有角色的等级，并同步跨越的技能与遗物池节点；读取存档后生效。",
     "demonicMahjong.saveEditor.skillWarning": "仅修改所选已拥有角色的独立技能等级；读取存档后生效。",
+    "demonicMahjong.saveEditor.backup": "{0}：修为 {1}，精魄 {2}",
     "demonicMahjong.saveEditor.role.1": "僵尸·馋宝",
     "demonicMahjong.saveEditor.role.2": "僵尸·满宝",
     "demonicMahjong.saveEditor.role.4": "僵尸·砰砰",

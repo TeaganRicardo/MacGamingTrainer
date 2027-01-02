@@ -517,4 +517,17 @@ struct VampireSurvivorsSaveProvider: SaveProvider {
     func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
         declared.map(\.key).filter(VampireSurvivorsSaveCodec.isSlot)
     }
+
+    func describeSnapshot(files: [SaveFile], createdAt: String) -> [String: Any]? {
+        let codec = VampireSurvivorsSaveCodec()
+        let saves = files.compactMap { file -> [String]? in
+            guard let save = try? codec.decode(file.data()), let slot = save.scalars.first(where: { $0.id == "coins" })?.slot,
+                  let coins = BackendFiles.number(save.storage[slot]),
+                  let characters = save.counts.first(where: { $0.id == "boughtCharactersCount" })?.count else { return nil }
+            return [file.url.lastPathComponent, saveAmount(Int(coins)), saveAmount(characters)]
+        }
+        return saveDescription(createdAt: createdAt) { language in
+            saves.map { BackendFiles.localizedText("vampireSurvivors.saveEditor.backup", language, $0) }
+        }
+    }
 }

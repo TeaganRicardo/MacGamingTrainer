@@ -15,7 +15,8 @@ final class LiesOfPWorker: WorkerAdapter {
 
     init(dataDirectory: URL) throws {
         transport = try LiesOfPTransport(dataDirectory: dataDirectory)
-        saves = try WorkerSave(dataDirectory: dataDirectory, codec: LiesOfPSaveCodec())
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: LiesOfPSaveCodec(),
+                               provider: LiesOfPSaveProvider())
         profiles = LiesOfPProfiles(dataDirectory: dataDirectory)
     }
 

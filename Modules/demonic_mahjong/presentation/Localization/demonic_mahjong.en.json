@@ -179,6 +179,7 @@
     "demonicMahjong.saveEditor.exclusiveRelicPoolEnable": "Exclusive Relic Pool",
     "demonicMahjong.saveEditor.levelWarning": "Changes this owned character’s level and the skill/pool milestones it crosses. Reload the save to use it.",
     "demonicMahjong.saveEditor.skillWarning": "Changes the selected owned character’s independent skill level; reload the save to use it.",
+    "demonicMahjong.saveEditor.backup": "{0}: Merit {1}, Essence {2}",
     "demonicMahjong.saveEditor.role.1": "Chowbo",
     "demonicMahjong.saveEditor.role.2": "Coina",
     "demonicMahjong.saveEditor.role.4": "Pungpon",

@@ -131,6 +131,7 @@
     "liesOfP.saveEditor.invalidHumanity": "请输入 0 至 1800 的整数人性值。",
     "liesOfP.saveEditor.upgradeWarning": "仅修改已验证的原版武器组合的刃部升级等级，手柄保持不变。游戏重新读取行为尚未验证。",
     "liesOfP.saveEditor.invalidUpgrade": "请输入此武器支持范围内的整数刃部升级等级。",
+    "liesOfP.saveEditor.backup": "{0}：等级 {1}",
     "liesOfP.feature.preventDamage.help": "免受敌人攻击、环境伤害和坠落伤害，阻止新的负面状态。已有伤势和异常状态会保留。",
     "liesOfP.feature.keepConsumables": "无限消耗品",
     "liesOfP.feature.keepConsumables.help": "使用支持的快捷栏道具和投掷物时保留数量。出售、丢弃和存放物品照常扣除。",
