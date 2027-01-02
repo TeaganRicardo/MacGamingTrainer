@@ -50,6 +50,8 @@
 "host.restartBackend" = "Restart Backend";
 "host.more" = "More";
 "host.value" = "Value";
+"host.metric.currentValue" = "{0}, Current Value";
+"host.metric.maximumValue" = "{0}, Maximum Value";
 "host.percent.legacyFactor" = "Enter {0}% instead of a multiplication factor.";
 "host.percent.invalid" = "Enter a valid percentage.";
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";

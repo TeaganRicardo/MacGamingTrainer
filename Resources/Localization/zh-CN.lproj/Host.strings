@@ -50,6 +50,8 @@
 "host.restartBackend" = "重启后端";
 "host.more" = "更多";
 "host.value" = "数值";
+"host.metric.currentValue" = "{0}，当前值";
+"host.metric.maximumValue" = "{0}，上限";
 "host.percent.legacyFactor" = "请将倍率输入为 {0}%。";
 "host.percent.invalid" = "请输入有效的百分比。";
 "host.percent.range" = "请输入 {0}% 至 {1}% 之间的百分比。";

@@ -126,6 +126,7 @@ package struct TrainerTextField: NSViewRepresentable {
     @Binding var text: String
 
     var accessibilityIdentifier: String? = nil
+    var accessibilityLabel: String? = nil
     var helpText: String? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onCommit: (Completion) -> String = { $0.text }
@@ -136,11 +137,12 @@ package struct TrainerTextField: NSViewRepresentable {
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
     var roundNumericReading = false
 
-    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), roundNumericReading: Bool = false) {
+    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, accessibilityLabel: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), roundNumericReading: Bool = false) {
         self.title = title
         self._text = text
 
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.accessibilityLabel = accessibilityLabel
         self.helpText = helpText
         self.onEditingChanged = onEditingChanged
         self.onCommit = onCommit
@@ -701,6 +703,17 @@ package struct TrainerTextField: NSViewRepresentable {
         // native editor has focus. Keep its identifier on the same owner.
         if let cell = field.cell as? NSTextFieldCell, cell.accessibilityIdentifier() != identifier {
             cell.setAccessibilityIdentifier(identifier)
+        }
+        // A numeric placeholder or internal identifier does not name the field.
+        // Set the optional semantic label on the native control and its AX cell
+        // without changing the visible placeholder or current editor.
+        if let accessibilityLabel {
+            if field.accessibilityLabel() != accessibilityLabel {
+                field.setAccessibilityLabel(accessibilityLabel)
+            }
+            if let cell = field.cell as? NSTextFieldCell, cell.accessibilityLabel() != accessibilityLabel {
+                cell.setAccessibilityLabel(accessibilityLabel)
+            }
         }
         if field.font != font {
             field.font = font
