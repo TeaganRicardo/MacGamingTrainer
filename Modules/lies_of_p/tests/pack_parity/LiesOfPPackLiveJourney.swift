@@ -128,6 +128,23 @@ enum LiesOfPPackLiveJourney {
         settled("an attribute moves the level with it") {
             model.reading("vigor")?.number == 20 && model.reading("level")?.number == 18 && count("metric:") == 3
         }
+        // A gear/buff-boosted attribute above 100 stays editable up to its reported ceiling.
+        let vitality = journey.localization.string("liesOfP.stat.vitality")
+        journey.type("103", in: vitality, root: host, showing: "11")
+        settled("gear-boosted attribute above 100 accepted within reported ceiling") {
+            model.reading("vitality")?.number == 103 && count("metric:") == 4
+        }
+        // Level renders the derived next-level Ergo cost as a detail with complete hover help in both languages.
+        for language in TrainerPresentationLanguage.allCases {
+            journey.changeLanguage(language)
+            let expectedDetail = journey.localization.string("liesOfP.metric.level.next", arguments: ["500"])
+            journey.wait("Level card exposes next-level Ergo detail in \(language)", layout: host) {
+                nativeAccessibilityControls(host).contains {
+                    $0.role == "AXStaticText" && $0.text == expectedDetail && $0.help == expectedDetail
+                }
+            }
+        }
+        journey.changeLanguage(.en)
         model.expandedSections.remove("values")
         let before = count("apply:")
         model.set(speed, to: 1.75, generation: model.controlGeneration(speed.id))

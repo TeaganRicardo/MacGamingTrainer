@@ -76,6 +76,11 @@ static void test_progression_writes(void) {
         lop_fighter.layers[1][bad[i].layer] = bad[i].value;
         assert(!lop_progression_read(&api, player, owner, 200, &now));
     }
+    // Extreme negative equipment + buff layers that drive the total non-positive must be rejected.
+    api = lop_fixture_combat(&stats);
+    lop_fighter.layers[1][2] = -50;
+    lop_fighter.layers[1][3] = -60;
+    assert(!lop_progression_read(&api, player, owner, 18, &now));
 }
 
 // Progression, its coupled edits and the six actual totals.

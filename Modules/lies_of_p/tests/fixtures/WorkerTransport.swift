@@ -112,8 +112,10 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.level = 10
         session.nextLevelErgo = 500
         session.attributes = Array(11...16)
+        var attributeRanges = Array(repeating: 9...100, count: 6)
+        if scenario == "acq-ordinary-mounted" { attributeRanges[0] = 11...104 }
         session.progression = scenario == "unsaved-progression" ? nil
-            : .init(level: 10...543, attributes: Array(repeating: 9...100, count: 6))
+            : .init(level: 10...543, attributes: attributeRanges)
         session.humanity = scenario.hasPrefix("acq-") ? humanityPoints : 2
         session.humanityLevel = scenario.hasPrefix("acq-") ? LiesOfPHumanityCapture.band(for: humanityPoints) : 1
         // The fixture's verified scene retirement releases the old exact
