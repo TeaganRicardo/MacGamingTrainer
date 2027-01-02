@@ -415,7 +415,8 @@ local projectileTuning = {
       { owner = "ShieldWeapon", weapon = "ShieldWeaponRush" },
       { owner = "ShieldWeapon", weapon = "ShieldThrow", traits = { "ShieldThrowElectiveCharge" } },
       { owner = "ShieldWeapon", weapon = "ShieldThrowDash", traits = { "ShieldThrowElectiveCharge" } },
-      { owner = "SpearWeapon", weapon = "SpearWeaponSpin", excludes = "SpearAutoAttack" },
+      -- The hook times its two later stages.
+      { owner = "SpearWeapon", weapon = "SpearWeaponSpin", excludes = "SpearAutoAttack", hook = "NotifyOnWeaponCharge" },
       { owner = "SpearWeapon", weapon = "SpearWeaponThrow",
         traits = { "SpearThrowElectiveCharge", "SpearTeleportTrait" } },
       { owner = "FistWeapon", weapon = "FistWeaponSpecial",
@@ -1588,7 +1589,12 @@ function runtime.status()
       for _, route in ipairs(control.routes) do
         if (mounted.projectiles[route] or 1) == metricValue(feature) and supportsProjectileRoute(unit, route) then
           applied = true
-          break
+          -- Without its hook the move keeps part of its native timing.
+          if route.hook and metricValue(feature) ~= 1
+              and (runtime.hooks[route.hook] == nil or runtime.hooks[route.hook] ~= rawget(_G, route.hook)) then
+            applied = false
+            break
+          end
         end
       end
     end

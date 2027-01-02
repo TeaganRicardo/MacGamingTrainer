@@ -257,6 +257,24 @@ end
 near(timeout({ Id = hero.ObjectId, WeaponName = "SpearWeaponSpin", Timeout = 0.5 }), 0.25)
 near(timeout({ Id = hero.ObjectId, WeaponName = "BowWeapon", Timeout = 0.5 }), 0.5)
 near(timeout({ Id = hero.ObjectId + 1, WeaponName = "SpearWeaponSpin", Timeout = 0.5 }), 0.5)
+-- Once another script takes over that timing, the Spin is no longer fully
+-- changed and must not be reported as such. Other weapons do not depend on it.
+local ownedCharge = NotifyOnWeaponCharge
+assert(runtime.status().activeFeatures.chargeSpeedMultiplier)
+NotifyOnWeaponCharge = function(args) return ownedCharge(args) end
+local lost = runtime.status()
+assert(not lost.activeFeatures.chargeSpeedMultiplier and lost.dormantFeatures.chargeSpeedMultiplier)
+EquipPlayerWeapon("BowWeapon")
+assert(runtime.status().activeFeatures.chargeSpeedMultiplier)
+EquipPlayerWeapon("SpearWeapon")
+hero.TraitDictionary.SpearAutoAttack, hero.TraitDictionary.SpearTeleportTrait = true, true
+runtime.set_feature("chargeSpeedMultiplier", 2)
+charged({ SpearWeaponThrow = 2 })
+assert(runtime.status().activeFeatures.chargeSpeedMultiplier)
+hero.TraitDictionary = {}
+NotifyOnWeaponCharge = ownedCharge
+runtime.set_feature("chargeSpeedMultiplier", 2)
+assert(runtime.status().activeFeatures.chargeSpeedMultiplier)
 hero.TraitDictionary.SpearAutoAttack, hero.TraitDictionary.SpearTeleportTrait = true, true
 runtime.set_feature("chargeSpeedMultiplier", 2)
 charged({ SpearWeaponThrow = 2 })
