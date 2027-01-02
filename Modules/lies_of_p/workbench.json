@@ -34,22 +34,30 @@
           "metrics": [
             {
               "id": "health", "style": "vital", "title": "host.control.health", "icon": "heart", "tint": "vitality",
-              "feature": "keepHealth", "help": "liesOfP.feature.keepHealth.help",
-              "searchTerms": ["liesOfP.vital.health.search"]
+              "feature": "keepHealth", "help": "liesOfP.vital.help",
+              "searchTerms": ["liesOfP.vital.health.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "health"}, "valueParam": "value"}},
+              "maximumEdit": {"id": "maxHealth", "title": "liesOfP.vital.maxHealth", "help": "liesOfP.vital.help", "count": {"minimum": 1, "maximum": 999999}, "action": {"command": "set_metric", "params": {"metric": "maxHealth"}, "valueParam": "value"}}
             },
             {
               "id": "stamina", "style": "vital", "title": "liesOfP.vital.stamina", "icon": "bolt", "tint": "energy",
-              "feature": "keepStamina", "help": "liesOfP.feature.keepStamina.help",
-              "searchTerms": ["liesOfP.vital.stamina.search"]
+              "feature": "keepStamina", "help": "liesOfP.vital.help",
+              "searchTerms": ["liesOfP.vital.stamina.search"],
+              "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "stamina"}, "valueParam": "value"}},
+              "maximumEdit": {"id": "maxStamina", "title": "liesOfP.vital.maxStamina", "help": "liesOfP.vital.help", "count": {"minimum": 1, "maximum": 999999}, "action": {"command": "set_metric", "params": {"metric": "maxStamina"}, "valueParam": "value"}}
             },
             {
               "id": "fable", "style": "vital", "title": "liesOfP.vital.fable", "help": "liesOfP.vital.fable.help",
-              "icon": "crystals", "tint": "charge", "feature": "keepFable", "searchTerms": ["liesOfP.vital.fable.search"]
+              "icon": "crystals", "tint": "charge", "feature": "keepFable", "searchTerms": ["liesOfP.vital.fable.search"],
+              "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "fable"}, "valueParam": "value"}},
+              "maximumEdit": {"id": "maxFable", "title": "liesOfP.vital.maxFable", "help": "liesOfP.vital.fable.help", "count": {"minimum": 1, "maximum": 999999}, "action": {"command": "set_metric", "params": {"metric": "maxFable"}, "valueParam": "value"}}
             },
             {
               "id": "legion", "style": "vital", "title": "liesOfP.vital.legion", "icon": "gauge", "tint": "capacity",
-              "feature": "keepLegion", "help": "liesOfP.feature.keepLegion.help",
-              "searchTerms": ["liesOfP.vital.legion.search"]
+              "feature": "keepLegion", "help": "liesOfP.vital.help",
+              "searchTerms": ["liesOfP.vital.legion.search"],
+              "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "legion"}, "valueParam": "value"}},
+              "maximumEdit": {"id": "maxLegion", "title": "liesOfP.vital.maxLegion", "help": "liesOfP.vital.help", "count": {"minimum": 1, "maximum": 999999}, "action": {"command": "set_metric", "params": {"metric": "maxLegion"}, "valueParam": "value"}}
             }
           ]
         },
@@ -131,8 +139,10 @@
             },
             {
               "id": "durability", "style": "vital", "title": "liesOfP.metric.durability", "icon": "anvil",
-              "tint": "stability", "feature": "keepDurability", "help": "liesOfP.feature.keepDurability.help",
-              "searchTerms": ["liesOfP.metric.durability.search"]
+              "tint": "stability", "feature": "keepDurability", "help": "liesOfP.metric.durability.help",
+              "searchTerms": ["liesOfP.metric.durability.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 999999999}, "action": {"command": "set_metric", "params": {"metric": "durability"}, "valueParam": "value"}},
+              "maximumEdit": {"id": "maxDurability", "title": "liesOfP.metric.maxDurability", "help": "liesOfP.metric.durability.help", "count": {"minimum": 1, "maximum": 999999}, "action": {"command": "set_metric", "params": {"metric": "maxDurability"}, "valueParam": "value"}}
             },
             {
               "id": "ergo", "title": "liesOfP.metric.ergo", "icon": "coin", "tint": "currency",
@@ -140,37 +150,50 @@
               "lock": {"id": "ergoLock", "action": {"command": "lock_ergo", "valueParam": "locked"}},
               "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_ergo", "valueParam": "value"}}
             },
-            {"id": "level", "title": "host.control.level",
-             "help": "liesOfP.metric.level.help", "icon": "level", "tint": "tempo"},
-            {"id": "nextLevelErgo", "title": "liesOfP.metric.nextLevelErgo",
-             "help": "liesOfP.metric.nextLevelErgo.help", "icon": "coinStacks", "tint": "economy"},
-            {"id": "humanity", "title": "liesOfP.metric.humanity",
-             "help": "liesOfP.metric.humanity.help", "icon": "person", "tint": "recovery"},
-            {"id": "humanityLevel", "title": "liesOfP.metric.humanityLevel",
-             "help": "liesOfP.metric.humanity.help", "icon": "branches", "tint": "resistance"},
+            {
+              "id": "level", "title": "host.control.level", "icon": "level", "tint": "tempo",
+              "help": "liesOfP.metric.level.help", "searchTerms": ["liesOfP.metric.level.search"],
+              "edit": {"count": {"minimum": 10, "maximum": 561}, "action": {"command": "set_metric", "params": {"metric": "level"}, "valueParam": "value"}}
+            },
+            {
+              "id": "humanity", "title": "liesOfP.metric.humanity", "icon": "person", "tint": "recovery",
+              "help": "liesOfP.metric.humanity.help",
+              "edit": {"count": {"minimum": 0, "maximum": 1800}, "action": {"command": "set_metric", "params": {"metric": "humanity"}, "valueParam": "value"}}
+            },
+            {
+              "id": "humanityLevel", "title": "liesOfP.metric.humanityLevel", "icon": "branches", "tint": "resistance",
+              "help": "liesOfP.metric.humanityLevel.help",
+              "edit": {"count": {"minimum": 1, "maximum": 10}, "action": {"command": "set_metric", "params": {"metric": "humanityLevel"}, "valueParam": "value"}}
+            },
             {
               "id": "vitality", "title": "liesOfP.stat.vitality", "icon": "heart", "tint": "vitality",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vitality.search"]
+              "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.vitality.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "vitality"}, "valueParam": "value"}}
             },
             {
               "id": "vigor", "title": "liesOfP.stat.vigor", "icon": "bolt", "tint": "energy",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vigor.search"]
+              "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.vigor.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "vigor"}, "valueParam": "value"}}
             },
             {
               "id": "capacity", "title": "liesOfP.stat.capacity", "icon": "armor", "tint": "capacity",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.capacity.search"]
+              "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.capacity.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "capacity"}, "valueParam": "value"}}
             },
             {
               "id": "motivity", "title": "liesOfP.stat.motivity", "icon": "hit", "tint": "impact",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.motivity.search"]
+              "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.motivity.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "motivity"}, "valueParam": "value"}}
             },
             {
               "id": "technique", "title": "liesOfP.stat.technique", "icon": "focus", "tint": "precision",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.technique.search"]
+              "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.technique.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "technique"}, "valueParam": "value"}}
             },
             {
               "id": "advance", "title": "liesOfP.stat.advance", "icon": "spark", "tint": "charge",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.advance.search"]
+              "help": "liesOfP.stat.help", "searchTerms": ["liesOfP.stat.advance.search"],
+              "edit": {"count": {"minimum": 1, "maximum": 100}, "action": {"command": "set_metric", "params": {"metric": "advance"}, "valueParam": "value"}}
             }
           ]
         }

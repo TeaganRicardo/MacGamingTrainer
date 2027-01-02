@@ -135,7 +135,17 @@
                 "action": {"command": "set_run_value", "params": {"field": "runCoins"}, "valueParam": "value"}
               }
             },
-            {"id": "kills", "title": "vampireSurvivors.metric.kills", "help": "vampireSurvivors.metric.kills.help", "icon": "skull", "tint": "impact"},
+            {
+              "id": "kills",
+              "title": "vampireSurvivors.metric.kills",
+              "help": "vampireSurvivors.metric.kills.help",
+              "icon": "skull",
+              "tint": "impact",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999999999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "kills"}, "valueParam": "value"}
+              }
+            },
             {
               "id": "adventureStars",
               "title": "vampireSurvivors.metric.adventureStars",

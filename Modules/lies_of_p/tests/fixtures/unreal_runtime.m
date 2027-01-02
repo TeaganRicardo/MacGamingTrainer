@@ -37,7 +37,7 @@ typedef struct {
 } Object;
 
 static Object objects[] = {{11, false}, {12, false}, {13, false},
-                           {21, false}, {22, false}, {23, false}, {31, false}, {32, false}, {41,false},{42,false},{43,false},{44,false},{51,false},{52,false},{53,false},{54,false},{55,false},{56,false},{57,false},{58,false}};
+                           {21, false}, {22, false}, {23, false}, {31, false}, {32, false}, {41,false},{42,false},{43,false},{44,false},{51,false},{52,false},{53,false},{54,false},{55,false},{56,false},{57,false},{58,false},{59,false}};
 static Object durability_weapon;
 static unsigned char fdrop[0x300], fenemy[0x1500], fdeath[0x300], fmanager[0x400], fsystem[0x300], finventory[0x300], fitem[0x100], fpulse[0x100], fcommon[0x1c0], fconsume[0x110], fpcommon[0x1c0], fpconsume[0x110], fchanged_consume[0x110];
 // Fake only the selected-item adapter's UE-facing operations. The actual
@@ -112,7 +112,7 @@ static LOPAcqResult fixture_humanity_increase(LOPAcqResidentScope*r,const LOPAcq
     if(!claim(ctx,p->request,p->token))return LOP_ACQ_ALREADY_CLAIMED;
     assert(!claim(ctx,p->request,p->token)); // existing actual slot claim cannot be repeated
     if(acquisition_refused)return LOP_ACQ_REFUSED;
-    ++humanity_writes;humanity_live.points+=p->delta;humanity_live.band=p->target_band;++humanity_live.timer;
+    ++humanity_writes;humanity_live.points+=p->delta;humanity_live.band=p->target_band;if(p->delta>0)++humanity_live.timer;
     if(acquisition_unknown)return LOP_ACQ_UNKNOWN;
     *out=humanity_live;
     if(acquisition_owner_lost)lop_lifecycle_reset(true);
@@ -159,7 +159,7 @@ static void *object_at(unsigned index) {
         case 10: return lop_fighter.weapon;
         case 11: return lop_fighter.data;
         case 12: return fdrop; case 13: return fenemy; case 14: return fdeath; case 15: return fmanager;
-        case 16: return fsystem; case 17: return finventory; case 18: return fitem; case 19: return fpulse;
+        case 16: return fsystem; case 17: return finventory; case 18: return fitem; case 19: return fpulse; case 20:return lop_fighter.alternate_weapon;
         default: return &objects[index];
     }
 }
@@ -711,6 +711,13 @@ static void consume_hook_dispatch_journey(void) {
     assert(!fixture_scoped_health_consume(image,image+0x13d1c00,component,0,false));
     assert(!fixture_scoped_health_consume(image,image+0x13d1c00,&player,10,false));
     assert(consume_original_calls==before+4);
+    // The trainer's own gauge edit returns outside the admitted game sites, so
+    // the enabled keep effects above let it reach the original.
+    const uintptr_t edit=(uintptr_t)__builtin_return_address(0);
+    for(unsigned i=0;i<LOP_STAT_COUNT;++i)
+        assert(!lop_consume_dispatch(fixture_consume_original,image,edit,component,lop_stat_ids[i],10,false));
+    assert(consume_original_calls==before+8);
+    before+=4;
     pthread_t other;
     assert(pthread_create(&other,NULL,fixture_wrong_consume_thread,component)==0 && pthread_join(other,NULL)==0);
     assert(consume_original_calls==before+5);
@@ -760,10 +767,11 @@ static void consume_hook_dispatch_journey(void) {
 }
 
 static void *fixture_durability_selected(void *actor) {return actor==player?&durability_weapon:NULL;}
-static void *fixture_durability_item(void *weapon) {return weapon==&durability_weapon?lop_fighter.weapon:NULL;}
+static bool fixture_durability_alternate;
+static void *fixture_durability_item(void *weapon) {return weapon==&durability_weapon?(fixture_durability_alternate?lop_fighter.alternate_weapon:lop_fighter.weapon):NULL;}
 static void *fixture_durability_weapon_owner(void *weapon) {return weapon==&durability_weapon?player:NULL;}
 static bool fixture_durability_kind(void *object,LOPDurabilityKind kind) {
-    return object==(kind==LOP_KIND_EQUIPMENT?(void*)lop_fighter.equipment:kind==LOP_KIND_WEAPON?(void*)&durability_weapon:(void*)lop_fighter.weapon);
+    return object==(kind==LOP_KIND_EQUIPMENT?(void*)lop_fighter.equipment:kind==LOP_KIND_WEAPON?(void*)&durability_weapon:fixture_durability_item(&durability_weapon));
 }
 static bool fixture_durability_replace,fixture_durability_change_slot;
 static unsigned char fixture_durability_slot[0x20];
@@ -776,8 +784,9 @@ static bool fixture_durability_read(void *item,int32_t *point) {
 }
 static int32_t fixture_durability_point=25,fixture_durability_max=100;
 static bool fixture_durability_bounds(void *item,int32_t *point,int32_t *maximum) {
-    assert(item==lop_fighter.weapon && point && maximum);
+    assert(item==fixture_durability_item(&durability_weapon) && point && maximum);
     *point=fixture_durability_point;*maximum=fixture_durability_max;
+    if(fixture_durability_alternate)memcpy(point,(unsigned char *)item+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
     if(fixture_durability_change_slot) {int32_t changed=1;memcpy(fixture_durability_slot+0xc,&changed,sizeof changed);}
     return true;
 }
@@ -785,6 +794,23 @@ bool fixtureLopDurabilityObserve(LOPScene *scene) {
     LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
         fixture_durability_read},fixture_durability_kind};
     return lop_durability_observe_with(scene,&bindings,fixture_durability_bounds);
+}
+// An edit reads and writes the weapon item's own field.
+static bool fixture_durability_memory(void *item,int32_t *point,int32_t *maximum) {
+    assert(item==fixture_durability_item(&durability_weapon));
+    memcpy(point,(unsigned char *)item+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof *point);
+    *maximum=api.combat.weapon_capacity(item,true,0,true);
+    return true;
+}
+int fixtureLopDurabilitySet(LOPScene *scene,uint64_t expected,int32_t desired) {
+    LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
+        fixture_durability_read},fixture_durability_kind};
+    return lop_durability_set_with(scene,&bindings,fixture_durability_memory,expected,desired);
+}
+int fixtureLopDurabilitySetMaximum(LOPScene *scene,uint64_t expected,int32_t desired) {
+    LOPDurabilityBindings bindings={{fixture_durability_selected,fixture_durability_item,fixture_durability_weapon_owner,
+        fixture_durability_read},fixture_durability_kind};
+    return lop_durability_set_maximum_with(scene,&bindings,fixture_durability_memory,expected,desired);
 }
 static unsigned fixture_durability_calls;
 static int32_t fixture_durability_cost;
@@ -1284,7 +1310,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(mgt_mailbox_submit(slot, hi, lo, 4, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 4, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
-    assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_EVENT_UNAVAILABLE && lop_fighter.buff[1] == 3);
+    assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_EVENT_UNAVAILABLE && lop_fighter.layers[1][3] == 3);
     assert(mgtMailboxStatusProvesUnevaluated(receipt.status));
     assert(mgt_mailbox_ack(slot, hi, lo, 4) == MGT_MAILBOX_OK);
     unsigned prior_reads=lop_fixture.reads[0];
@@ -1497,7 +1523,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(!fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
     assert(consume_original_calls==before+1);
     gameFrame();
-    assert(!atomic_load(&lop_stat_effects) && !atomic_load(&leased) && !process_tainted && lop_fighter.buff[1] == 3 && dilation==1 && !lop_world_speed.owned);
+    assert(!atomic_load(&lop_stat_effects) && !atomic_load(&leased) && !process_tainted && lop_fighter.layers[1][3] == 3 && dilation==1 && !lop_world_speed.owned);
     fixture_retire_mapping(slot, producer_fd);
     player = &objects[1];
 }
@@ -2239,6 +2265,162 @@ static void acquisition_mailbox(MGTUnrealAPI*ue){
 #endif
 
 #if defined(__arm64__) || defined(__aarch64__)
+static bool durability_metric(uint32_t metric){return metric==LOP_METRIC_DURABILITY||metric==LOP_METRIC_MAX_DURABILITY;}
+static LOPPacket metric_packet(uint32_t metric,uint64_t token,int32_t value,uint64_t item){
+    LOPPacket p=selected_packet(LOP_METRIC,token,value,item);p.mask=metric;return p;
+}
+static void metric_wire_cases(void){
+    LOPPacket decoded;
+    int32_t lowest[LOP_METRIC_COUNT]={1,0,0,0,1,0,1},highest[LOP_METRIC_COUNT];
+    for(uint32_t i=0;i<LOP_METRIC_COUNT;++i){
+        if(i>=LOP_METRIC_MAX_HEALTH)lowest[i]=1;
+        highest[i]=i==LOP_METRIC_HUMANITY?1800:i==LOP_METRIC_HUMANITY_LEVEL?10:INT32_MAX;
+    }
+    for(uint32_t i=0;i<LOP_METRIC_COUNT;++i){
+        uint64_t item=durability_metric(i)?UINT64_C(0xf123456789abcdef):0;
+        LOPPacket p=metric_packet(i,17,lowest[i],item);assert(lop_decode(&p,sizeof p,&decoded)&&lop_selection_nonce(&decoded)==item);
+        p.value=highest[i];assert(lop_decode(&p,sizeof p,&decoded));
+        if(highest[i]<INT32_MAX){p.value=highest[i]+1;assert(!lop_decode(&p,sizeof p,&decoded));}
+        p.value=lowest[i]-1;assert(!lop_decode(&p,sizeof p,&decoded));
+        p=metric_packet(i,0,lowest[i],item);assert(!lop_decode(&p,sizeof p,&decoded));
+        p=metric_packet(i,17,lowest[i],durability_metric(i)?0:1);assert(!lop_decode(&p,sizeof p,&decoded));
+    }
+    LOPPacket p=metric_packet(LOP_METRIC_COUNT,17,1,0);assert(!lop_decode(&p,sizeof p,&decoded));
+    p=selected_packet(LOP_ERGO,17,1,0);p.mask=1;assert(!lop_decode(&p,sizeof p,&decoded));
+}
+static int32_t fixture_weapon_points(void){
+    int32_t n;memcpy(&n,lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof n);return n;
+}
+static void metric_mailbox(MGTUnrealAPI *ue){
+    metric_wire_cases();api=fixture_runtime(ue);
+    atomic_store(&lop_consume_installed,true);atomic_store(&lop_lifecycle_installed,true);
+    atomic_store(&lop_load_installed,true);lop_lifecycle_image=UINT64_C(0x100000000);
+    lop_combat_fixture_link(player,0,(void *)(lop_lifecycle_image+LOP_PC_VPTR_RVA));
+    memset(fixture_durability_slot,0,sizeof fixture_durability_slot);
+    lop_combat_fixture_link(lop_fighter.equipment,LOP_EQUIPMENT_SLOT_STATE_OFFSET,fixture_durability_slot);
+    fixture_durability_point=25;fixture_durability_max=100;
+    fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
+    acquisition_supported=acquisition_visible=true;
+    acquisition_unknown=acquisition_owner_lost=acquisition_refused=false;
+    humanity_live=(LOPHumanityValue){.system=201,.db=202,.pc_info=203,.constants=204,.delegate=205,.listener_name=206,.timer=207,.points=119,.band=1};
+    char path[]="/tmp/mgt-lop-metric-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY];
+    int fd=mkstemp(path);assert(fd>=0&&unlink(path)==0&&fchmod(fd,0600)==0&&ftruncate(fd,sizeof(MGTMailboxSlot))==0);
+    MGTMailboxSlot *slot=mmap(NULL,sizeof(*slot),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);assert(slot!=MAP_FAILED);
+    uint64_t hi=141,lo=151,seq=0;uint32_t producer=(uint32_t)getppid();
+    assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
+    int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
+#define SET(metric,val) selected_turn(slot,hi,lo,++seq,metric_packet(metric,token,val,durability_metric(metric)?weapon_owner:0),report)
+#define SET_OK(metric,val) do{MGTMailboxReceipt z=SET(metric,val);assert(z.outcome==MGT_MAILBOX_SUCCESS&&!z.status);}while(0)
+#define SET_ENDS(metric,val,code) do{MGTMailboxReceipt z=SET(metric,val);assert(z.outcome==MGT_MAILBOX_ERROR&&z.status==(code)&&!process_tainted);}while(0)
+    uint64_t token=0,weapon_owner=0;
+    assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
+    token=session.token;assert(token);
+    weapon_owner=mgt_unreal_identity(&api.ue,lop_fighter.weapon);
+    char owner_field[64];snprintf(owner_field,sizeof owner_field,"\"weaponOwner\":\"%llu\"",(unsigned long long)weapon_owner);
+    assert(weapon_owner&&strstr(report,owner_field));
+
+    SET_OK(0,100);assert(strstr(report,"\"vitals\":[[100,100],[30,80],[200,300],[20,150]]"));
+    SET_OK(0,1);SET_OK(1,80);SET_OK(2,0);SET_OK(3,150);
+    assert(strstr(report,"\"vitals\":[[1,100],[80,80],[0,300],[150,150]]"));
+    SET_ENDS(3,151,LOP_INVALID);
+    token^=1;SET_ENDS(0,50,LOP_CHANGED);SET_ENDS(LOP_METRIC_HUMANITY,200,LOP_CHANGED);token^=1;
+    assert(lop_fixture.values[0].current==1&&lop_fixture.values[3].current==150);
+
+    // A maximum is heard once and takes a higher current value down with it.
+    SET_OK(LOP_METRIC_MAX_HEALTH,250);SET_OK(LOP_METRIC_MAX_HEALTH+3,40);
+    assert(strstr(report,"\"vitals\":[[1,250],[80,80],[0,300],[40,40]]")&&lop_fixture.heard_adds==2);
+    lop_fixture.multiplier=15000;
+    // 101 does not exist at 150%; retain the gauge and base contribution.
+    const unsigned heardBefore=lop_fixture.heard_adds;
+    SET_ENDS(LOP_METRIC_MAX_HEALTH+1,101,LOP_INVALID);
+    assert(lop_fixture.values[1].maximum==80&&lop_fixture.values[1].current==80&&lop_fixture.heard_adds==heardBefore);
+    SET_OK(LOP_METRIC_MAX_HEALTH+1,102);assert(strstr(report,"[80,102]"));
+    SET_OK(LOP_METRIC_MAX_HEALTH+1,120); // restore the base before reverting the fixture multiplier
+    lop_fixture.multiplier=10000;
+    token^=1;SET_ENDS(LOP_METRIC_MAX_HEALTH,50,LOP_CHANGED);token^=1;assert(lop_fixture.values[0].maximum==250);
+
+    int32_t points=25;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
+    // Same player, same lease, another physical item in a different selected slot.
+    // The earlier card is still A, and neither its points nor B (nor the shared
+    // maximum buff) may change on an A->B stale edit.
+    int32_t alternate_points=40;memcpy(lop_fighter.alternate_weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&alternate_points,sizeof alternate_points);
+    fixture_durability_alternate=true;
+    int32_t selected=1;memcpy(fixture_durability_slot+0xc,&selected,sizeof selected);
+    const int32_t old_maximum=lop_fixture.sharpness;
+    const unsigned old_writes=lop_fighter.sharpness_writes;
+    SET_ENDS(LOP_METRIC_DURABILITY,45,LOP_CHANGED);
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,150,LOP_CHANGED);
+    int32_t untouched;memcpy(&untouched,lop_fighter.alternate_weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,sizeof untouched);
+    assert(session.token==token&&fixture_weapon_points()==25&&untouched==40&&lop_fixture.sharpness==old_maximum&&lop_fighter.sharpness_writes==old_writes);
+    assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
+    uint64_t alternate_owner=mgt_unreal_identity(&api.ue,lop_fighter.alternate_weapon);
+    snprintf(owner_field,sizeof owner_field,"\"weaponOwner\":\"%llu\"",(unsigned long long)alternate_owner);
+    assert(alternate_owner&&alternate_owner!=weapon_owner&&strstr(report,owner_field));
+    fixture_durability_alternate=false;selected=0;memcpy(fixture_durability_slot+0xc,&selected,sizeof selected);
+    // Same address with replaced weak serial is also not the old item.
+    ++objects[10].serial;
+    SET_ENDS(LOP_METRIC_DURABILITY,45,LOP_CHANGED);
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,150,LOP_CHANGED);
+    assert(fixture_weapon_points()==25&&lop_fixture.sharpness==old_maximum&&lop_fighter.sharpness_writes==old_writes);
+    weapon_owner=mgt_unreal_identity(&api.ue,lop_fighter.weapon);
+    assert(selected_turn(slot,hi,lo,++seq,selected_packet(LOP_READ,0,0,0),report).outcome==MGT_MAILBOX_SUCCESS);
+    snprintf(owner_field,sizeof owner_field,"\"weaponOwner\":\"%llu\"",(unsigned long long)weapon_owner);
+    assert(strstr(report,owner_field)&&session.token==token);
+    SET_OK(LOP_METRIC_DURABILITY,90);assert(fixture_weapon_points()==90&&strstr(report,"\"sharpness\":90,\"maxSharpness\":100")&&
+        lop_fighter.sharpness_writes==1);
+    SET_ENDS(LOP_METRIC_DURABILITY,101,LOP_INVALID);assert(fixture_weapon_points()==90);
+    SET_OK(LOP_METRIC_MAX_DURABILITY,50);assert(fixture_weapon_points()==50&&strstr(report,"\"sharpness\":50,\"maxSharpness\":50"));
+    SET_OK(LOP_METRIC_MAX_DURABILITY,250);assert(fixture_weapon_points()==50&&strstr(report,"\"sharpness\":50,\"maxSharpness\":250"));
+    lop_fighter.zones[0]=lop_fighter.zones[1]=lop_fighter.zones[2]=40; // equal zones only move together
+    const int32_t sameSharpness=lop_fixture.sharpness;
+    const unsigned writesBefore=lop_fighter.sharpness_writes, heardBeforeDurability=lop_fixture.heard_adds;
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,200,LOP_INVALID);
+    assert(lop_fixture.sharpness==sameSharpness&&fixture_weapon_points()==50&&
+           lop_fighter.sharpness_writes==writesBefore&&lop_fixture.heard_adds==heardBeforeDurability);
+    SET_OK(LOP_METRIC_MAX_DURABILITY,198);assert(strstr(report,"\"sharpness\":50,\"maxSharpness\":198"));
+    points=0;memcpy(lop_fighter.weapon+LOP_WEAPON_ITEM_SHARPNESS_OFFSET,&points,sizeof points);
+    SET_ENDS(LOP_METRIC_DURABILITY,50,LOP_NOT_READY);assert(!fixture_weapon_points()); // a broken weapon is not repaired
+    int32_t sharpness=lop_fixture.sharpness;
+    SET_ENDS(LOP_METRIC_MAX_DURABILITY,300,LOP_NOT_READY);assert(lop_fixture.sharpness==sharpness);
+
+    SET_OK(0,1);assert(strstr(report,"\"level\":18")&&strstr(report,"\"attributes\":[13,11,12,13,14,15]"));
+    SET_OK(LOP_METRIC_VITALITY,20);
+    assert(strstr(report,"\"level\":25")&&strstr(report,"\"attributes\":[20,11,12,13,14,15]")&&lop_fighter.recalculations==1);
+    assert(strstr(report,"\"levelRange\":[10,543],\"attributeRanges\":[[12,103],[10,100],[11,100],[11,100],[12,100],[14,100]]"));
+    SET_ENDS(LOP_METRIC_VITALITY,11,LOP_INVALID);SET_ENDS(LOP_METRIC_VITALITY,104,LOP_INVALID);
+    SET_OK(LOP_METRIC_LEVEL,18);
+    assert(strstr(report,"\"level\":18")&&strstr(report,"\"attributes\":[15,11,12,13,13,14]")&&lop_fighter.recalculations==2);
+    SET_ENDS(LOP_METRIC_LEVEL,9,LOP_INVALID);SET_ENDS(LOP_METRIC_LEVEL,544,LOP_INVALID);
+    unsigned attribute_writes=lop_fighter.attribute_writes;
+    lop_fighter.instance[LOP_GAME_INSTANCE_STATE_OFFSET]=7; // the game would save the level without its points
+    SET_ENDS(LOP_METRIC_LEVEL,30,LOP_NOT_READY);SET_ENDS(LOP_METRIC_VITALITY+5,30,LOP_NOT_READY);
+    SET_OK(0,2);assert(strstr(report,"\"level\":18")&&!strstr(report,"levelRange")&&lop_fighter.attribute_writes==attribute_writes);
+    lop_fighter.instance[LOP_GAME_INSTANCE_STATE_OFFSET]=6;
+
+    unsigned added=humanity_writes;
+    SET_OK(LOP_METRIC_HUMANITY,120);
+    assert(humanity_writes==added+1&&strstr(report,"\"humanity\":120")&&strstr(report,"\"humanityLevel\":2")&&!strstr(report,"\"acqHumanityPoints\""));
+    SET_OK(LOP_METRIC_HUMANITY,120);SET_OK(LOP_METRIC_HUMANITY_LEVEL,2);
+    assert(humanity_writes==added+1&&humanity_live.points==120);
+    uint64_t timer=humanity_live.timer;
+    SET_OK(LOP_METRIC_HUMANITY,119);assert(strstr(report,"\"humanity\":119")&&strstr(report,"\"humanityLevel\":1"));
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,1);assert(humanity_writes==added+2&&humanity_live.points==119&&humanity_live.timer==timer);
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,4);SET_OK(LOP_METRIC_HUMANITY_LEVEL,2);assert(humanity_writes==added+4&&humanity_live.points==120);
+    SET_OK(LOP_METRIC_HUMANITY_LEVEL,4);assert(humanity_writes==added+5&&humanity_live.points==371&&strstr(report,"\"humanityLevel\":4"));
+    acquisition_visible=false;SET_ENDS(LOP_METRIC_HUMANITY,400,LOP_NOT_READY);acquisition_visible=true;
+    acquisition_unknown=true;SET_ENDS(LOP_METRIC_HUMANITY,400,LOP_UNCONFIRMED);acquisition_unknown=false;
+    assert(humanity_writes==added+6);
+    lop_fighter.lose_owner=true;SET_ENDS(LOP_METRIC_LEVEL,30,LOP_UNCONFIRMED); // the character died while the game recalculated
+#undef SET
+#undef SET_OK
+#undef SET_ENDS
+    assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();assert(!process_tainted);
+    fixture_retire_mapping(slot,wake);
+    acquisition_supported=false;
+    atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
+    lop_combat_fixture_link(player,0,NULL);player=&objects[1];
+    puts("lies_of_p_absolute_metric_edits_one_write_exact_readback_ok");
+}
 static void reinforcement_mailbox(MGTUnrealAPI *ue){
     // Existing owned slot, actual packet/lease/capability/lifecycle dispatcher.
     // The exact forge adapter has its own focused same-event debit fixture.
@@ -2579,7 +2761,7 @@ static void report_capacity(void) {
     scene.combat = (LOPCombatReport){.level = INT32_MIN, .next_level_ergo = INT32_MAX,
         .humanity = INT32_MIN, .humanity_level = INT32_MIN, .sharpness = INT32_MIN,
         .max_sharpness = INT32_MIN, .data_valid = true, .attributes_valid = true,
-        .can_repair = true, .active_attributes = UINT32_MAX};
+        .can_repair = true, .weapon_owner = UINT64_MAX, .active_attributes = UINT32_MAX};
     for (int i = 0; i < LOP_ATTRIBUTE_COUNT; ++i) scene.combat.attributes[i] = INT32_MIN;
     char reply[LOP_REPORT_CAPACITY];
     assert(lop_report(&sample, &scene, reply, sizeof reply));
@@ -2639,6 +2821,7 @@ static void *game_thread(void *context) {
     waiting_across_leases_journey(api);
     selected_inventory_mailbox(api);
     acquisition_mailbox(api);
+    metric_mailbox(api);
     reinforcement_mailbox(api);
     grindstone_mailbox(api);
 #endif

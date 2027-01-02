@@ -33,7 +33,7 @@ def worker_instrument(source):
         "    private var learned: Set<String> = []\n    private var editorEpoch: Int64 = 1\n    private var editorCalls: Int64 = 0\n    private var editorNarrowed = false",
         1,
     )
-    anchor = '        controls["health"]?.maximum'
+    anchor = '        controls["health"]?.ceiling'
     assert source.count(anchor) == 1
     controls = '''
         controls["editSource"] = .init(choices: [

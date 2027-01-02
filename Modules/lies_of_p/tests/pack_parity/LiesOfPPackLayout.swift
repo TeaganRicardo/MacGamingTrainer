@@ -68,7 +68,7 @@ enum LiesOfPPackLayout {
                 try capture(stamp + "-collapsed")
 
                 model.expandedSections.insert("values")
-                let lastIDs = ["liesOfP.metric.humanityLevel", "liesOfP.stat.vitality", "liesOfP.stat.vigor",
+                let lastIDs = ["liesOfP.stat.vitality", "liesOfP.stat.vigor",
                                "liesOfP.stat.capacity", "liesOfP.stat.motivity", "liesOfP.stat.technique", "liesOfP.stat.advance"]
                     .map { journey.localization.string($0) }
                 let multiplierIDs = ["damageMultiplier", "defenseMultiplier", "attackSpeedMultiplier", "movementSpeedMultiplier",
@@ -76,12 +76,12 @@ enum LiesOfPPackLayout {
                     .map { "trainer.metric." + $0 }
                 let durabilityCurrent = journey.localization.string("liesOfP.metric.durability") + ".current"
                 let ergoTitle = journey.localization.string("liesOfP.metric.ergo")
-                journey.wait("three final cards align with the preceding four at " + stamp) {
+                journey.wait("two final cards align with the preceding four at " + stamp) {
                     host.layoutSubtreeIfNeeded()
                     let all = frames(fields(lastIDs))
-                    guard all.count == 7 else { return false }
-                    let previous = Array(all.prefix(4)), last = Array(all.suffix(3))
-                    return rowFits(previous, 4) && rowFits(last, 3)
+                    guard all.count == 6 else { return false }
+                    let previous = Array(all.prefix(4)), last = Array(all.suffix(2))
+                    return rowFits(previous, 4) && rowFits(last, 2)
                         && abs(previous[0].midY - last[0].midY) >= previous[0].height
                         && zip(previous, last).allSatisfy { abs($0.midX - $1.midX) <= 2 }
                 }

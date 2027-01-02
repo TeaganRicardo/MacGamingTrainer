@@ -106,10 +106,14 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // The partial direct durability policy needs a current verified
         // positive point balance; no weapon or a broken weapon is dormant.
         session.hasWeapon = ["eligible-durability", "zero-durability"].contains(scenario)
+        session.weaponOwner = session.hasWeapon ? "101" : nil
         session.durability = session.hasWeapon ? .init(current: scenario == "zero-durability" ? 0 : 30, maximum: 50) : nil
         session.ergo = 4321
         session.level = 10
         session.nextLevelErgo = 500
+        session.attributes = Array(11...16)
+        session.progression = scenario == "unsaved-progression" ? nil
+            : .init(level: 10...543, attributes: Array(repeating: 9...100, count: 6))
         session.humanity = scenario.hasPrefix("acq-") ? humanityPoints : 2
         session.humanityLevel = scenario.hasPrefix("acq-") ? LiesOfPHumanityCapture.band(for: humanityPoints) : 1
         // The fixture's verified scene retirement releases the old exact
@@ -143,7 +147,6 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.attackSpeedFactor = bound.contains(.attackSpeed) ? desired.attackSpeedFactor : nil
         session.enemyAnimationFactor = bound.contains(.enemyAnimation) ? desired.enemyAnimationFactor : nil
         session.activeAttributes = 0
-        session.attributes = Array(11...16)
     }
 
     func status(passive: Bool) throws -> LiesOfPObservation {
@@ -518,6 +521,57 @@ final class LiesOfPTransport: LiesOfPTransporting {
             enterScene()
             session.awaitingObservation = true
             return receipt
+        }
+        return reported()
+    }
+
+    func setMetric(_ metric: LiesOfPMetric, to value: Int, binding: String, weaponOwner: String?, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        if metric.isDurability && weaponOwner != session.weaponOwner { throw WorkerFailure("stale_action", "liesOfP.error.changed") }
+        record("metric:\(requestID):\(binding):\(metric.id):\(value)")
+        clearCaptures()
+        if requestID == "metric-lost" {
+            restartChecks = 0
+            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+        }
+        func moved(_ vital: LiesOfPVital?) -> LiesOfPVital? {
+            vital.map { LiesOfPVital(current: value, maximum: $0.maximum) }
+        }
+        // An unreachable maximum leaves the existing gauge intact.
+        if metric.isMaximum && requestID == "metric-skipped" {
+            throw WorkerFailure("invalid_value", "liesOfP.error.maximumUnrepresentable")
+        }
+        func capped(_ vital: LiesOfPVital?) -> LiesOfPVital? {
+            vital.map { LiesOfPVital(current: min($0.current, value), maximum: value) }
+        }
+        func invest(_ index: Int, _ points: Int) {
+            session.attributes?[index] += points
+            session.level = session.level.map { $0 + points }
+        }
+        switch metric {
+        case .health: session.health = moved(session.health)
+        case .stamina: session.stamina = moved(session.stamina)
+        case .fable: session.fable = moved(session.fable)
+        case .legion: session.legion = moved(session.legion)
+        case .durability: session.durability = moved(session.durability)
+        case .humanity: humanityPoints = value
+        case .humanityLevel:
+            // The native side keeps the points of the band that is already reached.
+            if session.humanityLevel != value { humanityPoints = LiesOfPHumanityCapture.thresholds[value - 1] }
+        case .maxHealth: session.health = capped(session.health)
+        case .maxStamina: session.stamina = capped(session.stamina)
+        case .maxFable: session.fable = capped(session.fable)
+        case .maxLegion: session.legion = capped(session.legion)
+        case .maxDurability: session.durability = capped(session.durability)
+        case .level: invest(0, value - (session.level ?? value))
+        case .vitality, .vigor, .capacity, .motivity, .technique, .advance:
+            let index = LiesOfPSettings.attributeIDs.firstIndex(of: metric.id)!
+            invest(index, value - (session.attributes?[index] ?? value))
+        }
+        if metric.isHumanity {
+            session.humanity = humanityPoints
+            session.humanityLevel = LiesOfPHumanityCapture.band(for: humanityPoints)
         }
         return reported()
     }

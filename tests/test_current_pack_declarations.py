@@ -89,6 +89,14 @@ class CurrentPackDeclarations(unittest.TestCase):
             result = check()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("reference_pack: remove columns from metrics groups.", result.stderr)
+            # Built packs may keep cards that only show a number. A source may not declare one.
+            for control, field in (("arrows", "edit"), ("health", "maximumEdit")):
+                plan = json.loads(original)
+                del next(metric for metric in plan["sections"][0]["groups"][0]["metrics"] if metric["id"] == control)[field]
+                workbench.write_text(json.dumps(plan))
+                result = check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"reference_pack: {control} needs {field}.", result.stderr)
             plan = json.loads(original)
             plan["sections"][0]["groups"][0]["metrics"][0]["title"] = "referencePack.missing"
             workbench.write_text(json.dumps(plan))

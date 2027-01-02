@@ -60,7 +60,7 @@ from overlay_fields import (  # noqa: E402
     EQUIPMENT_SLOTS, SET_AMMO, FIELDS, REFILL_FLASKS, REFRESH_SHOP, REMOVE_AFFIX, REMOVE_MUTATION, REQUEST_HEADER, RESET_MUTATIONS,
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
-    SET_GEAR_QUALITY, REFORGE_AFFIXES, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
+    SET_GEAR_QUALITY, REFORGE_AFFIXES, HEAD, OUTFIT, FORGE_TIERS, PROFILE_EDITS, SET_AREA_KILLS, PREFERENCE_FLAGS, MAKE_LEGENDARY,
     PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK, FACTOR_LOCKS, FACTOR_LOCK_SHIFT, METRIC_OWNER_FIELDS, RUN_LOCKS, SET_METRIC_LOCK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, DROP_CHANCE_BITS, LOOT_CHANCES, DROP_CHANCES, CELL_DROP_BONUS_SHIFT, CELL_DROP_MULTIPLIER_MAX,
 )
@@ -68,6 +68,7 @@ from overlay_fields import (  # noqa: E402
 
 from collector_progress import observe_collector  # noqa: E402
 from discover_blueprint import discover_blueprint  # noqa: E402
+from profile_edits import edit_profile  # noqa: E402
 
 
 HERO_CAN_RECEIVE_ATTACK = 2041
@@ -269,6 +270,12 @@ class LiveUpdate:
                 f"arg{index}": value for index, value in enumerate(arguments)
             })
         return destination
+
+    def native(self, function, name):
+        """A method used only to write must be the named one, not just a compatible signature."""
+        if self.code.full_func_name(self.code.fn(function)) != name:
+            raise ValueError(f"The supported {name} method was not found.")
+        return function
 
     def none(self, function, argument):
         register = self.register(self.code.fn(function).resolve_fun(self.code).args[argument].value)
@@ -928,9 +935,8 @@ class LiveUpdate:
         for jump in (unavailable, unchanged):
             self.jump_to(jump, len(self.instructions))
 
-    def observe_area_mobs(self, game, stage):
-        # The stock getters resolve the root biome even from a nested room.
-        remaining, total = self.literal("-"), self.literal("-")
+    def area_root_missing(self, game):
+        # The stock counters resolve the root biome even from a nested room.
         levels = self.get(game, "subLevels")
         unavailable = [self.emit("JNull", reg=levels, offset=0)]
         index = self.constant(0)
@@ -938,6 +944,22 @@ class LiveUpdate:
         root = self.register(9)
         self.emit("GetArray", dst=root, array=self.get(levels, "array"), index=index)
         unavailable.append(self.emit("JNull", reg=root, offset=0))
+        return unavailable
+
+    def set_area_kills(self, game, stage, kills):
+        refused = self.area_root_missing(game)
+        left = self.register(3)
+        self.emit("Sub", dst=left, a=self.call(2312, stage), b=kills)  # Level.get_totalMobCount
+        refused.extend((
+            self.emit("JSLt", a=kills, b=self.constant(0), offset=0),
+            self.emit("JSLt", a=left, b=self.constant(0), offset=0),
+        ))
+        self.call(self.native(2314, "pr.Level.set_mobsLeftCount"), stage, left)
+        return refused
+
+    def observe_area_mobs(self, game, stage):
+        remaining, total = self.literal("-"), self.literal("-")
+        unavailable = self.area_root_missing(game)
         self.emit("Mov", dst=remaining, src=self.as_string(self.call(2313, stage)))  # Level.get_mobsLeftCount
         self.emit("Mov", dst=total, src=self.as_string(self.call(2312, stage)))  # Level.get_totalMobCount
         for jump in unavailable:
@@ -957,7 +979,8 @@ class LiveUpdate:
         scene = self.get(stage, "uniqId")
         cinematic = self.call(664, game)  # Game.hasCinematic
         end = []
-        for action in (REVEAL_MAP, ACTIVATE_TELEPORTERS, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP, RESTOCK_SHOP):
+        for action in (REVEAL_MAP, ACTIVATE_TELEPORTERS, SPAWN_ENEMY, CLEAR_ROOM, TAKE_EXIT, REFRESH_SHOP, RESTOCK_SHOP,
+                       SET_AREA_KILLS):
             other = self.emit("JNotEq", a=operation, b=self.constant(action), offset=0)
             self.emit("Mov", dst=outcome, src=self.literal("stale_scene"))
             end.append(self.emit("JNotEq", a=scene, b=expected, offset=0))
@@ -992,6 +1015,8 @@ class LiveUpdate:
                                                           self.as_string(self.get(mob, "elite"))))
             elif action == CLEAR_ROOM:
                 self.emit("Mov", dst=detail, src=self.clear_room(hero, stage))
+            elif action == SET_AREA_KILLS:
+                end.extend(self.set_area_kills(game, stage, argument))
             elif action in (REFRESH_SHOP, RESTOCK_SHOP):
                 if action == REFRESH_SHOP:
                     self.refresh_shop(hero, stage, cinematic, outcome, detail)
@@ -1190,6 +1215,12 @@ class LiveUpdate:
             self.jump_to(unchanged, len(self.instructions))
         elif name == "life":
             self.call(1991, hero, value, self.constant(0))  # setLifeAndRally
+        elif name == "maxLife":
+            # The stock setter keeps the health ratio and resizes the bar, which needs the HUD.
+            no_hud = self.emit("JNull", reg=hud, offset=0)
+            self.call(self.native(1957, "en.Hero.overrideMaxLife"), hero, value)
+            self.call(1991, hero, self.get(hero, "life"), self.constant(0))  # Redraws the bar.
+            self.jump_to(no_hud, len(self.instructions))
         elif name == "curseCounter":
             self.change_curse(hero, value)
         elif name == "extraJumps":
@@ -1493,7 +1524,10 @@ class LiveUpdate:
         for name, (ordinal, _) in EDITABLE.items():
             next_action = self.emit("JNotEq", a=operation, b=self.constant(ordinal), offset=0)
             previous = self.metric_locks.before_edit(name)
-            self.apply_field(name, argument, hero, data, heal, hud, has_infection)
+            if name in PROFILE_EDITS:
+                edit_profile(self, name, argument, user, profile, hero, has_infection)
+            else:
+                self.apply_field(name, argument, hero, data, heal, hud, has_infection)
             self.metric_locks.edited(name, argument, hero, inventory, previous)
             self.jump_to(next_action, len(self.instructions))
 
@@ -1560,11 +1594,10 @@ class LiveUpdate:
             "recyclingLevel": self.call(5567, profile),  # ItemMetaManager.getRecycleCount
             "goldReservesLevel": self.call(5565, profile),  # ItemMetaManager.getMetaMoneyCount
         }
-        # ForgeLegendary iterates native tier IDs 1 (+), 2 (++), and 3 (S).
-        for tier, quality in enumerate(("Plus", "PlusPlus", "S"), start=1):
+        for name, tier in FORGE_TIERS.items():
             cells = self.register(3)
             self.emit("ToInt", dst=cells, src=self.call(5578, profile, self.constant(tier)))
-            derived[f"forgeInvested{quality}"] = cells
+            derived[name] = cells
         for field in FIELDS:
             if field.name in derived:
                 observed = self.as_string(derived[field.name])

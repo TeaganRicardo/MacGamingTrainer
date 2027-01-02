@@ -233,11 +233,11 @@ extension DeadCellsLiveObservation {
         do { remainingEnemies = try Self.optionalInt(remaining) } catch { return nil }
         let totalEnemies: Int?
         do { totalEnemies = try Self.optionalInt(total) } catch { return nil }
-        if let remainingEnemies, remainingEnemies < 0 { return nil }
         if let totalEnemies, totalEnemies < 0 { return nil }
+        // The counter falls below zero when more enemies die after the kills were raised.
         if let remainingEnemies, let totalEnemies, remainingEnemies <= totalEnemies {
             guard let kills = Int32(exactly: totalEnemies - remainingEnemies) else { return nil }
-            rows.append(Row(field: DeadCellsLiveFields.areaKills, value: .integer(kills), editable: false))
+            rows.append(Row(field: DeadCellsLiveFields.areaKills, value: .integer(kills), editable: true))
         }
 
         var loadout = [LoadoutItem]()
@@ -410,6 +410,7 @@ extension DeadCellsLiveObservation {
             case nativeOutcome
             case revealMap
             case teleporters
+            case areaKills(count: Int)
             case mutation(id: String, added: Bool)
             case rune(profile: Int, ordinal: Int)
             case collector(profile: Int, menu: Int, id: String)
@@ -433,6 +434,8 @@ extension DeadCellsLiveObservation {
                     return next.encounter.mapRevealed ? nil : .refused(unavailable)
                 case .teleporters:
                     return Int(next.detail) != nil ? nil : .contradicted
+                case .areaKills(let count):
+                    return next.fieldValue("areaKills")?.json as? Int == count ? nil : .contradicted
                 case .mutation(let id, let added):
                     return next.mutations.contains(id) == added ? nil : .refused(unavailable)
                 case .rune(let profile, let ordinal):

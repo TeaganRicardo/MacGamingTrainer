@@ -107,6 +107,37 @@ private extension View {
     }
 }
 
+/// The native field of every metric card. A card adds only its text, name and
+/// place, so editing, fitting and the help with the complete value are the same on all.
+private struct TrainerMetricNumberField<Field: Hashable>: View {
+    let accessibilityIdentifier: String
+    let accessibilityLabel: String
+    @Binding var text: String
+    let focus: Binding<Field?>
+    let focusValue: Field
+    var size: CGFloat = 20
+    var placeholder = "—"
+    var helpText: String? = nil
+    let enabled: Bool
+    let onCommit: (TrainerTextField.Completion) -> String
+
+    var body: some View {
+        TrainerTextField(
+            title: placeholder,
+            text: $text,
+            accessibilityIdentifier: accessibilityIdentifier,
+            accessibilityLabel: accessibilityLabel,
+            helpText: helpText,
+            onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
+            onCommit: onCommit,
+            style: .plain,
+            alignment: .center,
+            font: TrainerTextField.metricFont(size: size), roundNumericReading: true
+        )
+        .disabled(!enabled)
+    }
+}
+
 /// Places a current value, a separator and a maximum. The values share the
 /// width equally until one needs more, then by length, so both stay one size.
 private struct TrainerVitalValueLayout: Layout {
@@ -208,44 +239,34 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         TrainerMetricCard(title: title, icon: icon, tint: tint, labelHelp: labelHelp) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
-            let font = TrainerTextField.metricFont(size: 19)
+            let size: CGFloat = 19
             TrainerVitalValueLayout(
                 current: focus.wrappedValue == currentField ? current : TrainerJSONNumericInput.readingText(current),
-                maximum: focus.wrappedValue == maximumField ? maximum : TrainerJSONNumericInput.readingText(maximum), font: font) {
-                TrainerTextField(
-                    title: "—",
-                    text: $current,
+                maximum: focus.wrappedValue == maximumField ? maximum : TrainerJSONNumericInput.readingText(maximum),
+                font: TrainerTextField.metricFont(size: size)) {
+                TrainerMetricNumberField(
                     accessibilityIdentifier: title + ".current",
                     accessibilityLabel: localization.localized("host.metric.currentValue", arguments: [title]),
-                    onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField),
-                    onCommit: onCurrentCommit,
-                    style: .plain,
-                    alignment: .center,
-                    font: font, roundNumericReading: true
+                    text: $current, focus: focus, focusValue: currentField, size: size,
+                    enabled: editable, onCommit: onCurrentCommit
                 )
-                .disabled(!editable)
                 Text("/")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
                 if maximumEditable {
-                    TrainerTextField(
-                        title: "—",
-                        text: $maximum,
+                    TrainerMetricNumberField(
                         accessibilityIdentifier: title + ".maximum",
                         accessibilityLabel: localization.localized("host.metric.maximumValue", arguments: [title]),
-                        onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField),
-                        onCommit: onMaximumCommit,
-                        style: .plain,
-                        alignment: .center,
-                        font: font, roundNumericReading: true
+                        text: $maximum, focus: focus, focusValue: maximumField, size: size,
+                        enabled: maximumFieldEnabled, onCommit: onMaximumCommit
                     )
-                    .disabled(!maximumFieldEnabled)
                     .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
                     .transformEnvironment(\.trainerUnavailableFieldHelp) { if maximumGeneration != nil { $0 = maximumIssue } }
                 } else {
+                    // Only released packs still have a maximum that cannot be edited.
                     Text(maximum.isEmpty ? "—" : maximum)
-                        .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .allowsTightening(true)
@@ -311,21 +332,13 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             HStack(spacing: capacity == nil ? 4 : TrainerTheme.inlinePairSpacing) {
-                TrainerTextField(
-                title: "—",
-                text: $text,
-                accessibilityIdentifier: title,
-                accessibilityLabel: title,
-                onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
-                onCommit: onCommit,
-                style: .plain,
-                alignment: .center,
-                font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
-            )
-            .frame(minWidth: capacity == nil ? nil : max(theme.compactFieldWidth, 72),
-                   maxWidth: capacity == nil ? .infinity : max(theme.resourceFieldWidth, 128), alignment: .center)
-            .layoutPriority(capacity == nil ? 0 : 1)
-                .disabled(!editable)
+                TrainerMetricNumberField(
+                    accessibilityIdentifier: title, accessibilityLabel: title,
+                    text: $text, focus: focus, focusValue: focusValue, enabled: editable, onCommit: onCommit
+                )
+                .frame(minWidth: capacity == nil ? nil : max(theme.compactFieldWidth, 72),
+                       maxWidth: capacity == nil ? .infinity : max(theme.resourceFieldWidth, 128), alignment: .center)
+                .layoutPriority(capacity == nil ? 0 : 1)
                 if let annotation = capacity.map({ "/ \($0)" }) ?? detail {
                     Text(annotation).font(capacity == nil ? .caption2 : .caption).foregroundStyle(.secondary)
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75).truncationMode(.tail)
@@ -460,24 +473,16 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
 
     var body: some View {
         HStack(spacing: TrainerTheme.inlinePairSpacing) {
-            TrainerTextField(
-                title: placeholder,
-                text: $text,
-                accessibilityIdentifier: accessibilityIdentifier ?? title,
-                accessibilityLabel: title,
-                helpText: fieldHelp,
-                onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
-                onCommit: onCommit,
-                style: .plain,
-                alignment: .center,
-                font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
+            TrainerMetricNumberField(
+                accessibilityIdentifier: accessibilityIdentifier ?? title, accessibilityLabel: title,
+                text: $text, focus: focus, focusValue: focusValue,
+                placeholder: placeholder, helpText: fieldHelp, enabled: enabled, onCommit: onCommit
             )
             .frame(
                 minWidth: suffix == "%" ? theme.resourceFieldWidth : max(theme.compactFieldWidth, 72),
                 maxWidth: suffix.isEmpty ? .infinity : max(theme.resourceFieldWidth, 128)
             )
             .layoutPriority(1)
-            .disabled(!enabled)
             if !suffix.isEmpty {
                 Text(suffix)
                     .font(.caption)

@@ -250,7 +250,8 @@ static inline LOPAcqResult lop_acq_humanity(const LOPAcqNativeAPI *a,const LOPAc
     const LOPHumanityRequest *r,const LOPHumanityValue *expected,bool confirmed,LOPAcqClaim claim,void *ctx,LOPHumanitySample *out) {
     if(out)memset(out,0,sizeof *out);
     if(!a || !a->add_stat || !o || !r || !expected || !confirmed || !claim || !out || !r->request ||
-       r->delta<=0 || r->before_points<0 || r->before_points>1800 || r->delta>1800-r->before_points ||
+       !r->delta || r->before_points<0 || r->before_points>1800 ||
+       r->delta>1800-r->before_points || r->delta<-r->before_points ||
        r->target_band!=lop_acq_band(r->before_points+r->delta) ||
        (r->target_band!=r->before_band && !r->accepted_band_change))return LOP_ACQ_NOT_EVALUATED;
     if(r->token!=o->token)return LOP_ACQ_STALE;
@@ -260,12 +261,14 @@ static inline LOPAcqResult lop_acq_humanity(const LOPAcqNativeAPI *a,const LOPAc
     if(!claim(ctx,r->request,r->token))return LOP_ACQ_ALREADY_CLAIMED;
     if(!lop_acq_humanity_get(a,o,&now) || !lop_acq_humanity_same(before,now) ||
        now.points!=before.points || now.band!=before.band || now.timer!=before.timer)return LOP_ACQ_UNKNOWN;
-    // Actual vanilla acquisition path: positive change, native normal notify.
+    // Actual vanilla acquisition path: signed change, native normal notify.
     // No fabricated Humanity record; legitimate band event30 is collateral.
+    // Only a gain starts the game's deferred save. A loss waits for the next
+    // ordinary save, with the timer as it was.
     a->add_stat(o->component,54,r->delta,true,true);
     if(!lop_acq_humanity_get(a,o,&now) || !lop_acq_humanity_same(before,now) ||
        now.points!=before.points+r->delta || now.band!=r->target_band ||
-       !now.timer || now.timer==before.timer)return LOP_ACQ_UNKNOWN;
+       (r->delta>0?!now.timer || now.timer==before.timer:now.timer!=before.timer))return LOP_ACQ_UNKNOWN;
     *out=now;return LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING;
 }
 

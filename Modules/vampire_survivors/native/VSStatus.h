@@ -6,35 +6,35 @@
  * value's owner, field and managed type for both directions. */
 
 typedef enum { VS_FROM_CHARACTER, VS_FROM_STATS, VS_FROM_MAGNET, VS_FROM_MANAGER, VS_FROM_CONFIG, VS_FROM_MAIN_CONFIG } VSOwner;
-typedef struct { const char *id; VSOwner owner; const char *field, *type; bool readOnly; } VSValueSpec;
+typedef struct { const char *id; VSOwner owner; const char *field, *type; } VSValueSpec;
 
-#define VS_STAT(id, name) {id, VS_FROM_STATS, "<" name ">k__BackingField", "EggFloat", false}
+#define VS_STAT(id, name) {id, VS_FROM_STATS, "<" name ">k__BackingField", "EggFloat"}
 static const VSValueSpec kVSRunValues[] = {
-    {"health", VS_FROM_CHARACTER, "_currentHp", "Single", false},
-    {"level", VS_FROM_CHARACTER, "_level", "Int32", false},
-    {"xp", VS_FROM_CHARACTER, "_xp", "Single", false},
-    {"maxWeaponSlots", VS_FROM_CHARACTER, "_maxWeaponCount", "Int32", false},
-    {"maxPassiveSlots", VS_FROM_CHARACTER, "_maxAccessoryCount", "Int32", false},
-    {"stageTime", VS_FROM_MANAGER, "<SurvivedSeconds>k__BackingField", "Single", false},
-    {"runCoins", VS_FROM_CONFIG, "<RunCoins>k__BackingField", "Single", false},
-    {"kills", VS_FROM_CONFIG, "<RunEnemies>k__BackingField", "Int32", true},
+    {"health", VS_FROM_CHARACTER, "_currentHp", "Single"},
+    {"level", VS_FROM_CHARACTER, "_level", "Int32"},
+    {"xp", VS_FROM_CHARACTER, "_xp", "Single"},
+    {"maxWeaponSlots", VS_FROM_CHARACTER, "_maxWeaponCount", "Int32"},
+    {"maxPassiveSlots", VS_FROM_CHARACTER, "_maxAccessoryCount", "Int32"},
+    {"stageTime", VS_FROM_MANAGER, "<SurvivedSeconds>k__BackingField", "Single"},
+    {"runCoins", VS_FROM_CONFIG, "<RunCoins>k__BackingField", "Single"},
+    {"kills", VS_FROM_CONFIG, "<RunEnemies>k__BackingField", "Int32"},
     VS_STAT("maxHealth", "MaxHp"), VS_STAT("rerolls", "ReRolls"), VS_STAT("skips", "Skips"),
     VS_STAT("banishes", "Banish"),
-    {"revivals", VS_FROM_STATS, "<Revivals>k__BackingField", "EggDouble", false},
+    {"revivals", VS_FROM_STATS, "<Revivals>k__BackingField", "EggDouble"},
     VS_STAT("might", "Power"), VS_STAT("area", "Area"), VS_STAT("projectileSpeed", "Speed"),
     VS_STAT("duration", "Duration"), VS_STAT("amount", "Amount"), VS_STAT("cooldown", "Cooldown"),
     VS_STAT("armor", "Armor"), VS_STAT("recovery", "Regen"), VS_STAT("moveSpeed", "MoveSpeed"),
     /* The stat called Magnet only adds up bonuses. Pickups, and the number on
      * the pause screen, follow the zone's own radius. */
-    {"magnet", VS_FROM_MAGNET, "Radius", "EggFloat", false}, VS_STAT("luck", "Luck"), VS_STAT("growth", "Growth"),
+    {"magnet", VS_FROM_MAGNET, "Radius", "EggFloat"}, VS_STAT("luck", "Luck"), VS_STAT("growth", "Growth"),
     VS_STAT("greed", "Greed"), VS_STAT("curse", "Curse"),
-    {"charm", VS_FROM_STATS, "<Charm>k__BackingField", "Int32", false},
-    {"defang", VS_FROM_STATS, "<Defang>k__BackingField", "Single", false},
+    {"charm", VS_FROM_STATS, "<Charm>k__BackingField", "Int32"},
+    {"defang", VS_FROM_STATS, "<Defang>k__BackingField", "Single"},
 };
 #undef VS_STAT
 static const VSValueSpec kVSProfileValues[] = {
-    {"coins", VS_FROM_CONFIG, "<Coins>k__BackingField", "Single", false},
-    {"adventureStars", VS_FROM_MAIN_CONFIG, "<AdventureStars>k__BackingField", "Single", false},
+    {"coins", VS_FROM_CONFIG, "<Coins>k__BackingField", "Single"},
+    {"adventureStars", VS_FROM_MAIN_CONFIG, "<AdventureStars>k__BackingField", "Single"},
 };
 enum {
     VS_RUN_VALUES = sizeof(kVSRunValues) / sizeof(*kVSRunValues),

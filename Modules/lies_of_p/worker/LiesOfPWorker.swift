@@ -53,7 +53,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .lockMultiplier, .lockErgo, .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setCriticalRate, .setErgo, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
+        case .lockMultiplier, .lockErgo, .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setCriticalRate, .setErgo, .setMetric, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -223,6 +223,35 @@ final class LiesOfPWorker: WorkerAdapter {
             let player = try owner(params, available: observation.ergo != nil)
             observation = try native(recoverDefiniteRefusal: true) { try transport.setErgo(value, binding: player, requestID: request.id) }
             feedback = .completed
+        case .setMetric:
+            guard case .string(let id)? = params["metric"],
+                  let metric = LiesOfPMetric.allCases.first(where: { $0.id == id }),
+                  params.count == (metric.isDurability ? 4 : 3) else {
+                throw WorkerFailure.invalid("Unknown number")
+            }
+            let previous = metric.reading(in: observation)
+            let player = try owner(params, available: previous != nil)
+            let weaponOwner: String?
+            if metric.isDurability {
+                guard let current = observation.weaponOwner, params["weaponOwner"] == .string(current) else {
+                    throw WorkerFailure("stale_action", "liesOfP.error.changed")
+                }
+                weaponOwner = current
+            } else { weaponOwner = nil }
+            guard let range = metric.range(in: observation) else {
+                throw WorkerFailure("not_ready", metric.issueKey(in: observation) ?? "liesOfP.error.notReady")
+            }
+            guard let value = params["value"]?.liesOfPCount(in: range) else {
+                throw WorkerFailure("invalid_value", "liesOfP.error.metricValue",
+                                    arguments: [String(range.lowerBound), String(range.upperBound)])
+            }
+            observation = try native(recoverDefiniteRefusal: true) {
+                try transport.setMetric(metric, to: value, binding: player, weaponOwner: weaponOwner, requestID: request.id)
+            }
+            feedback = .completed
+            if metric.isHumanity, value != previous {
+                notice = .init(text: .init("liesOfP.feature.acquisition.humanityPending"), tone: .information)
+            }
         case .queryHumanity:
             let staged = acquisitionDraft
             acquisitionDraft = nil

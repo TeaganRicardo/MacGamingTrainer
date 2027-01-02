@@ -34,7 +34,8 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
     LOP_PRINT(",\"durabilityOrdinaryVerified\":%s",scene->durability_ordinary_verified?"true":"false");
     if(scene->light_dash_observed_valid)LOP_PRINT(",\"lightDashObserved\":%s",scene->light_dash_observed?"true":"false");
     if (combat->can_repair)
-        LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d", combat->sharpness, combat->max_sharpness);
+        LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d,\"weaponOwner\":\"%llu\"",
+                  combat->sharpness, combat->max_sharpness, (unsigned long long)combat->weapon_owner);
     if (lop_ergo_valid(scene->ergo)) LOP_PRINT(",\"ergo\":%d", scene->ergo);
     if (scene->balance_supported) LOP_PRINT(",\"ergoTarget\":%d", scene->ergo_target);
     if (scene->factor_locks) LOP_PRINT(",\"factorLocks\":%u", scene->factor_locks);
@@ -46,6 +47,12 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
     if (combat->attributes_valid) {
         const int32_t *a = combat->attributes;
         LOP_PRINT(",\"attributes\":[%d,%d,%d,%d,%d,%d]", a[0], a[1], a[2], a[3], a[4], a[5]);
+    }
+    if (combat->progression_valid) {
+        LOP_PRINT(",\"levelRange\":[%d,%d],\"attributeRanges\":[", combat->level_range.lowest, combat->level_range.highest);
+        for (unsigned i = 0; i < LOP_ATTRIBUTE_COUNT; ++i)
+            LOP_PRINT("%s[%d,%d]", i ? "," : "", combat->attribute_ranges[i].lowest, combat->attribute_ranges[i].highest);
+        LOP_PRINT("]");
     }
     if((unsigned)scene->selected_valid+(unsigned)scene->acq_humanity_valid+(unsigned)scene->wheel_valid>1)return false;
     if(scene->selected_valid) {

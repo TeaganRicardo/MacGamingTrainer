@@ -79,7 +79,7 @@ final class LiesOfPReceiptChannel {
     func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
                   value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
                   acquisitionNonce: String? = nil, confirmed: Bool = false, preserveSpeed: Bool = false,
-                  requestID: String? = nil, timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
+                  metric: LiesOfPMetric? = nil, weaponOwner: String? = nil, requestID: String? = nil, timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
         let admittedRevision = refreshRevision()
         let readOnly = operation == .read || operation == .querySelectedItem || operation == .queryHumanity || operation == .queryWheel
         // An earlier unconfirmed command or a proved no-start has retired the
@@ -126,9 +126,14 @@ final class LiesOfPReceiptChannel {
                 }
             }
         }
+        if metric?.isDurability == true {
+            guard let weaponOwner, lastConfirmed?.binding == binding, lastConfirmed?.weaponOwner == weaponOwner else {
+                throw WorkerFailure("stale_action", "liesOfP.error.changed")
+            }
+        }
         let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding,
                                               selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
-                                              preserveSpeed: preserveSpeed)
+                                              preserveSpeed: preserveSpeed, metric: metric, weaponOwner: weaponOwner)
         let reservation: OnlineMailboxTransaction?
         do {
             guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
@@ -182,6 +187,8 @@ final class LiesOfPReceiptChannel {
         do {
             receipt = try mailbox.execute(timeout: timeout, classifyError: { status, detail in
                 switch status {
+                case -41 where metric?.isMaximum == true:
+                    return .refusal(WorkerFailure("invalid_value", "liesOfP.error.maximumUnrepresentable"))
                 case -41: return .refusal(WorkerFailure.invalid(detail))
                 case -42: return .refusal(WorkerFailure("stale_action", "liesOfP.error.changed"))
                 case -44: return .refusal(Self.unavailable) // native all-four preflight, no recover attempted
@@ -291,6 +298,8 @@ final class LiesOfPReceiptChannel {
                 throw BackendStorageError.malformed
             }
             if operation == .ergo, result.ergo != value { throw BackendStorageError.malformed }
+            if let metric, !metric.confirms(value, in: result) { throw BackendStorageError.malformed }
+            if metric?.isDurability == true, result.weaponOwner != weaponOwner { throw BackendStorageError.malformed }
             // The terminal envelope is authenticated, but only a current
             // target can authorize a fresh observation.
             guard try current() else { throw RecoveryFailure.lifetime }

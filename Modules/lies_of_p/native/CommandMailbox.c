@@ -508,6 +508,8 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
 
 #ifdef MGT_LOP_RUNTIME_FIXTURE
 extern bool fixtureLopDurabilityObserve(LOPScene *);
+extern int fixtureLopDurabilitySet(LOPScene *,uint64_t,int32_t);
+extern int fixtureLopDurabilitySetMaximum(LOPScene *,uint64_t,int32_t);
 #endif
 // Use the SDK's existing single EXECUTING request claim. This is the
 // selected transaction's final one-shot admission after nonce consumption,
@@ -606,6 +608,27 @@ static inline int lop_acq_refusal(LOPAcqResult result){
         default:return LOP_UNCONFIRMED;
     }
 }
+// One signed native addition from a verified reading, shared by the previewed
+// increase and the absolute edit. Its readback is the scene's new Humanity.
+static inline int lop_acq_humanity_add(MailboxLease *lease,const MGTMailboxRequest *request,
+    const LOPAcqCommandOps *ops,LOPAcqResidentScope *r,const LOPAcqResidentHumanityQuery *expected,
+    int32_t amount,uint64_t epoch,uint64_t token,LOPScene *scene){
+    const int32_t target=expected->value.points+amount,band=lop_acq_band(target);
+    LOPSelectedCommandClaim claim={lease,request,epoch,false};
+    LOPHumanityRequest command={.token=token,.request=request->sequence,
+        .before_points=expected->value.points,.before_band=expected->value.band,.delta=amount,.target_band=band,
+        .accepted_band_change=band!=expected->value.band};
+    LOPHumanityValue reading={0};
+    LOPAcqResult result=ops->humanity(r,expected,&command,true,lop_selected_claim,&claim,&reading);
+    if(result!=LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING)return lop_acq_refusal(result);
+    LOPHumanityValue target_value=expected->value;
+    target_value.points=target;target_value.band=band;target_value.timer=reading.timer;
+    if(!claim.claimed||(amount>0?!reading.timer||reading.timer==expected->value.timer:reading.timer!=expected->value.timer)||
+       !lop_acq_humanity_value_same(target_value,reading)||
+       !lop_acq_command_current(ops,r,expected->owner,epoch,token,scene))return LOP_UNCONFIRMED;
+    if(scene->combat.data_valid){scene->combat.humanity=reading.points;scene->combat.humanity_level=reading.band;}
+    return 0;
+}
 static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *request,
     const LOPPacket *p,uint64_t epoch,LOPScene *scene){
     const bool humanity=p->operation==LOP_HUMANITY_QUERY||p->operation==LOP_HUMANITY_INCREASE;
@@ -646,7 +669,6 @@ static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *r
     }
     uint64_t nonce=lop_selection_nonce(p);
     if(p->reserved!=1||!nonce)return LOP_INVALID;
-    LOPSelectedCommandClaim claim={lease,request,epoch,false};
     if(humanity){
         if(lop_humanity_cache.nonce!=nonce)return LOP_CHANGED;
         LOPAcqResidentHumanityQuery expected=lop_humanity_cache.query;
@@ -655,21 +677,11 @@ static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *r
            !lop_acq_owner_bound(expected.owner,epoch,p->binding)||!ops->begin(&r)||
            !lop_acq_command_current(ops,&r,expected.owner,epoch,p->binding,scene))return LOP_CHANGED;
         if(p->value<1||p->value>1800-expected.value.points)return LOP_INVALID;
-        const int32_t target=expected.value.points+p->value,band=lop_acq_band(target);
-        LOPHumanityRequest command={.token=p->binding,.request=request->sequence,
-            .before_points=expected.value.points,.before_band=expected.value.band,.delta=p->value,.target_band=band,
-            .accepted_band_change=p->reserved==1&&band!=expected.value.band};
-        LOPHumanityValue reading={0};
-        LOPAcqResult result=ops->humanity(&r,&expected,&command,true,lop_selected_claim,&claim,&reading);
-        if(result!=LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING)return lop_acq_refusal(result);
-        LOPHumanityValue target_value=expected.value;
-        target_value.points=target;target_value.band=band;target_value.timer=reading.timer;
-        if(!claim.claimed||!reading.timer||reading.timer==expected.value.timer||
-           !lop_acq_humanity_value_same(target_value,reading)||
-           !lop_acq_command_current(ops,&r,expected.owner,epoch,p->binding,scene))return LOP_UNCONFIRMED;
+        int status=lop_acq_humanity_add(lease,request,ops,&r,&expected,p->value,epoch,p->binding,scene);
+        if(status)return status;
         scene->acq_humanity_valid=true;scene->acq_humanity_pending=true;
-        scene->acq_humanity_points=reading.points;scene->acq_humanity_band=reading.band;
-        if(scene->combat.data_valid){scene->combat.humanity=reading.points;scene->combat.humanity_level=reading.band;}
+        scene->acq_humanity_points=expected.value.points+p->value;
+        scene->acq_humanity_band=lop_acq_band(scene->acq_humanity_points);
     } else {
         if(lop_wheel_cache.nonce!=nonce)return LOP_CHANGED;
         LOPAcqResidentGrantQuery expected=lop_wheel_cache.query;
@@ -680,6 +692,7 @@ static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *r
         if(p->value<1||p->value>expected.value.capacity-expected.value.occupied)return LOP_INVALID;
         LOPGrantRequest command={.token=p->binding,.request=request->sequence,.stack_identity=expected.value.stack,
             .occupied=expected.value.occupied,.stored=expected.value.stored,.capacity=expected.value.capacity,.amount=p->value};
+        LOPSelectedCommandClaim claim={lease,request,epoch,false};
         LOPGrantValue reading={0};
         LOPAcqResult result=ops->wheel(&r,&expected,&command,true,lop_selected_claim,&claim,&reading);
         if(result!=LOP_ACQ_LIVE_NORMAL_SAVE_PENDING)return lop_acq_refusal(result);
@@ -689,6 +702,46 @@ static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *r
         scene->wheel_valid=true;scene->wheel_pending=true;
         scene->wheel_count=reading.occupied;scene->wheel_cap=reading.capacity;scene->wheel_stored=reading.stored;
     }
+    return 0;
+}
+
+// Absolute edits of the numbers that lop_command does not own: the selected
+// weapon's durability and Humanity. A Humanity level is only the band of the
+// points, and means the first point of that band.
+static inline int lop_metric_command(MailboxLease *lease,const MGTMailboxRequest *request,
+    const LOPPacket *p,uint64_t epoch,LOPScene *scene){
+    if(!lop_selected_bound_current(epoch,p->binding,scene))return LOP_CHANGED;
+    if(p->mask==LOP_METRIC_DURABILITY){
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+        return fixtureLopDurabilitySet(scene,lop_selection_nonce(p),p->value);
+#else
+        return lop_durability_set(scene,lop_selection_nonce(p),p->value);
+#endif
+    }
+    if(p->mask==LOP_METRIC_MAX_DURABILITY){
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+        return fixtureLopDurabilitySetMaximum(scene,lop_selection_nonce(p),p->value);
+#else
+        return lop_durability_set_maximum(scene,lop_selection_nonce(p),p->value);
+#endif
+    }
+    if(!(scene->capabilities&LOP_CAP_HUMANITY))return LOP_EVENT_UNAVAILABLE;
+    const LOPAcqCommandOps *ops=lop_acq_command_ops();
+    if(!ops||!ops->begin||!ops->current||!ops->owner||!ops->humanity_query||!ops->humanity)return LOP_EVENT_UNAVAILABLE;
+    lop_query_retire(); // an earlier preview described the value being replaced
+    LOPAcqResidentScope r={0};
+    LOPAcqResidentHumanityQuery expected={0};
+    if(!ops->begin(&r))return LOP_NOT_READY;
+    LOPAcqResidentOwnerValue owner=ops->owner(&r);
+    if(!lop_acq_owner_bound(owner,epoch,p->binding))return LOP_CHANGED;
+    if(!ops->humanity_query(&r,&expected)||!lop_acq_humanity_receipt_valid(expected.value))return LOP_NOT_READY;
+    if(!lop_acq_resident_owner_same(owner,expected.owner)||
+       !lop_acq_command_current(ops,&r,owner,epoch,p->binding,scene))return LOP_CHANGED;
+    const int32_t points=expected.value.points;
+    const int32_t target=p->mask==LOP_METRIC_HUMANITY?p->value:
+        p->value==expected.value.band?points:lop_acq_humanity_min[p->value-1];
+    if(target!=points)return lop_acq_humanity_add(lease,request,ops,&r,&expected,target-points,epoch,p->binding,scene);
+    if(scene->combat.data_valid){scene->combat.humanity=points;scene->combat.humanity_level=expected.value.band;}
     return 0;
 }
 
@@ -709,11 +762,13 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         const bool selected=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_SELECTED_SET;
         const bool acquisition=packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_HUMANITY_INCREASE||
             packet.operation==LOP_WHEEL_QUERY||packet.operation==LOP_WHEEL_GRANT;
+        // The other numbers are written in lop_command, like the Ergo balance.
+        const bool metric=packet.operation==LOP_METRIC&&!lop_metric_is_command(packet.mask);
         const bool query=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_WHEEL_QUERY;
         // Only decoded reads and query captures lack a mutation ticket.
         // Captures and nonces are lease-local and expire on replacement.
         observation = query || packet.operation == LOP_READ;
-        const bool one_shot=selected||acquisition;
+        const bool one_shot=selected||acquisition||metric;
         if(disable||query)lop_query_retire();
         uint64_t epoch=atomic_load(&active_epoch);
         uint32_t caps=packet.binding?lop_event_capabilities():lop_intent_capabilities();
@@ -809,7 +864,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     if(status==LOP_WEIGHT_PENDING)status=0; // explicit known disarm, cleanup still pending
                 }
             }
-            // All selected/acquisition operations are still in preflight.
+            // All selected/acquisition/metric operations are still in preflight.
             // Preserve the process fence only for a potentially evaluated edit.
             if(!status && !lop_world_speed_observe(&scene)) {
                 if(preserve_speed && !process_tainted && !lop_world_speed.unknown) {
@@ -877,6 +932,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // native mutation. Do not perform any selected capture on status.
         if(!status&&selected)status=lop_selected_command(lease,request,&packet,epoch,&scene);
         if(!status&&acquisition)status=lop_acq_command(lease,request,&packet,epoch,&scene);
+        if(!status&&metric)status=lop_metric_command(lease,request,&packet,epoch,&scene);
         if (!status && !lop_report(&session, &scene, reply, sizeof reply)) {
             if(query)lop_query_retire();
             status=(query || packet.operation==LOP_READ)?LOP_NOT_READY:LOP_UNCONFIRMED;

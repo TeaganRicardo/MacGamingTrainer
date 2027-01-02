@@ -362,6 +362,39 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), rows)
                     self.assertEqual(journal.exists(), pending)
 
+    def test_durability_requires_its_observed_weapon_on_both_sides(self):
+        for name in ("event-durability-owner", "event-durability-owner-maximum"):
+            for wrong in (False, True):
+                mode = name + ("-wrong" if wrong else "")
+                with self.subTest(mode=mode):
+                    work = self.base / mode
+                    work.mkdir(mode=0o700)
+                    journal, trace = work / "journal.json", work / "trace"
+                    with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                        self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode),
+                                         {"unconfirmed" if wrong else "confirmed": True})
+                        self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "weapon"])
+                        self.assertEqual(journal.exists(), wrong)
+
+    def test_absolute_metric_needs_its_exact_readback(self):
+        for mode, result, pending in (
+            ("event-metric", {"confirmed": True}, False),
+            ("event-metric-wrong", {"unconfirmed": True}, True),
+            ("event-metric-maximum", {"confirmed": True}, False),
+            ("event-metric-maximum-above", {"unconfirmed": True}, True),
+            ("event-metric-maximum-below", {"unconfirmed": True}, True),
+            ("event-metric-maximum-skipped", {"refused": True}, False),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "metric"] +
+                                     (["read"] if mode == "event-metric-maximum-skipped" else []))
+                    self.assertEqual(journal.exists(), pending)
+
     def test_exact_speed_ownership_and_restore(self):
         for mode, result, rows, pending in (
             ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed-preserved", "reserved", "speed"], False),

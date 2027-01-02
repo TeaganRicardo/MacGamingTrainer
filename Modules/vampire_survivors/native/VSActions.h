@@ -110,7 +110,7 @@ static int vsPrepareValue(const VSLive *live, const VSValueSpec *specs, int coun
     for (int i = 0; i < count; ++i) if (!strcmp(specs[i].id, arguments[0])) spec = &specs[i];
     char *end = NULL;
     *target = strtod(arguments[1], &end);
-    if (!spec || spec->readOnly || end == arguments[1] || *end || !isfinite(*target) || fabs(*target) > 1e12 ||
+    if (!spec || end == arguments[1] || *end || !isfinite(*target) || fabs(*target) > 1e12 ||
         (!strcmp(spec->type, "Int32") && (*target != trunc(*target) || fabs(*target) > INT32_MAX))) return VS_INVALID;
     double before = 0, eggs = 0;
     return vsFindValue(live, spec, value) && vsReadValue(value, &before, &eggs) ? VS_DONE : VS_REFUSED;
