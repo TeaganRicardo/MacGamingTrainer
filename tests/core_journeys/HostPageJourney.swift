@@ -10,6 +10,7 @@ private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 private func verifyCounterCapacityTransition() {
     final class Values: ObservableObject {
         @Published var capacity: Int?
+        @Published var width: CGFloat = 280
         @Published var draft = "100"
         var commits = 0
     }
@@ -23,7 +24,7 @@ private func verifyCounterCapacityTransition() {
                 accessory: .readOnly(detail: nil), detail: "Fixture detail", capacity: values.capacity,
                 onCommit: { values.commits += 1; return $0.text }, editable: true
             )
-            .frame(width: 280)
+            .frame(width: values.width)
         }
     }
     let values = Values()
@@ -52,13 +53,19 @@ private func verifyCounterCapacityTransition() {
     editor.insertText("007", replacementRange: editor.selectedRange())
     waitWindow(host, message: "count draft") { values.draft == "007" }
     let caret = editor.selectedRange()
-    for capacity: Int? in [400, nil] {
+    for (capacity, width) in [(400, CGFloat(280)), (123456789, 176), (nil, 280)] as [(Int?, CGFloat)] {
+        values.width = width
         values.capacity = capacity
         let annotation = capacity.map { "/ \($0)" } ?? "Fixture detail"
-        waitWindow(host, message: "the count annotation changed") { shows(annotation) }
+        waitWindow(host, message: "the count annotation changed") {
+            shows(annotation) && (capacity == nil || original.bounds.width >= 71 && original.bounds.width <= 129)
+        }
         check(field(in: host) === original && original.currentEditor() === editor && window.firstResponder === editor
               && editor.string == "007" && editor.selectedRange() == caret && values.draft == "007" && values.commits == 0,
               "a capacity annotation replaced the editor, changed its draft or submitted it")
+        if capacity != nil {
+            check(original.bounds.width >= 71 && original.bounds.width <= 129, "the capacity annotation squeezed the numeric field")
+        }
     }
     editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     waitWindow(host, message: "cancel count edit") { original.currentEditor() == nil }
