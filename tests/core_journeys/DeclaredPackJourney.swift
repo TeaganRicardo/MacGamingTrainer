@@ -913,7 +913,11 @@ struct DeclaredPackJourney {
         guard recording.capturingActionID == "decreaseGameSpeed" else { fail("the chord did not queue its assignment") }
         sendKey(53)
         guard recording.capturingActionID == nil else { fail("Escape did not retire the pending assignment") }
-        wait("Escape cancels a chord that has not yet been assigned") { badge("decreaseGameSpeed")?.text == decreaseBefore }
+        var pendingDrained = false
+        DispatchQueue.main.async { pendingDrained = true }
+        wait("Escape cancels a chord that has not yet been assigned") {
+            pendingDrained && badge("decreaseGameSpeed")?.text == decreaseBefore
+        }
         guard model.shortcuts.store.chords == beforePending else { fail("a queued chord survived Escape") }
 
         record("decreaseGameSpeed")
